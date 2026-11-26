@@ -795,6 +795,17 @@ struct MobilePlayerView: View {
     /// The buttons share one glass capsule with the options menu (`chromeGroup`), so none has glass of its own.
     private var toolbar: some View {
         HStack(spacing: 0) {
+            if LiveCatalog.isRoomAddress(channel.url) {
+                let favorite = store.isFavorite(channel)
+                Button { store.toggleFavorite(channel); poke() } label: {
+                    Image(systemName: favorite ? "heart.fill" : "heart").font(.headline)
+                        .foregroundStyle(favorite ? Brand.rose : Color.white)
+                        .frame(width: 22, height: 22)
+                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
+                .accessibilityIdentifier("player.liveFavorite")
+            }
             // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay.
             if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
                 AirPlayButton()

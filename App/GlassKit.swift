@@ -972,6 +972,7 @@ struct PosterImage: View {
     var symbol = "film"
     /// Receives the loaded image's width over height, for a frame that shows the whole cover.
     var aspect: Binding<CGFloat?>? = nil
+    var previewFrame: CGImage? = nil
     @State private var bitmap: PosterBitmap?
     #if os(tvOS)
     @Environment(\.coverOverlays) private var overlays
@@ -985,7 +986,7 @@ struct PosterImage: View {
     /// The loaded image or, until it arrives, the one the loader already holds for this address (#857).
     private var shown: PosterBitmap? { bitmap ?? resource.flatMap { PosterLoader.shared.cached($0) } }
     var body: some View {
-        artwork(shown)
+        artwork(previewFrame ?? shown?.image)
         .contentShape(.rect)
         .task(id: resource) {
             bitmap = nil
@@ -1000,10 +1001,10 @@ struct PosterImage: View {
     #if os(tvOS)
     /// One image, cropped to the frame and never clipped: a borderless button lifts the first image in its label and
     /// draws the glass rim around it, which a clip would cut off, as on Discover's covers.
-    private func artwork(_ bitmap: PosterBitmap?) -> some View {
+    private func artwork(_ image: CGImage?) -> some View {
         GeometryReader { proxy in
-            Image(decorative: baked(Self.cover(bitmap?.image, proxy.size), proxy.size), scale: 1).resizable()
-                .overlay { if bitmap == nil { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
+            Image(decorative: baked(Self.cover(image, proxy.size), proxy.size), scale: 1).resizable()
+                .overlay { if image == nil { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
                 .preference(key: CardCoverHeightKey.self, value: proxy.size.height)
         }
     }
@@ -1038,11 +1039,11 @@ struct PosterImage: View {
         return image.cropping(to: rect.integral) ?? image
     }
     #else
-    private func artwork(_ bitmap: PosterBitmap?) -> some View {
+    private func artwork(_ image: CGImage?) -> some View {
         ZStack {
             Color(white: 0.20)
             Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55))
-            if let bitmap { Color.clear.overlay { Image(decorative: bitmap.image, scale: 1).resizable().scaledToFill() } }
+            if let image { Color.clear.overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() } }
         }
         // A filled cover is wider than its frame; clip its drawing and its hit area, or the overflow
         // lies over the neighbouring cards and takes their clicks.

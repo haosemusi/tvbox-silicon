@@ -1,6 +1,18 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import TVCore
+
+@Test @MainActor func livePreviewSamplesAndResizesThePlaybackFrame() async throws {
+    let fixture = try #require(Bundle.module.url(forResource: "remux-live", withExtension: "mkv", subdirectory: "Fixtures"))
+    let url = try await Remux.open(Remux.fileSource(fixture))
+    defer { Remux.stop(url) }
+    let reader = StreamPreviewReader(asset: AVURLAsset(url: url))
+    defer { reader.stop() }
+    let frame = try #require(await reader.liveFrame(width: 96))
+    #expect(frame.width == 96)
+    #expect(frame.height == 54)
+}
 
 @Test func aStreamsPreviewFramesAreSpreadOverTheVideo() {
     // A two-hour film: a frame every 10 seconds at most; a ten-minute clip: every 2.5; a short one: every 2.

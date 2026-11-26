@@ -3,6 +3,16 @@ import Testing
 @testable import TVCore
 
 struct LivePluginPlatformTests {
+    @Test func roomStatusDistinguishesLiveOfflineReplayAndUnknown() {
+        #expect(LivePluginCatalog.liveState(.string("live")) == true)
+        #expect(LivePluginCatalog.liveState(.object(["state": .number(1)])) == true)
+        #expect(LivePluginCatalog.liveState(.object(["status": .string("unknown"), "isLive": .bool(true)])) == true)
+        #expect(LivePluginCatalog.liveState(.object(["isLive": .bool(false)])) == false)
+        #expect(LivePluginCatalog.liveState(.object(["liveState": .string("2"), "isLive": .bool(true)])) == false)
+        #expect(LivePluginCatalog.liveState(.object(["roomId": .string("1")])) == nil)
+        #expect(LivePluginCatalog.liveState(.number(3)) == nil)
+    }
+
     private func installed(_ id: String) -> LivePlugins.Installed {
         LivePlugins.Installed(pluginId: id, version: "1", name: id, summary: "", sha256: "", zipURLs: [], source: nil, icon: nil, tint: nil,
                               requiresLogin: false, installedAt: Date(timeIntervalSince1970: 0))

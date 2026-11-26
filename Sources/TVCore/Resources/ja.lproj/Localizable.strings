@@ -2395,3 +2395,7 @@
 "Select episodes to delete" = "削除するエピソードを選択";
 "Delete %lld episodes" = "%lld 話を削除";
 "Search settings" = "設定を検索";
+"Favorites Live Now" = "配信中のお気に入り";
+"No Favorite Live Rooms Yet" = "お気に入りの配信ルームはまだありません";
+"No Favorite Rooms Are Live" = "配信中のお気に入りルームはありません";
+"Some favorite rooms could not be checked." = "一部の配信状況を確認できませんでした。";

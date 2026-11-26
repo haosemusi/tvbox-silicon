@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import QuartzCore
 import VideoToolbox
 
 /// The frame above the seek bar's handle for a stream (#1600). `AVAssetImageGenerator` makes frames from files only;
@@ -37,8 +38,8 @@ public enum ScrubPreview {
     }
 }
 
-/// A stream's second reader: an item on the playing video's own asset, so its headers and its playlist loader are
-/// the same ones, held to the smallest picture the stream offers, muted and never played. One seek at a time.
+/// A muted reader held to the smallest picture the stream offers. Scrubbing seeks while paused;
+/// a live preview plays just long enough to capture its first frame.
 @MainActor public final class StreamPreviewReader {
     /// The stream gave no frame: nothing more is asked of it.
     public private(set) var failed = false
@@ -75,10 +76,9 @@ public enum ScrubPreview {
                                 toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600)) else { return nil }
         for _ in 0..<(delivered ? 80 : 160) {
             if item.status == .failed { failed = true; return nil }
-            let now = item.currentTime()
-            if output.hasNewPixelBuffer(forItemTime: now), let buffer = output.copyPixelBuffer(forItemTime: now, itemTimeForDisplay: nil) {
+            if let frame = frame(at: item.currentTime(), width: width) {
                 delivered = true
-                return Self.image(buffer, width: width)
+                return frame
             }
             try? await Task.sleep(for: .milliseconds(25))
             if Task.isCancelled { return nil }
@@ -86,6 +86,26 @@ public enum ScrubPreview {
         // Nothing in four seconds on its first try (two afterwards): a stream this reader can't follow.
         failed = true
         return nil
+    }
+
+    /// Captures the first picture delivered by the live edge, within eight seconds.
+    public func liveFrame(width: Int = 640) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        player.play()
+        defer { player.pause() }
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !Task.isCancelled, item.status != .failed, ContinuousClock.now < deadline {
+            let time = output.itemTime(forHostTime: CACurrentMediaTime())
+            if let frame = frame(at: time, width: width) { return frame }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
+    }
+
+    private func frame(at time: CMTime, width: Int) -> CGImage? {
+        guard time.isNumeric, output.hasNewPixelBuffer(forItemTime: time),
+              let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return nil }
+        return Self.image(buffer, width: width)
     }
 
     public func stop() {

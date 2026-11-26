@@ -201,6 +201,36 @@ public enum LiveCatalog {
         return url
     }
 
+    /// Checks one saved room without opening its stream. Playlist channels have no room status.
+    public static func liveFavorite(_ channel: Channel) async throws -> LiveRoom? {
+        guard isRoomAddress(channel.url) else { return nil }
+        guard let (platform, id) = room(channel.url) else { throw TVError.invalidConfiguration }
+        let user = URLComponents(url: channel.url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "u" }?.value ?? ""
+        let details: LiveRoom?
+        if let plugin = platform.plugin {
+            let status = try await LivePluginCatalog.favoriteStatus(platform, plugin: plugin, roomID: id, userID: user)
+            guard status.isLive else { return nil }
+            details = status.room
+        } else {
+            // Older subscription scripts can only report a live room through play(). Ask for its
+            // metadata and address, without resolving a relay or connecting to the stream.
+            let reply = try await platform.call(["play": id, "flag": ""])
+            let isLive = LivePluginCatalog.liveState(reply["liveState"])
+                ?? (reply["url"]?.string.flatMap { try? WebAddress.resolve($0) } != nil)
+            guard isLive else { return nil }
+            details = LiveRoom(platform: platform, roomID: id, title: reply["title"]?.string ?? "", host: reply["host"]?.string ?? "",
+                               cover: reply["cover"]?.string, online: reply["online"]?.int ?? 0, area: reply["area"]?.string ?? "")
+        }
+        let title = details.flatMap { $0.title.isEmpty ? nil : $0.title }
+        let area = details.flatMap { $0.area.isEmpty ? nil : $0.area }
+        var room = LiveRoom(platform: platform, roomID: id, title: title ?? channel.name, host: details?.host ?? "",
+                            cover: details?.cover?.absoluteString ?? channel.logo?.absoluteString, online: details?.online ?? 0,
+                            area: area ?? channel.group)
+        room.userID = user
+        return room
+    }
+
     /// The playable channel for a room channel (at the quality its address asks for, else the best),
     /// with the room's qualities and the one served; any other channel is returned unchanged.
     public static func resolve(_ channel: Channel) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {

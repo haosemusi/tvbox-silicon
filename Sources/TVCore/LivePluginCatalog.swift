@@ -132,6 +132,54 @@ public enum LivePluginCatalog {
         return room
     }
 
+    static func favoriteStatus(_ platform: LivePlatform, plugin: String, roomID: String, userID: String) async throws -> (isLive: Bool, room: LiveRoom?) {
+        let runtime = LivePluginRuntime.shared
+        var payload: [String: JSONValue] = ["roomId": .string(roomID)]
+        if !userID.isEmpty { payload["userId"] = .string(userID) }
+
+        var details: [String: JSONValue]?
+        var detailError: Error?
+        for method in ["getRoomDetail", "getLiveLastestInfo"] where await runtime.has(plugin, method) {
+            do {
+                details = try await runtime.call(plugin, method, payload, timeout: 12).object
+                break
+            } catch let error as LivePluginError where error.code == "NOT_LIVE" {
+                return (false, nil)
+            } catch {
+                try Task.checkCancellation()
+                detailError = error
+            }
+        }
+        let room = details.flatMap { self.room(platform, $0, area: "") }
+        if let details, let live = liveState(details["liveState"] ?? details["isLive"]) {
+            return (live, room)
+        }
+        if await runtime.has(plugin, "getLiveState") {
+            do {
+                let reply = try await runtime.call(plugin, "getLiveState", payload, timeout: 12)
+                if let live = liveState(reply) { return (live, room) }
+            } catch let error as LivePluginError where error.code == "NOT_LIVE" {
+                return (false, nil)
+            }
+        }
+        throw detailError ?? LivePluginError(code: "INVALID_RESPONSE", message: "")
+    }
+
+    /// LiveParse can return a status directly or in a status object. Replays count as offline.
+    static func liveState(_ value: JSONValue?) -> Bool? {
+        if let fields = value?.object {
+            for key in ["liveState", "state", "stateNumber", "status", "rawState", "isLive", "live"] {
+                if let live = liveState(fields[key]) { return live }
+            }
+            return nil
+        }
+        switch text(value).trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "1", "live", "on", "true", "yes", "streaming", "playing": return true
+        case "0", "close", "offline", "down", "off", "false", "ended", "2", "video", "replay", "recording": return false
+        default: return nil
+        }
+    }
+
     /// The room's stream (the quality its address asks for, else the first, which plugins list best first).
     static func resolve(_ channel: Channel, platform: LivePlatform, room: String) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {
         guard let plugin = platform.plugin else { return (channel, [], nil) }

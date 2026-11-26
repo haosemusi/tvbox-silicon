@@ -92,7 +92,7 @@ struct PlaybackView: View {
                                  lines: session.lines.indices.map { L10n.text("Line %@", "\($0 + 1)") }, line: session.line,
                                  chooseLine: { session.choose(line: $0) }, transportBar: transportBar,
                                  titleRow: AnyView(TVPlayerTitleRow(channel: channel, session: session, transportBar: transportBar).environment(store)),
-                                 findDanmaku: danmakuFinder).ignoresSafeArea()
+                                 findDanmaku: danmakuFinder, roomFavorite: roomFavoriteAction).ignoresSafeArea()
                     .onAppear { playbackSpeed = session.player.defaultRate }
             }
             // Until the picture starts, AVKit's player keeps the Back press to itself, so a stream that never
@@ -254,6 +254,15 @@ struct PlaybackView: View {
     #endif
 
     #if os(tvOS)
+    private var roomFavoriteAction: UIAction? {
+        guard LiveCatalog.isRoomAddress(channel.url) else { return nil }
+        let favorite = store.isFavorite(channel)
+        return UIAction(title: L10n.text(favorite ? "Remove from Favorites" : "Favorite"),
+                        image: UIImage(systemName: favorite ? "heart.fill" : "heart"), state: favorite ? .on : .off) { _ in
+            store.toggleFavorite(channel)
+        }
+    }
+
     private func episodeAction(_ step: PlayerStep?) -> EpisodeAction? {
         step.map { EpisodeAction(name: $0.name, busy: $0.busy, channel: $0.channel, play: $0.go) }
     }
@@ -885,6 +894,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     var titleRow: AnyView? = nil
     /// The danmaku picker (#1089), last in the Danmaku menu, which it brings even before any comments load.
     var findDanmaku: (() -> AnyView)? = nil
+    var roomFavorite: UIAction? = nil
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
         var host: UIHostingController<AnyView>?; var listed = ""; var criteria: DisplayCriteriaKeeper?
         var exit: (() -> Void)?
@@ -988,6 +998,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         }
         let binding = $showsDanmaku
         var items: [UIMenuElement] = []
+        if let roomFavorite { items.append(roomFavorite) }
         var find: [UIMenuElement] = []
         if let findDanmaku, !live {
             find.append(UIAction(title: L10n.text("Find Danmaku…"), image: UIImage(systemName: "magnifyingglass")) { [weak controller] _ in
@@ -1894,6 +1905,14 @@ private struct DesktopPlaybackView: View {
                         session.player.pause()
                         playingOn = receiver
                     }
+                }
+                if LiveCatalog.isRoomAddress(channel.url) {
+                    let favorite = store.isFavorite(channel)
+                    barButton(favorite ? "heart.fill" : "heart",
+                              L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name)) {
+                        store.toggleFavorite(channel)
+                    }
+                    .accessibilityIdentifier("player.liveFavorite")
                 }
                 CatalogPlaybackActions(channel: channel, session: session)
                 optionsMenu

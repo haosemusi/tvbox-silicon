@@ -22,9 +22,14 @@ public enum FLVLive {
         let session = FLVLiveSession(url: url, headers: headers, device: RemuxSession.device())
         RemuxStore.shared.add(session)
         do {
-            try await session.start()
-            let base = try await RemuxServer.shared.base()
-            return base.appending(path: "\(session.id)/master.m3u8")
+            return try await withTaskCancellationHandler {
+                try await session.start()
+                let base = try await RemuxServer.shared.base()
+                try Task.checkCancellation()
+                return base.appending(path: "\(session.id)/master.m3u8")
+            } onCancel: {
+                RemuxStore.shared.remove(session.id)?.close()
+            }
         } catch {
             RemuxStore.shared.remove(session.id)?.close()
             throw error
@@ -259,24 +264,35 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         var request = URLRequest(url: url)
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         let task = network.dataTask(with: request)
-        lock.withLock { self.network = network; self.task = task }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            lock.withLock { response = continuation }
-            task.resume()
+            let shouldStart = lock.withLock {
+                guard !closed else { return false }
+                self.network = network; self.task = task; response = continuation
+                return true
+            }
+            if shouldStart { task.resume() }
+            else {
+                network.invalidateAndCancel()
+                continuation.resume(throwing: CancellationError())
+            }
         }
         let first = try await firstSegment()
         let output = try await first.output.value
+        try Task.checkCancellation()
         describe(output, at: first.index)
         Diagnostics.shared.record(.info, "remux", "flv live open host=\(url.host() ?? "-") video=\(output.video) audio=\(output.audio ?? "-") size=\(output.width)x\(output.height) ms=\(Int(Date().timeIntervalSince(began) * 1000))")
-        watchdog = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard let self else { return }
-                let idle = self.lock.withLock { Date().timeIntervalSince(self.asked) }
-                if idle > Self.idle {
-                    Diagnostics.shared.record(.info, "remux", "flv live idle; closing")
-                    RemuxStore.shared.remove(self.id)?.close()
-                    return
+        lock.withLock {
+            guard !closed else { return }
+            watchdog = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard let self else { return }
+                    let idle = self.lock.withLock { Date().timeIntervalSince(self.asked) }
+                    if idle > Self.idle {
+                        Diagnostics.shared.record(.info, "remux", "flv live idle; closing")
+                        RemuxStore.shared.remove(self.id)?.close()
+                        return
+                    }
                 }
             }
         }
@@ -285,6 +301,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     private func firstSegment() async throws -> Segment {
         let deadline = Date().addingTimeInterval(20)
         while true {
+            try Task.checkCancellation()
             let (segment, failure) = lock.withLock { (segments.first, ended) }
             if let segment { return segment }
             if let failure { throw failure }
@@ -448,11 +465,13 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     }
 
     func close() {
-        let (task, network, outputs) = lock.withLock { () -> (URLSessionDataTask?, URLSession?, [Task<HLSRemux.Output, Error>]) in
+        let (task, network, outputs, response, watchdog) = lock.withLock {
             closed = true
-            defer { segments = []; initializations = [:] }
-            return (self.task, self.network, segments.map(\.output))
+            if ended == nil { ended = CancellationError() }
+            defer { segments = []; initializations = [:]; self.response = nil; self.watchdog = nil }
+            return (self.task, self.network, segments.map(\.output), self.response, self.watchdog)
         }
+        response?.resume(throwing: CancellationError())
         watchdog?.cancel()
         task?.cancel()
         network?.invalidateAndCancel()

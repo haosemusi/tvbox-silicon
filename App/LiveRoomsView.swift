@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import TVCore
 
@@ -454,13 +455,35 @@ struct LiveSearchResults: View {
 struct LiveRoomCard: View {
     @Environment(Store.self) private var store
     let room: LiveRoom
+    var savedChannel: Channel?
+    var previewRevision: UUID?
+    @State private var previewFrame: CGImage?
+    private var channel: Channel { savedChannel ?? room.channel }
+    private var name: String { room.host.isEmpty ? room.title : room.host }
 
     var body: some View {
-        let favorite = store.isFavorite(room.channel)
-        Button { store.playing = room.channel } label: {
+        playButton
+        #if !os(tvOS)
+            .overlay(alignment: .topTrailing) {
+                FavoriteHeartButton(item: .live(channel), name: name, onArtwork: true)
+                    .padding(8)
+                    .accessibilityIdentifier("live.room.favorite")
+            }
+        #endif
+            .task(id: previewRevision) {
+                guard previewRevision != nil else { return }
+                let frame = await LiveRoomPreview.capture(channel)
+                if !Task.isCancelled { previewFrame = frame }
+            }
+    }
+
+    private var playButton: some View {
+        let favorite = store.isFavorite(channel)
+        let subtitle = (savedChannel == nil ? [] : [room.platform.name]) + [room.host, room.area]
+        return Button { store.playing = channel } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay { PosterImage(url: room.cover, headers: [:]) }
+                    .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }
                     .posterClip(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .coverOverlay(alignment: .topLeading) {
                         HStack(spacing: 5) {
@@ -479,14 +502,23 @@ struct LiveRoomCard: View {
                         }
                     }
                     .coverOverlay(alignment: .bottomLeading) {
+                        if savedChannel != nil, previewFrame == nil, room.cover != nil {
+                            Text(L10n.text("Cover")).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
+                        }
+                    }
+                    #if os(tvOS)
+                    .coverOverlay(alignment: .topTrailing) {
                         if favorite {
                             Image(systemName: "heart.fill").font(.caption).foregroundStyle(Brand.rose)
                                 .padding(6).glassSurface(.regular.tint(.black.opacity(0.45)), in: Circle()).padding(8)
                         }
                     }
+                    #endif
                 Text(room.title.isEmpty ? room.host : room.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .lineLimit(1).truncationMode(.tail).cardCaption()
-                Text([room.host, room.area].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle.filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .cardCaption()
             }
             // Cards in a row share its height; a one-line title leaves the space below, not between.
@@ -494,10 +526,40 @@ struct LiveRoomCard: View {
         }
         .cardButton()
         .contextMenu {
-            Button(favorite ? L10n.text("Remove %@ from favorites", room.host) : L10n.text("Add %@ to favorites", room.host),
-                   systemImage: favorite ? "heart.slash" : "heart") { store.toggleFavorite(room.channel) }
+            Button(L10n.text(favorite ? "Remove from Favorites" : "Favorite"),
+                   systemImage: favorite ? "heart.slash" : "heart") { store.toggleFavorite(channel) }
+                .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", name))
         }
         .accessibilityLabel("\(room.host), \(room.title)")
+    }
+}
+
+@MainActor private enum LiveRoomPreview {
+    private static var active = 0
+
+    static func capture(_ channel: Channel) async -> CGImage? {
+        // Only visible cards request frames. Limit concurrent readers even when several cards appear at once.
+        while active >= 2 {
+            do { try await Task.sleep(for: .milliseconds(100)) }
+            catch { return nil }
+        }
+        guard !Task.isCancelled else { return nil }
+        active += 1
+        defer { active -= 1 }
+
+        guard let stream = try? await LiveCatalog.resolve(channel).channel else { return nil }
+        var url = stream.url
+        if FLVLive.names(url) {
+            guard !Task.isCancelled, let hls = try? await FLVLive.open(url, headers: stream.headers) else { return nil }
+            url = hls
+        }
+        defer { Remux.stop(url); CENCStreams.stop(url) }
+        guard !Task.isCancelled, url != channel.url else { return nil }
+        let asset = CENCStreams.asset(for: url) ?? LiveRepair.asset(for: url)
+            ?? AVURLAsset(url: url, options: PlaybackSession.assetOptions(headers: stream.headers))
+        let reader = StreamPreviewReader(asset: asset)
+        defer { reader.stop() }
+        return await reader.liveFrame()
     }
 }
 
@@ -517,11 +579,14 @@ extension LivePlatform {
     static let shared = LivePreviews()
     private(set) var rooms: [LivePlatform: LiveRoom] = [:]
     @ObservationIgnored private var asked: [LivePlatform: Date] = [:]
+    @ObservationIgnored private var loading: [LivePlatform: Task<Void, Never>] = [:]
 
-    func load(_ platform: LivePlatform) {
-        if let date = asked[platform], Date.now.timeIntervalSince(date) < 600 { return }
+    @discardableResult func load(_ platform: LivePlatform, force: Bool = false) -> Task<Void, Never>? {
+        if let task = loading[platform] { return task }
+        if !force, let date = asked[platform], Date.now.timeIntervalSince(date) < 600 { return nil }
         asked[platform] = .now
-        Task {
+        let task = Task {
+            defer { loading[platform] = nil }
             let areas = (try? await LiveCatalog.areas(platform)) ?? []
             for area in areas.prefix(3) {
                 let found = (try? await LiveCatalog.rooms(platform, area: area, page: 1)) ?? []
@@ -533,6 +598,13 @@ extension LivePlatform {
             // Nothing to show: ask again next time the card shows.
             asked[platform] = nil
         }
+        loading[platform] = task
+        return task
+    }
+
+    func refresh(_ platforms: [LivePlatform]) async {
+        let tasks = platforms.compactMap { load($0, force: true) }
+        for task in tasks { await task.value }
     }
 }
 

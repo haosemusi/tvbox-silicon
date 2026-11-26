@@ -48,6 +48,12 @@ struct FLVLiveTests {
         await #expect(throws: FLVLive.NotFLV.self) { try await session.start() }
     }
 
+    @Test func aClosedSessionCannotStartReading() async {
+        let session = FLVLiveSession(url: URL(fileURLWithPath: "/unused.flv"), headers: [:], device: RemuxSession.device())
+        session.close()
+        await #expect(throws: CancellationError.self) { try await session.start() }
+    }
+
     @Test func pluginVideoFilesLabelledFLVAreNotFLV() {
         let reply: JSONValue = .array([.object(["cdn": .string("选集"), "qualitys": .array([
             .object(["title": .string("第1集"), "liveCodeType": .string("flv"),

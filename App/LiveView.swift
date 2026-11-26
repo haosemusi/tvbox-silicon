@@ -4,59 +4,70 @@ import TVCore
 struct LiveView: View {
     @Environment(Store.self) private var store
     @State private var query = ""
+    @State private var liveFavorites: [String: LiveRoom] = [:]
+    @State private var favoriteFailures: Set<String> = []
+    @State private var checkingFavorites = false
+    @State private var favoriteCheck = UUID()
+    @State private var previewRevision = UUID()
+    @State private var refreshing = false
     #if !os(tvOS)
     @State private var editing = false
     #endif
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var favoriteChannels: [Channel] {
+        var seen = Set<URL>()
+        return store.favorites.liveChannels.filter { LiveCatalog.isRoomAddress($0.url) && seen.insert($0.url).inserted }
+    }
+
     var body: some View {
         Group {
-            if case let sources = store.liveSources, !sources.isEmpty {
+            if case let sources = store.liveSources, !sources.isEmpty || !favoriteChannels.isEmpty {
                 ScrollView {
                     Group {
                         if trimmed.isEmpty {
                             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                                LiveSourceGrid(sources: sources, grouped: true)
-                                #if os(tvOS)
-                                // No toolbar on Apple TV: the way to hide a platform or bring one back is where the list ends.
-                                RouteLink { LiveSourcesEditor() } label: {
-                                    Label(L10n.text("Hide or Show Live TV"), systemImage: "eye.slash")
+                                favoriteRooms
+                                if sources.isEmpty {
+                                    emptySources
+                                } else {
+                                    LiveSourceGrid(sources: sources, grouped: true)
+                                    #if os(tvOS)
+                                    // No toolbar on Apple TV: the way to hide a platform or bring one back is where the list ends.
+                                    RouteLink { LiveSourcesEditor() } label: {
+                                        Label(L10n.text("Hide or Show Live TV"), systemImage: "eye.slash")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    #endif
                                 }
-                                .buttonStyle(.bordered)
-                                #endif
                             }
                         } else {
                             LiveSearchResults(query: trimmed, sources: sources)
                         }
                     }.pageContainer()
                 }
+                #if os(iOS)
+                .scrollBounceBehavior(.always, axes: .vertical)
+                #endif
+                .refreshable { await refresh() }
                 .catalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"))
                 #if DEBUG
                 // `-qaSection live -qaQuery <text>` shows the Live tab's search.
                 .task { if QALaunch.page == nil, let text = UserDefaults.standard.string(forKey: "qaQuery") { query = text } }
                 #endif
-            } else if !store.allLiveSources.isEmpty {
-                // Everything was hidden: say so, rather than asking for a subscription the viewer already has.
-                #if os(tvOS)
-                VStack(spacing: 40) {
-                    EmptyResults(symbol: "eye.slash", title: L10n.text("All Live TV Is Hidden"),
-                                 message: L10n.text("Show platforms and playlists again in Hide or Show Live TV."))
-                    RouteLink { LiveSourcesEditor() } label: { Text(L10n.text("Hide or Show Live TV")) }.buttonStyle(.bordered)
-                }
-                #else
-                EmptyPage(symbol: "eye.slash", title: L10n.text("All Live TV Is Hidden"),
-                          message: L10n.text("Show platforms and playlists again in Hide or Show Live TV."),
-                          action: L10n.text("Hide or Show Live TV"), actionSymbol: "eye", perform: { editing = true })
-                #endif
             } else {
-                EmptyPage(symbol: AppSection.live.icon, title: L10n.text("Connect a Live Subscription"),
-                          message: L10n.text("In Settings, add a TVBox subscription with live playlists, an M3U or TXT live playlist, or live plugins."),
-                          action: AppSection.settings.title, actionSymbol: AppSection.settings.icon, perform: { store.section = .settings })
+                emptySources
             }
         }
+        .task(id: FavoritesInput(channels: favoriteChannels, sources: store.allLiveSources)) { await checkFavorites() }
         .screenBackdrop()
         .tabTitle(L10n.text("Live TV"))
         #if !os(tvOS)
         .toolbar {
+            #if os(macOS)
+            if trimmed.isEmpty, !store.liveSources.isEmpty || !favoriteChannels.isEmpty {
+                ToolbarItem { refreshButton.labelStyle(.iconOnly) }
+            }
+            #endif
             // Hiding a platform, bringing one back, and adding or removing a playlist (#601, #837).
             if !store.allLiveSources.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
@@ -70,6 +81,114 @@ struct LiveView: View {
         .task { if UserDefaults.standard.bool(forKey: "qaEditLive") { try? await Task.sleep(for: .seconds(2)); editing = true } }
         #endif
         #endif
+    }
+
+    private struct FavoritesInput: Equatable {
+        let channels: [Channel]
+        let sources: [LiveSource]
+    }
+
+    private var favoriteRooms: some View {
+        let channels = favoriteChannels
+        let live = channels.filter { liveFavorites[$0.id] != nil }
+        let failed = channels.contains { favoriteFailures.contains($0.id) }
+        return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+            HStack {
+                SectionHeader(title: L10n.text("Favorites Live Now"))
+                if checkingFavorites { ProgressView().controlSize(.small) }
+                #if os(tvOS)
+                Spacer()
+                refreshButton
+                #endif
+            }
+            if !live.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.gridRowSpacing) {
+                    ForEach(live) { channel in
+                        if let room = liveFavorites[channel.id] {
+                            LiveRoomCard(room: room, savedChannel: channel, previewRevision: store.playing == nil ? previewRevision : nil)
+                        }
+                    }
+                }
+            } else if !checkingFavorites, !failed {
+                Text(L10n.text(channels.isEmpty ? "No Favorite Live Rooms Yet" : "No Favorite Rooms Are Live"))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if failed {
+                Text(L10n.text("Some favorite rooms could not be checked."))
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .tvFocusSection()
+    }
+
+    private var refreshButton: some View {
+        Button { Task { await refresh() } } label: { Label(L10n.text("Refresh"), systemImage: "arrow.clockwise") }
+            .controlButton().disabled(checkingFavorites || refreshing)
+            .accessibilityIdentifier("live.refresh")
+    }
+
+    @ViewBuilder private var emptySources: some View {
+        if !store.allLiveSources.isEmpty {
+            #if os(tvOS)
+            VStack(spacing: 40) {
+                EmptyResults(symbol: "eye.slash", title: L10n.text("All Live TV Is Hidden"),
+                             message: L10n.text("Show platforms and playlists again in Hide or Show Live TV."))
+                RouteLink { LiveSourcesEditor() } label: { Text(L10n.text("Hide or Show Live TV")) }.buttonStyle(.bordered)
+            }
+            #else
+            EmptyPage(symbol: "eye.slash", title: L10n.text("All Live TV Is Hidden"),
+                      message: L10n.text("Show platforms and playlists again in Hide or Show Live TV."),
+                      action: L10n.text("Hide or Show Live TV"), actionSymbol: "eye", perform: { editing = true })
+            #endif
+        } else {
+            EmptyPage(symbol: AppSection.live.icon, title: L10n.text("Connect a Live Subscription"),
+                      message: L10n.text("In Settings, add a TVBox subscription with live playlists, an M3U or TXT live playlist, or live plugins."),
+                      action: AppSection.settings.title, actionSymbol: AppSection.settings.icon, perform: { store.section = .settings })
+        }
+    }
+
+    private func refresh() async {
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        async let previews: Void = LivePreviews.shared.refresh(store.liveSources.compactMap(\.platform))
+        await checkFavorites()
+        await previews
+    }
+
+    private func checkFavorites() async {
+        let channels = favoriteChannels
+        let check = UUID()
+        favoriteCheck = check
+        checkingFavorites = !channels.isEmpty
+        defer { if favoriteCheck == check { checkingFavorites = false } }
+
+        var rooms: [String: LiveRoom] = [:]
+        var failures: Set<String> = []
+        let lookup: @Sendable (Channel) async -> (String, Result<LiveRoom?, Error>) = { channel in
+            await (channel.id, Result { try await LiveCatalog.liveFavorite(channel) })
+        }
+        await withTaskGroup(of: (String, Result<LiveRoom?, Error>).self) { group in
+            var pending = channels.makeIterator()
+            for _ in 0..<6 {
+                guard let channel = pending.next() else { break }
+                group.addTask { await lookup(channel) }
+            }
+            for await (id, result) in group {
+                guard !Task.isCancelled, favoriteCheck == check else { group.cancelAll(); break }
+                switch result {
+                case .success(let room): rooms[id] = room
+                case .failure(let error):
+                    failures.insert(id)
+                    Diagnostics.shared.failure("live", "favorite room status", error)
+                }
+                if let channel = pending.next() { group.addTask { await lookup(channel) } }
+            }
+        }
+        guard !Task.isCancelled, favoriteCheck == check else { return }
+        liveFavorites = rooms
+        favoriteFailures = failures
+        previewRevision = check
     }
 }
 
