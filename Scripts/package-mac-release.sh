@@ -5,7 +5,7 @@
 #   Scripts/package-mac-release.sh ... [--profile <Developer ID .provisionprofile> | --no-profile]
 # --profile turns on iCloud sync (Sources/TVCore/CloudSync.swift): it embeds the profile and gives the app the key-value
 # store of Config/iCloud.entitlements, the one the iPhone, iPad and Apple TV apps use. The profile must be a Developer
-# ID profile for com.jo32.yingxia.macos with iCloud. Without it the app has no entitlements and sync stays on this Mac.
+# ID profile for the built app's bundle ID and shared iCloud store. Without it sync stays on this Mac.
 # Without --profile it uses ~/.config/yingxia/mac-developer-id.provisionprofile when that file exists (the release
 # machine keeps it there); --no-profile signs without iCloud.
 # Without a notary profile or key the app is signed but not notarized (local testing only). A keychain
@@ -47,8 +47,10 @@ if [ "$BUILD" = 1 ]; then
   Scripts/build-apple-ffmpeg.sh
   Scripts/build-apple-libass.sh
   xcodegen generate >/dev/null
+  # The ad hoc build is signed again below, with iCloud only when the Developer ID profile allows it.
   xcodebuild -project TVBox.xcodeproj -scheme TVBox-macOS -configuration Release -derivedDataPath "$DERIVED" \
-    ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build | tail -3
+    ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+    ICLOUD_ENTITLEMENTS= build | tail -3
 fi
 
 # Early macOS 27.2 betas crash at launch on back-deployed Foundation symbols (TestFlight 51/52 on iOS).
@@ -81,8 +83,13 @@ if [ -n "$PROFILE" ]; then
   pb() { /usr/libexec/PlistBuddy -c "Print $1" "$2" 2>/dev/null || true; }
   TEAM=$(pb ':TeamIdentifier:0' "$PROFILE_PLIST")
   BUNDLE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$UNIVERSAL/Contents/Info.plist")
-  KVS=$(pb ':com.apple.developer.ubiquity-kvstore-identifier' Config/iCloud.entitlements)
-  KVS=${KVS/\$\(TeamIdentifierPrefix\)/$TEAM.}
+  STORE_BUNDLE=$(pb ':YingxiaCloudStoreBundleIdentifier' "$UNIVERSAL/Contents/Info.plist")
+  # Older official builds prepared with --skip-build predate this Info.plist setting.
+  if [ -z "$STORE_BUNDLE" ] && [ "$BUNDLE" = com.jo32.yingxia.macos ]; then
+    STORE_BUNDLE=com.jo32.yingxia.ios
+  fi
+  [ -n "$STORE_BUNDLE" ] || { echo "missing iCloud store identifier for $BUNDLE; rebuild the app" >&2; exit 1; }
+  KVS=$TEAM.$STORE_BUNDLE
   ALLOWED_KVS=$(pb ':Entitlements:com.apple.developer.ubiquity-kvstore-identifier' "$PROFILE_PLIST")
   # Sign in with Apple (Settings › Account) when the profile has it; Info.plist's YingxiaAppleSignIn tells the app.
   SIWA=$(pb ':Entitlements:com.apple.developer.applesignin:0' "$PROFILE_PLIST")

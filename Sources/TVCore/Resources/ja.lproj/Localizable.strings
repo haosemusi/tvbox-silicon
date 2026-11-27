@@ -285,6 +285,10 @@
 "Unavailable Sources" = "利用できないソース";
 
 "Done" = "完了";
+"Link" = "リンク";
+"Cloud Links" = "クラウドストレージのリンク";
+"Scan to open the link." = "コードを読み取ってリンクを開きます。";
+"Xunlei Drive" = "迅雷クラウド";
 
 "Retry failed sources" = "失敗したソースを再検索";
 
@@ -501,6 +505,9 @@
 "Following" = "フォロー中";
 "Bilibili Live could not be reached. Try again later." = "ビリビリ生配信に接続できません。しばらくしてからもう一度お試しください。";
 "Quality" = "画質";
+"Playback Mode" = "再生方式";
+"Couldn’t switch playback mode" = "再生方式を切り替えられませんでした";
+"This playback mode is no longer available." = "この再生方式は利用できなくなりました。";
 "Audio Quality" = "音質";
 "Auto" = "自動";
 "LIVE" = "配信中";
@@ -636,7 +643,7 @@
 "Show All Sources" = "すべてのソースを表示";
 "Show All" = "すべて表示";
 "Hide All" = "すべて隠す";
-"Pinned Sources" = "固定したソース";
+"No Pinned Sources" = "固定したソースがありません";
 "Search history" = "視聴履歴を検索";
 "Manage history" = "履歴を管理";
 "Select all" = "すべて選択";
@@ -689,6 +696,13 @@
 "Huya Live" = "虎牙ライブ";
 "Douyin Live" = "Douyinライブ";
 "Recommended" = "おすすめ";
+"Online Games" = "オンラインゲーム";
+"Single-Player Games" = "シングルプレイ";
+"Entertainment" = "エンタメ";
+"Mobile Games" = "モバイルゲーム";
+"All Categories" = "すべてのカテゴリ";
+"Favorite Live Categories" = "お気に入りのライブカテゴリ";
+"This live platform is unavailable." = "このライブ配信サービスは利用できません。";
 "%@ could not be reached. Try again later." = "%@に接続できませんでした。しばらくしてからもう一度お試しください。";
 "Original" = "オリジナル";
 "Super HD" = "超高画質";
@@ -1760,6 +1774,8 @@
 "Sign in to Bilibili in Settings first." = "先に設定で bilibili にサインインしてください。";
 "UP主" = "投稿者";
 "Watch Later" = "後で見る";
+"Remove from Watch Later" = "後で見るから削除";
+"Removed from Watch Later." = "「後で見る」から削除しました。";
 "Watch Live" = "ライブを見る";
 "Skip Intro" = "オープニングをスキップ";
 "Skip Outro" = "エンディングをスキップ";
@@ -1844,6 +1860,7 @@
 "Sign-In Needed" = "サインインが必要";
 "Source" = "ソース";
 "Source Address or Key" = "ソースのアドレスまたはキー";
+"Copy Source Address" = "ソースのアドレスをコピー";
 "The download isn't the plugin %@." = "ダウンロードしたファイルはプラグイン %@ ではありません。";
 "The live stream ended." = "ライブ配信は終了しました。";
 "The live stream sent no picture." = "ライブ配信から映像が届きませんでした。";
@@ -2415,6 +2432,14 @@
 "This program can no longer be replayed." = "この番組は見逃し再生の期間が終わりました。";
 
 "Search results reached the memory limit. Try a more specific search." = "検索結果がメモリ上限に達しました。検索条件を絞り込んでください。";
+
+"Show in One Column" = "1 列で表示";
+"Show in Two Columns" = "2 列で表示";
+"Select Sources" = "ソースを選択";
+"Danmaku Priority" = "弾幕の優先順位";
+"Subscription First" = "購読ソースを優先";
+"App First" = "アプリを優先";
+"If the first choice has no comments, the app tries the other." = "優先したソースに弾幕がない場合は、もう一方を試します。";
 
 "Favorites Live Now" = "配信中のお気に入り";
 "No Favorite Live Rooms Yet" = "お気に入りの配信ルームはまだありません";

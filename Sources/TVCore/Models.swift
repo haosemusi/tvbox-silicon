@@ -365,6 +365,8 @@ public struct Channel: Identifiable, Codable, Hashable, Sendable {
     public var subtitles: [ExternalSubtitle] = []
     /// Stretches the source marks as opening or ending credits. Not saved either.
     public var skips: [PlaybackSkip] = []
+    /// Choices for the current catalog episode, fetched again when the viewer switches modes.
+    public var playbackModes: PlaybackModes? = nil
     /// The Bilibili part playing, for its chapters, subtitles and the account's watch progress. Not saved.
     public var bilibiliPart: BilibiliAPI.Part? = nil
     /// A live channel's other addresses, after `url`: a playlist that lists the channel more than once in a group, or

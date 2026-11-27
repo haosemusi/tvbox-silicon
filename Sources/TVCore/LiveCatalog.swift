@@ -96,11 +96,26 @@ public struct LivePlatform: Hashable, Identifiable, Sendable {
 }
 
 /// A group of rooms a platform lists together: a game, a category, or its recommendations (empty id).
-public struct LiveArea: Identifiable, Hashable, Sendable {
+public struct LiveArea: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public init(id: String, name: String) { self.id = id; self.name = name }
     static var recommended: LiveArea { LiveArea(id: "", name: L10n.text("Recommended")) }
+}
+
+/// A top-level filter and the areas that can be browsed within it.
+public struct LiveAreaGroup: Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let areas: [LiveArea]
+
+    init(id: String, name: String, areas: [LiveArea]) {
+        self.id = id; self.name = name; self.areas = areas
+    }
+
+    init(area: LiveArea) {
+        self.init(id: area.id, name: area.name, areas: [area])
+    }
 }
 
 /// A live room as the room lists show it.
@@ -141,6 +156,23 @@ public struct LiveRoom: Identifiable, Hashable, Sendable {
 }
 
 public enum LiveCatalog {
+    /// Categories for the platform page, with the recommendation feed when it has content.
+    public static func browse(_ platform: LivePlatform) async throws -> (groups: [LiveAreaGroup], feed: LivePluginCatalog.HomeFeed?) {
+        if let plugin = platform.plugin { return try await LivePluginCatalog.browse(platform, plugin: plugin) }
+        if platform.scheme == "huya-live" {
+            let groups = await HuyaLiveAreas.groups()
+            try Task.checkCancellation()
+            if !groups.isEmpty { return (groups, nil) }
+
+            // The legacy script calls its unfiltered room list “Recommended”. Use its game categories
+            // during an outage, or keep the unfiltered list accessible if it is the only entry.
+            let fallback = try await areas(platform)
+            let games = fallback.filter { !$0.id.isEmpty }
+            return ((games.isEmpty ? fallback : games).map(LiveAreaGroup.init(area:)), nil)
+        }
+        return (try await areas(platform).map(LiveAreaGroup.init(area:)), nil)
+    }
+
     public static func areas(_ platform: LivePlatform) async throws -> [LiveArea] {
         if let plugin = platform.plugin { return try await LivePluginCatalog.areas(plugin) }
         let reply = try await platform.call([:])
@@ -190,6 +222,10 @@ public enum LiveCatalog {
         return id.isEmpty || id == "/" ? nil : (platform, id)
     }
     public static func isRoom(_ url: URL) -> Bool { room(url) != nil }
+    public static func isRecommendedBilibiliRoom(_ url: URL) -> Bool {
+        guard let (platform, _) = room(url) else { return false }
+        return platform.id == "bilibili" && platform.plugin == nil
+    }
     /// Whether the address has a live platform's shape (`<name>-live://room/<id>`), known to this copy or not:
     /// favorites keep a room by its address even before the platforms load.
     public static func isRoomAddress(_ url: URL) -> Bool {
@@ -252,6 +288,49 @@ public enum LiveCatalog {
         let name = channel.name.isEmpty ? (title ?? platform.name) : channel.name
         return (Channel(name: name, group: channel.group.isEmpty ? platform.name : channel.group, url: url, logo: channel.logo, headers: headers),
                 qualities, reply["current"]?.double.map { Int($0) })
+    }
+
+    /// Older Bilibili scripts hand the player only one CDN address. The room API also offers other
+    /// HLS formats and CDN hosts at the same quality, which can take over if that address stalls.
+    public static func bilibiliBackupLines(for room: URL, after failed: URL, quality: Int?) async throws -> [ChannelLine] {
+        guard isRecommendedBilibiliRoom(room), let id = Int(room.lastPathComponent), id > 0 else { return [] }
+        let endpoint = LiveHTTP.url("https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo",
+                                    [("room_id", String(id)), ("protocol", "1"), ("format", "1,2"), ("codec", "0"),
+                                     ("qn", String(quality ?? 10000)), ("platform", "web"), ("ptype", "8")])
+        let signer = BilibiliSigner.shared
+        let cookie = await signer.cookie(account: BilibiliAccount.load().cookie)
+        let reply = try await signer.json(endpoint, cookie: cookie)
+        return try bilibiliBackupLines(reply, after: failed)
+    }
+
+    static func bilibiliBackupLines(_ reply: [String: JSONValue], after failed: URL) throws -> [ChannelLine] {
+        try BilibiliAPI.check(reply)
+        guard let data = reply["data"]?.object, data["live_status"]?.int == 1 else {
+            throw TVError.unsupported(L10n.text("This live room is not broadcasting right now."))
+        }
+        let streams = data["playurl_info"]?.object?["playurl"]?.object?["stream"]?.array ?? []
+        let formats = streams.compactMap(\.object).filter { $0["protocol_name"]?.string == "http_hls" }
+            .flatMap { $0["format"]?.array ?? [] }.compactMap(\.object)
+        // A direct TS playlist names the stream; fMP4 normally uses an index under the stream directory.
+        let preferred = failed.lastPathComponent == "index.m3u8" ? ["ts", "fmp4"] : ["fmp4", "ts"]
+        let headers = ["Referer": "https://live.bilibili.com/", "User-Agent": LiveHTTP.desktopAgent]
+        func streamKey(_ url: URL) -> String { (url.host()?.lowercased() ?? "") + url.path }
+        var seen = Set([streamKey(failed)])
+        var lines: [ChannelLine] = []
+        for format in preferred {
+            for entry in formats where entry["format_name"]?.string == format {
+                for codec in (entry["codec"]?.array ?? []).compactMap(\.object) where codec["codec_name"]?.string == "avc" {
+                    guard let path = codec["base_url"]?.string, path.hasPrefix("/") else { continue }
+                    for mirror in (codec["url_info"]?.array ?? []).compactMap(\.object) {
+                        guard let origin = mirror["host"]?.string,
+                              let url = try? WebAddress.resolve(origin + path + (mirror["extra"]?.string ?? "")),
+                              seen.insert(streamKey(url)).inserted else { continue }
+                        lines.append(ChannelLine(url: url, headers: headers))
+                    }
+                }
+            }
+        }
+        return Array(lines.prefix(3))
     }
 
     /// A playlist channel whose FLV address is a platform's stream, directly or through a relay, as the

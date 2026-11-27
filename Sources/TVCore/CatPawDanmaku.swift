@@ -13,11 +13,37 @@ public enum CatPawDanmaku {
     /// Keeps the client of each CatPawOpen source that plays, for its episodes' comments.
     static func remember(_ client: CatalogClient) {
         guard client.site.raw["catPawOpen"] != nil else { return }
-        lock.withLock { clients[client.site.sourceKey] = client }
+        let key = EpisodeSkipSettings.scope(origin: client.origin, source: client.site.sourceKey, video: "")
+        lock.withLock { clients[key] = client }
     }
 
     static func client(for context: PlaybackHistoryContext) -> CatalogClient? {
-        lock.withLock { clients[context.sourceKey] }
+        let key = EpisodeSkipSettings.scope(origin: context.origin, source: context.sourceKey, video: "")
+        return lock.withLock { clients[key] }
+    }
+
+    private static func cacheKey(_ context: PlaybackHistoryContext) -> String {
+        "catpaw-danmaku|" + DanmakuResolver.episodeKey(context)
+    }
+
+    public static func cachedComments(for context: PlaybackHistoryContext, cache: MediaCache = .shared,
+                                      ticket: MediaCache.Ticket? = nil) async throws -> AutomaticDanmakuResult? {
+        let key = cacheKey(context), ticket = ticket ?? cache.ticket()
+        if let data = cache.data(for: key, kind: .danmaku, scope: context.id),
+           var result = try? JSONDecoder().decode(AutomaticDanmakuResult.self, from: data) {
+            result.cached = true
+            return result
+        }
+        guard let result = await comments(for: context) else { return nil }
+        try Task.checkCancellation()
+        if let data = try? JSONEncoder().encode(result) {
+            cache.store(data, for: key, kind: .danmaku, scope: context.id, ttl: 7 * 86400, ticket: ticket)
+        }
+        return result
+    }
+
+    public static func forget(_ context: PlaybackHistoryContext, cache: MediaCache = .shared) {
+        cache.remove(cacheKey(context), kind: .danmaku, scope: context.id)
     }
 
     /// The bundle's comments for the episode, or nil when its source isn't a CatPawOpen one that played, or the

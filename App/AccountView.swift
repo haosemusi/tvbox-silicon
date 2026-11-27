@@ -604,28 +604,3 @@ private struct SignInButton: View {
     }
 }
 #endif
-
-/// The row on Settings that opens the Account page: the name when signed in, otherwise what signing in is for.
-struct AccountSettingsRow: View {
-    @State private var accounts = AccountStore.shared
-    var body: some View {
-        Group {
-            #if os(tvOS)
-            TVSettingsLink(title: L10n.text("Account"), value: accounts.account?.displayName ?? L10n.text("Not signed in")) { AccountView() }
-            #else
-            SettingsLinkRow(symbol: "person.crop.circle.fill", tint: Brand.indigo, title: accounts.account?.displayName ?? L10n.text("Sign In"),
-                            subtitle: subtitle) { AccountView() }
-            #endif
-        }
-        .task { await accounts.refresh() }
-        .task { await accounts.checkAppTransaction() }
-    }
-
-    private var subtitle: String {
-        guard let account = accounts.account else {
-            return accounts.proAvailable ? L10n.text("Feedback points and Pro codes") : L10n.text("Feedback points")
-        }
-        let points = L10n.text("%lld points", account.feedback.points)
-        return accounts.isPro ? "\(L10n.text("Pro")) · \(points)" : points
-    }
-}

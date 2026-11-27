@@ -286,6 +286,9 @@ struct LivePluginSourcePage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [LivePlugins.Entry]?
     @State private var failure: String?
+    #if !os(tvOS)
+    @State private var copiedAddress = false
+    #endif
 
     var body: some View {
         content
@@ -303,6 +306,18 @@ struct LivePluginSourcePage: View {
         }
         #else
         Form {
+            Section {
+                Button(action: copyAddress) {
+                    Label(L10n.text("Copy Source Address"), systemImage: "doc.on.doc")
+                }
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: source.url.absoluteString)
+                    if copiedAddress {
+                        Text(L10n.text("Copied to the clipboard.")).foregroundStyle(Brand.accent)
+                    }
+                }
+            }
             if let entries { LivePluginOfferSection(title: L10n.text("Plugins"), address: source.url, entries: entries) }
             else if let failure {
                 Section { Button(L10n.text("Try Again")) { Task { await load() } } } footer: { Text(failure).foregroundStyle(Brand.rose) }
@@ -319,6 +334,19 @@ struct LivePluginSourcePage: View {
         .navigationTitle(source.name)
         #endif
     }
+
+    #if !os(tvOS)
+    private func copyAddress() {
+        let address = source.url.absoluteString
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        copiedAddress = NSPasteboard.general.setString(address, forType: .string)
+        #else
+        UIPasteboard.general.string = address
+        copiedAddress = true
+        #endif
+    }
+    #endif
 
     private func load() async {
         failure = nil

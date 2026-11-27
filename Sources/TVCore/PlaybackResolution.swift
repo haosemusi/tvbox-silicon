@@ -45,6 +45,21 @@ public struct PlaybackPlan: Sendable {
     public let subtitles: [ExternalSubtitle]
     /// The play result's opening and ending credits (`skips`).
     public let skips: [PlaybackSkip]
+    /// A list of resolutions for the same episode, in descending quality.
+    public var rankedQualities: [PlaybackChoice]? {
+        guard choices.count > 1 else { return nil }
+        let ranked = choices.compactMap { choice -> (PlaybackChoice, Int, Int)? in
+            let label = choice.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard let match = label.wholeMatch(of: /(?:([1-9][0-9]{2,3})\s*P|([248])K)\s*(\+|[0-9]{2,3}(?:\s*FPS)?)?/) else { return nil }
+            let height = match.1.flatMap { Int($0) } ?? (match.2.flatMap { Int($0) } ?? 0) * 540
+            let suffix = match.3.map(String.init) ?? ""
+            let rate = suffix == "+" ? 1 : Int(suffix.prefix(while: { $0.isNumber })) ?? 0
+            return (choice, height, rate)
+        }
+        guard ranked.count == choices.count else { return nil }
+        return ranked.sorted { ($0.1, $0.2) > ($1.1, $1.2) }.map(\.0)
+    }
+
     public init(choices: [PlaybackChoice], headers: [String: String], group: String, requiresWebDetection: Bool, click: String = "", webPlayURL: String = "",
                 subtitles: [ExternalSubtitle] = [], skips: [PlaybackSkip] = []) {
         self.skips = skips
@@ -55,5 +70,24 @@ public struct PlaybackPlan: Sendable {
         self.click = click
         self.webPlayURL = webPlayURL
         self.subtitles = subtitles
+    }
+}
+
+/// The plugin's playback modes for this episode. Labels and IDs are kept for the player menu.
+public struct PlaybackModes: Hashable, Sendable {
+    public struct Option: Identifiable, Hashable, Sendable {
+        public let id: Int
+        public let name: String
+    }
+
+    public let options: [Option]
+    public let selected: Int
+    public let isQuality: Bool
+    public var currentName: String? { options.first { $0.id == selected }?.name }
+
+    init(choices: [PlaybackChoice], selected: Int, isQuality: Bool = false) {
+        options = choices.map { Option(id: $0.id, name: $0.name) }
+        self.selected = selected
+        self.isQuality = isQuality
     }
 }

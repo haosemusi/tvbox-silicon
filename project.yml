@@ -24,8 +24,9 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ''
-    # Config/iCloud.entitlements once the App IDs and profiles have iCloud (Sources/TVCore/CloudSync.swift).
-    ICLOUD_ENTITLEMENTS: ''
+    # Signed builds need profiles that authorize this iCloud key-value store.
+    ICLOUD_ENTITLEMENTS: Config/iCloud.entitlements
+    ICLOUD_KVSTORE_BUNDLE_IDENTIFIER: com.jj.yingxia.ios
     # YES once the App IDs and profiles have Sign in with Apple, with an entitlements file that has it
     # (Config/AppleSignIn.entitlements or Config/iCloud-AppleSignIn.entitlements as ICLOUD_ENTITLEMENTS). Info.plist's
     # YingxiaAppleSignIn tells the app (App/AccountStore.swift); Telegram sign-in works without it.
@@ -128,8 +129,9 @@ targets:
         SUScheduledCheckInterval: 21600
         SUVerifyUpdateBeforeExtraction: true
         SURequireSignedFeed: true
+        YingxiaCloudStoreBundleIdentifier: $(ICLOUD_KVSTORE_BUNDLE_IDENTIFIER)
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.macos
+      PRODUCT_BUNDLE_IDENTIFIER: com.jj.yingxia.macos
       CODE_SIGN_ENTITLEMENTS: $(ICLOUD_ENTITLEMENTS)
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   TVBox-iOS:
@@ -176,7 +178,7 @@ targets:
       # and JNI entry points with dlsym; keep the global ones that -export_dynamic exports.
       STRIP_STYLE: non-global
       ARCHS: arm64
-      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.ios
+      PRODUCT_BUNDLE_IDENTIFIER: com.jj.yingxia.ios
       CODE_SIGN_ENTITLEMENTS: $(ICLOUD_ENTITLEMENTS)
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       # Keep in step with AppIconChoice (App/AppIcons.swift).
@@ -257,7 +259,7 @@ targets:
       # and JNI entry points with dlsym; keep the global ones that -export_dynamic exports.
       STRIP_STYLE: non-global
       ARCHS: arm64
-      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.tv
+      PRODUCT_BUNDLE_IDENTIFIER: com.jj.yingxia.tv
       CODE_SIGN_ENTITLEMENTS: $(ICLOUD_ENTITLEMENTS)
       ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
     info:

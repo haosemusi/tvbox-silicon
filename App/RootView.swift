@@ -1,5 +1,8 @@
 import SwiftUI
 import TVCore
+#if os(iOS)
+import UIKit
+#endif
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More"
@@ -120,6 +123,7 @@ struct RootView: View {
                     .overlay { ThemedTitleBand() }
             }
             .onChange(of: store.section) { detailPath = NavigationPath() }
+            .onChange(of: store.videoSearchRevision) { detailPath = NavigationPath() }
             .onChange(of: store.hidesSidebar) { _, hide in
                 if hide { columnsBefore = columns }
                 withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : columnsBefore }
@@ -312,7 +316,14 @@ struct RootView: View {
                     .navigationDestination(for: AppSection.self) { content($0).tvDefaultControls() }
             }
             .environment(\.openRoute, RouteOpener { morePath.append($0) })
-        } else { RouteStack { content(item).tvDefaultControls() } }
+            #if os(iOS)
+            .background {
+                KeepMoreTabPath(enabled: phoneTabs && store.section == .more && !morePath.isEmpty)
+            }
+            #endif
+        } else {
+            RouteStack(reset: item == .search ? store.videoSearchRevision : 0) { content(item).tvDefaultControls() }
+        }
     }
 
     #if os(tvOS)
@@ -369,6 +380,82 @@ struct RootView: View {
         }
     }
 }
+
+#if os(iOS)
+/// SwiftUI asks UIKit to pop the tab's navigation stack on reselection. Keep the More menu's
+/// pushed page in place by declining the tap before the tab controller can pop it.
+private struct KeepMoreTabPath: UIViewControllerRepresentable {
+    let enabled: Bool
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.enabled = enabled
+        controller.updateDelegate()
+    }
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) {
+        controller.restoreDelegate()
+    }
+
+    final class Controller: UIViewController, UITabBarControllerDelegate {
+        var enabled = false
+        private weak var tabs: UITabBarController?
+        private weak var previous: (any UITabBarControllerDelegate)?
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            updateDelegate()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            updateDelegate()
+        }
+
+        func updateDelegate() {
+            guard enabled, let tabBarController else { restoreDelegate(); return }
+            if tabs !== tabBarController { restoreDelegate() }
+            guard tabBarController.delegate !== self else { return }
+            tabs = tabBarController
+            previous = tabBarController.delegate
+            tabBarController.delegate = self
+        }
+
+        func restoreDelegate() {
+            if let tabs, tabs.delegate === self { tabs.delegate = previous }
+            tabs = nil
+            previous = nil
+        }
+
+        func tabBarController(_ tabs: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+            if enabled, tabs.selectedViewController === viewController { return false }
+            return previous?.tabBarController?(tabs, shouldSelect: viewController) ?? true
+        }
+
+        @available(iOS 18, *)
+        func tabBarController(_ tabs: UITabBarController, shouldSelectTab tab: UITab) -> Bool {
+            if enabled, tabs.selectedTab === tab { return false }
+            return previous?.tabBarController?(tabs, shouldSelectTab: tab) ?? true
+        }
+
+        // UIKit's optional delegate callbacks are forwarded to SwiftUI, including normal tab selection.
+        override nonisolated func responds(to selector: Selector!) -> Bool {
+            super.responds(to: selector) || MainActor.assumeIsolated { previous?.responds(to: selector) == true }
+        }
+
+        override nonisolated func forwardingTarget(for selector: Selector!) -> Any? {
+            let forwarded = MainActor.assumeIsolated {
+                ForwardedDelegate(target: previous?.responds(to: selector) == true ? previous : nil)
+            }
+            return forwarded.target ?? super.forwardingTarget(for: selector)
+        }
+
+        // The delegate is main-actor isolated. NSObject's forwarding signature is nonisolated.
+        private struct ForwardedDelegate: @unchecked Sendable {
+            let target: (any UITabBarControllerDelegate)?
+        }
+    }
+}
+#endif
 
 /// A section's own page, as its tab shows it, More pushes it, or a heading on another page opens it (`SectionOpener`).
 struct SectionPage: View {
@@ -622,12 +709,17 @@ extension EnvironmentValues {
 /// A tab's stack, with its own path so pages can be pushed from code (`openRoute`).
 private struct RouteStack<Root: View>: View {
     @State private var stack = RoutePath()
+    private let reset: Int
     private let root: Root
-    init(@ViewBuilder root: () -> Root) { self.root = root() }
+    init(reset: Int = 0, @ViewBuilder root: () -> Root) {
+        self.reset = reset
+        self.root = root()
+    }
     var body: some View {
         @Bindable var stack = stack
         NavigationStack(path: $stack.path) { root.routeDestinations() }
             .environment(\.openRoute, stack.opener)
+            .onChange(of: reset) { stack.path = NavigationPath() }
     }
 }
 

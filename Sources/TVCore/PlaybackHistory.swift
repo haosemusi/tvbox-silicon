@@ -153,12 +153,7 @@ extension PlaybackHistoryEntry {
 
     public init(file: URL? = nil, cache: MediaCache = .shared, defaults: UserDefaults = .standard) {
         self.cache = cache; self.defaults = defaults
-        #if os(tvOS)
-        let directory = URL.cachesDirectory
-        #else
-        let directory = URL.applicationSupportDirectory
-        #endif
-        self.file = file ?? directory.appending(path: "playback-history-v1.json")
+        self.file = file ?? AppLibraryStorage.libraryDirectory.appending(path: "playback-history-v1.json")
         self.persistence = PlaybackHistoryPersistence.writer(for: self.file)
         if let latest = persistence.latestEntries {
             entries = latest; entriesRevision = persistence.latestRevision

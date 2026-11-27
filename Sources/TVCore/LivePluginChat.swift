@@ -79,7 +79,6 @@ public final class LivePluginChat: LiveChat, @unchecked Sendable {
                 transport["url"] = .string(address); transport["kind"] = .string("websocket")
             } else if let address = args["_polling_url"]?.string, !address.isEmpty {
                 transport["url"] = .string(address); transport["kind"] = .string("http_polling")
-                if let method = args["_polling_method"]?.string { transport["polling"] = .object(["method": .string(method), "sendOnConnect": .bool(true)]) }
             }
         }
         guard let address = transport["url"]?.string.flatMap(URL.init(string:)), let scheme = address.scheme?.lowercased(),
@@ -111,28 +110,20 @@ public final class LivePluginChat: LiveChat, @unchecked Sendable {
 
         // Stopping the chat closes the socket or the polls, which a waiting receive doesn't notice by itself.
         try await withTaskCancellationHandler {
-            try await run(connection, id: id, address: address, polling: polling, transport: transport, headers: headers)
+            if polling {
+                let options = transport["polling"]?.object ?? [:]
+                if options["sendOnConnect"] != .bool(false) { try await connection.startPolling() }
+                let method = options["method"]?.string ?? args["_polling_method"]?.string ?? "POST"
+                try await connection.runPolls(address: address, method: method, headers: headers)
+            } else {
+                var request = URLRequest(url: address, timeoutInterval: 20)
+                for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+                let protocols = (transport["subprotocols"]?.array ?? []).compactMap(\.string)
+                if !protocols.isEmpty { request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol") }
+                try await connection.runSocket(request)
+            }
         } onCancel: {
             Task { await connection.close() }
-        }
-    }
-
-    private func run(_ connection: PluginChatConnection, id: String, address: URL, polling: Bool,
-                     transport: [String: JSONValue], headers: [String: String]) async throws {
-        let runtime = LivePluginRuntime.shared
-        if polling {
-            await connection.apply(try await runtime.call(plugin, "onDanmakuOpen", ["connectionId": .string(id)], timeout: 30))
-            let options = transport["polling"]?.object ?? [:]
-            if options["sendOnConnect"].map({ if case .bool(true) = $0 { true } else { false } }) ?? false {
-                await connection.pollOnce(fallback: ["url": .string(address.absoluteString), "method": options["method"] ?? .string("GET")])
-            }
-            try await connection.runPolls(defaultHeaders: headers)
-        } else {
-            var request = URLRequest(url: address, timeoutInterval: 20)
-            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-            let protocols = (transport["subprotocols"]?.array ?? []).compactMap(\.string)
-            if !protocols.isEmpty { request.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol") }
-            try await connection.runSocket(request)
         }
     }
 
@@ -179,7 +170,7 @@ actor PluginChatConnection {
     private var closed = false
     private let polls: AsyncStream<[String: JSONValue]>
     private let pollQueue: AsyncStream<[String: JSONValue]>.Continuation
-    private var polled = false
+    private var hasQueuedPoll = false
     /// The first frames each way go to the log, for reports of a chat that stays empty.
     private var logged = 0
 
@@ -198,7 +189,7 @@ actor PluginChatConnection {
             if case .string(let text) = frame { note("out", text) } else { note("out", "binary") }
             if let socket { try? await socket.send(frame) } else { waiting.append(frame) }
         }
-        if let poll = reply["poll"]?.object { polled = true; pollQueue.yield(poll) }
+        if let poll = reply["poll"]?.object { hasQueuedPoll = true; pollQueue.yield(poll) }
         if let timer = reply["timer"]?.object { schedule(timer) }
     }
 
@@ -239,11 +230,14 @@ actor PluginChatConnection {
 
     // MARK: HTTP polling
 
-    /// Makes the first request when the plugin asked for one on connect but gave none itself.
-    func pollOnce(fallback: [String: JSONValue]) { if !polled { polled = true; pollQueue.yield(fallback) } }
+    /// Polling drivers supply the first request when creating the session or on the first tick.
+    func startPolling() async throws {
+        guard !closed, !hasQueuedPoll else { return }
+        await apply(try await LivePluginRuntime.shared.call(plugin, "onDanmakuTick", ["connectionId": .string(id), "reason": .string("polling")], timeout: 30))
+    }
 
     /// Makes each request the plugin asks for and gives it the response, until the connection closes.
-    func runPolls(defaultHeaders: [String: String]) async throws {
+    func runPolls(address: URL, method: String, headers: [String: String]) async throws {
         var last = ContinuousClock.now - .seconds(1)
         var failures = 0
         for await poll in polls {
@@ -252,7 +246,9 @@ actor PluginChatConnection {
             let wait = last + .seconds(1) - ContinuousClock.now
             if wait > .zero { try await Task.sleep(for: wait) }
             last = ContinuousClock.now
-            guard let request = Self.request(poll, headers: defaultHeaders) else { continue }
+            guard let request = Self.request(poll, address: address, method: method, headers: headers) else {
+                throw LivePluginError(code: "INVALID_RESPONSE", message: "Invalid danmaku poll URL")
+            }
             var frame: [String: JSONValue] = ["connectionId": .string(id), "frameType": .string("http_response")]
             do {
                 let (data, response) = try await Self.network.data(for: request)
@@ -318,16 +314,20 @@ actor PluginChatConnection {
         return write["text"]?.string.map { .string($0) }
     }
 
-    /// The request a poll describes: `url` (with `query` added), `method`, `headers` over the plan's, and a body.
-    private static func request(_ poll: [String: JSONValue], headers: [String: String]) -> URLRequest? {
-        guard let address = poll["url"]?.string, var parts = URLComponents(string: address),
+    /// Each poll may override the connection's URL, method and headers or add a body.
+    static func request(_ poll: [String: JSONValue], address: URL, method: String, headers: [String: String]) -> URLRequest? {
+        let override = poll["url"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let urlText = override.flatMap { $0.isEmpty ? nil : $0 } ?? address.absoluteString
+        guard var parts = URLComponents(string: urlText), parts.host?.isEmpty == false,
               let scheme = parts.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
-        if let query = poll["query"]?.object, !query.isEmpty {
-            parts.queryItems = (parts.queryItems ?? []) + query.keys.sorted().compactMap { key in query[key]?.string.map { URLQueryItem(name: key, value: $0) } }
+        if let query = poll["query"]?.object?.compactMapValues(\.string), !query.isEmpty {
+            let existing = (parts.queryItems ?? []).filter { query[$0.name] == nil }
+            parts.queryItems = existing + query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
         guard let url = parts.url else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.httpMethod = (poll["method"]?.string ?? "GET").uppercased()
+        let requestedMethod = poll["method"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.httpMethod = (requestedMethod.flatMap { $0.isEmpty ? nil : $0 } ?? method).uppercased()
         for (name, value) in headers where name.lowercased() != "cookie" { request.setValue(value, forHTTPHeaderField: name) }
         for (name, value) in (poll["headers"]?.object ?? [:]).compactMapValues(\.string) where name.lowercased() != "cookie" {
             request.setValue(value, forHTTPHeaderField: name)

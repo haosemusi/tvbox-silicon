@@ -279,13 +279,24 @@ struct BilibiliSpaceHeader: View {
 /// A video's counts and the account's like, coins, favourite and watch later on it: the action bar and Apple TV's video
 /// page share it.
 @MainActor @Observable final class BilibiliVideoActions {
+    static let watchLaterChanged = Notification.Name("BilibiliWatchLaterChanged")
     private(set) var state: BilibiliAPI.VideoState?
+    private(set) var isInWatchLater = false
     private var busy = false
     var message: String?
     /// An action that needs the account: Apple TV opens the sign-in screen rather than saying so.
     var needsSignIn = false
 
-    func load(_ bvid: String) async { state = try? await BilibiliAPI.state(bvid: bvid) }
+    func load(_ bvid: String, listedInWatchLater: Bool = false) async {
+        async let details = try? BilibiliAPI.state(bvid: bvid)
+        async let later = BilibiliAPI.signedIn ? try? BilibiliAPI.watchLaterIDs() : nil
+        let (video, watchLaterIDs) = await (details, later)
+        guard !Task.isCancelled else { return }
+        isInWatchLater = video.flatMap { item in watchLaterIDs?.contains(item.aid) } ?? listedInWatchLater
+        state = video
+    }
+
+    var watchLaterTitle: String { L10n.text(isInWatchLater ? "Remove from Watch Later" : "Watch Later") }
 
     /// The coins the account may still give the video.
     var coinsLeft: Int { max(0, (state?.maxCoins ?? 2) - (state?.coined ?? 0)) }
@@ -334,8 +345,11 @@ struct BilibiliSpaceHeader: View {
     func watchLater() async {
         await perform {
             guard let current = state else { return }
-            try await BilibiliAPI.watchLater(aid: current.aid)
-            message = L10n.text("Added to Watch Later.")
+            let add = !isInWatchLater
+            try await BilibiliAPI.watchLater(aid: current.aid, add)
+            isInWatchLater = add
+            message = L10n.text(add ? "Added to Watch Later." : "Removed from Watch Later.")
+            NotificationCenter.default.post(name: Self.watchLaterChanged, object: nil)
         }
     }
 
@@ -374,7 +388,7 @@ struct BilibiliActionBar: View {
                 .accessibilityIdentifier("bilibili.coin")
                 action("star", on: state?.favorited == true, count: state?.favorites, title: L10n.text("Favorite")) { await model.favorite() }
                     .accessibilityIdentifier("bilibili.favorite")
-                action("clock", on: false, count: nil, title: L10n.text("Watch Later")) { await model.watchLater() }
+                action("clock", on: model.isInWatchLater, count: nil, title: model.watchLaterTitle) { await model.watchLater() }
                     .accessibilityIdentifier("bilibili.later")
                 action("text.bubble", on: false, count: state?.replies, title: L10n.text("Comments")) { showsComments = true }
                     .accessibilityIdentifier("bilibili.comments")
@@ -878,6 +892,8 @@ struct BilibiliVideoTile: View {
     var live = false
     /// Its width in a row; nil in a grid, whose column sets it.
     var width: CGFloat? = BilibiliMetrics.tile
+    var remarks: String? = nil
+    private var caption: String { remarks ?? video.remarks }
     var body: some View {
         #if os(iOS)
         // Discover's landscape card: the cover with a hairline edge, two lines of title and a quiet line under them.
@@ -887,7 +903,7 @@ struct BilibiliVideoTile: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(video.name).font(.system(size: DiscoverLayout.caption, weight: .medium)).foregroundStyle(.primary)
                     .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-                Text(video.remarks.isEmpty ? " " : video.remarks).font(.system(size: DiscoverLayout.secondary, design: .rounded))
+                Text(caption.isEmpty ? " " : caption).font(.system(size: DiscoverLayout.secondary, design: .rounded))
                     .foregroundStyle(.primary.opacity(0.56)).lineLimit(1)
             }
         }
@@ -927,8 +943,8 @@ struct BilibiliVideoTile: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(video.name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
-                if !video.remarks.isEmpty {
-                    Text(video.remarks).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !caption.isEmpty {
+                    Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .cardCaption()
@@ -945,13 +961,13 @@ struct SourceCreditsRow: View {
     let credits: [VideoCredit]
     let client: CatalogClient
     var body: some View {
-        let groups: [(String, [VideoCredit])] = [(L10n.text("Director"), credits.filter { $0.role == .director }),
-                                                 (L10n.text("Cast"), credits.filter { $0.role == .actor })].filter { !$0.1.isEmpty }
+        let groups: [(String, [VideoCredit])] = [(L10n.text("Cast"), credits.filter { $0.role == .actor }),
+                                                 (L10n.text("Director"), credits.filter { $0.role == .director })].filter { !$0.1.isEmpty }
         VStack(alignment: .leading, spacing: 10) {
             ForEach(groups, id: \.0) { title, people in
                 ChipRow {
                     HStack(spacing: 8) {
-                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
                         ForEach(people, id: \.self) { person in
                             if let category = person.category {
                                 RouteLink {
@@ -972,113 +988,6 @@ struct SourceCreditsRow: View {
     }
 }
 
-// MARK: The source's home
-
-/// The Bilibili source's home as its own apps lay it out: rows of what the account follows, what is live, what it
-/// saved for later, and what is popular, above the recommendations. Each row asks the source for the first page of
-/// one of its lists once the recommendations are in, so the page never waits for them; See All opens the list.
-struct BilibiliShelves: View {
-    @Environment(Store.self) private var store
-    let client: CatalogClient
-    /// The recommendations are in: the rows may ask the source now.
-    let ready: Bool
-    let open: (String) -> Void
-    private struct Shelf: Identifiable { let id: String; let title: String; var videos: [Video] }
-    @State private var shelves: [Shelf] = []
-    @State private var live: [BilibiliAPI.LiveNow] = []
-
-    var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
-        // Watch Now's and Discover's rows: a heading that opens the whole list, then landscape covers running off the
-        // screen. The rows reach into the page's margin by Discover's gutter, so their headings line up with the page.
-        VStack(alignment: .leading, spacing: 26) {
-            if !live.isEmpty {
-                WatchNowPhoneShelf(title: L10n.text("Live Now")) {
-                    ForEach(live) { room in
-                        Button { if let channel = bilibiliLiveChannel(room: room.room, host: room.host) { store.playing = channel } } label: {
-                            BilibiliVideoTile(video: Video(id: "live_\(room.room)", name: room.title, poster: room.cover,
-                                                           posterHeaders: Bilibili.imageHeaders, remarks: room.host), live: true)
-                        }
-                        .cardButton()
-                    }
-                }
-            }
-            ForEach(shelves) { item in
-                if !item.videos.isEmpty {
-                    WatchNowPhoneShelf(title: item.title, action: { open(item.id) }) {
-                        ForEach(item.videos) { video in
-                            RouteLink { CatalogDestination(video: video, client: client) } label: { BilibiliVideoTile(video: video) }
-                                .cardButton()
-                        }
-                    }
-                    .accessibilityIdentifier("bilibili.shelf." + item.id)
-                }
-            }
-            if !shelves.filter({ !$0.videos.isEmpty }).isEmpty || !live.isEmpty {
-                WatchNowPhoneHeading(title: L10n.text("Recommendations"))
-            }
-        }
-        .padding(.horizontal, -DiscoverLayout.gutter)
-        .task(id: ready) { if ready { await load() } }
-        #endif
-    }
-
-    #if os(tvOS)
-    /// Watch Now's and Discover's rows: their covers (16:9 here), captions that move with the lift, and See All waiting
-    /// to the left of the first cover. The rows reach into the page's margin by Discover's gutter, so their covers line
-    /// up with the page and See All's sliver sits inside the row, where focus can reach it.
-    private var tvBody: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !live.isEmpty {
-                WatchNowTVRail(title: L10n.text("Live Now")) {
-                    ForEach(live) { room in
-                        Button { if let channel = bilibiliLiveChannel(room: room.room, host: room.host) { store.playing = channel } } label: {
-                            WatchNowTVCover(title: room.title, detail: room.host, poster: room.cover, headers: Bilibili.imageHeaders,
-                                            landscape: true, badge: (L10n.text("LIVE"), BilibiliMark.pink))
-                        }
-                        .cardButton()
-                    }
-                }
-            }
-            ForEach(shelves) { item in
-                if !item.videos.isEmpty {
-                    WatchNowTVRail(title: item.title, seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.landscapeHeight) { open(item.id) }) {
-                        ForEach(item.videos) { video in
-                            RouteLink { CatalogDestination(video: video, client: client) } label: {
-                                WatchNowTVCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders, landscape: true)
-                            }
-                            .cardButton()
-                        }
-                    }
-                }
-            }
-            if !shelves.filter({ !$0.videos.isEmpty }).isEmpty || !live.isEmpty {
-                WatchNowTVHeading(title: L10n.text("Recommendations"))
-            }
-        }
-        .padding(.horizontal, -DiscoverLayout.gutter)
-        .task(id: ready) { if ready { await load() } }
-    }
-    #endif
-
-    private func load() async {
-        guard shelves.isEmpty else { return }
-        let signedIn = BilibiliAPI.signedIn
-        var wanted: [(String, String)] = []
-        if signedIn { wanted += [("my_dynamic", L10n.text("Following")), ("my_later", L10n.text("Watch Later"))] }
-        wanted += [("popular", L10n.text("Popular")), ("rank_0", L10n.text("Rankings"))]
-        shelves = wanted.map { Shelf(id: $0.0, title: $0.1, videos: []) }
-        if signedIn { live = (try? await BilibiliAPI.followedLive()) ?? [] }
-        // One after another: the source answers one request at a time, and the page's own come first.
-        for (index, item) in wanted.enumerated() {
-            guard !Task.isCancelled else { return }
-            if let page = try? await client.list(category: item.0, query: "", page: 1) { shelves[index].videos = Array(page.videos.prefix(20)) }
-        }
-    }
-}
-
 #if os(iOS)
 // MARK: iPhone's video page
 
@@ -1087,6 +996,7 @@ struct BilibiliShelves: View {
 /// parts, the comments as a card that opens them over the page (the video stays in view above), and related videos.
 struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
     let bvid: String
+    let listedInWatchLater: Bool
     let title: String
     /// The source's synopsis, until Bilibili's own description is in.
     let synopsis: String
@@ -1127,7 +1037,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         }
         .animation(.smooth(duration: 0.3), value: actions.state)
         .task(id: bvid) {
-            await actions.load(bvid)
+            await actions.load(bvid, listedInWatchLater: listedInWatchLater)
             if let aid = actions.state?.aid, let page = try? await BilibiliAPI.comments(aid: aid, newest: false, cursor: nil) {
                 hotComments = Array(page.comments.prefix(3))
             }
@@ -1157,7 +1067,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
             actions.needsSignIn = false
             showsSignIn = true
         }
-        .sheet(isPresented: $showsSignIn, onDismiss: { Task { await actions.load(bvid) } }) {
+        .sheet(isPresented: $showsSignIn, onDismiss: { Task { await actions.load(bvid, listedInWatchLater: listedInWatchLater) } }) {
             NavigationStack { BilibiliAccountView() }
         }
     }
@@ -1224,7 +1134,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         .buttonStyle(.plain)
         .disabled(state == nil)
         .confirmationDialog(title, isPresented: $showsMore, titleVisibility: .hidden) {
-            Button(L10n.text("Watch Later")) { Task { await actions.watchLater() } }
+            Button(actions.watchLaterTitle) { Task { await actions.watchLater() } }
             Button(L10n.text("Like, Coin and Favorite")) { Task { await actions.triple() } }
             Button(saved ? L10n.text("Remove from Yingxia Favorites") : L10n.text("Add to Yingxia Favorites"), action: toggleSaved)
         }
@@ -1294,6 +1204,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
 struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
     @Environment(Store.self) private var store
     let bvid: String
+    let listedInWatchLater: Bool
     let title: String
     let cover: URL?
     let coverHeaders: [String: String]
@@ -1326,7 +1237,7 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
                     MacVideoHero(height: height, width: geometry.size.width, backdrop: cover, backdropHeaders: coverHeaders) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(title).font(.system(size: 36, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
-                                .frame(maxWidth: 760, alignment: .leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .shadow(color: .black.opacity(0.4), radius: 10)
                             // A line kept while the facts load, so the hero doesn't move when they come in.
                             Text(facts.isEmpty ? " " : facts).font(.system(size: 14, weight: .medium)).monospacedDigit()
@@ -1353,7 +1264,7 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
         }
         .animation(.smooth(duration: 0.3), value: actions.state)
         .task(id: bvid) {
-            await actions.load(bvid)
+            await actions.load(bvid, listedInWatchLater: listedInWatchLater)
             if let aid = actions.state?.aid, let page = try? await BilibiliAPI.comments(aid: aid, newest: false, cursor: nil) {
                 hotComments = Array(page.comments.prefix(12))
             }
@@ -1373,7 +1284,7 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
             showsSignIn = true
         }
         .sheet(isPresented: $showsSignIn, onDismiss: {
-            Task { await actions.load(bvid); if let mid = creator?.mid { await maker.load(mid) } }
+            Task { await actions.load(bvid, listedInWatchLater: listedInWatchLater); if let mid = creator?.mid { await maker.load(mid) } }
         }) {
             NavigationStack { BilibiliAccountView() }.discoverSheetSize(width: 520, height: 640)
         }
@@ -1427,7 +1338,7 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
                 MacPlate(symbol: "arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download", action: download)
                 MacPlateMenu(symbol: saved ? "heart" : "ellipsis", caption: saved ? L10n.text("Saved") : L10n.text("More"), on: saved,
                              title: L10n.text("More"), id: "bilibili.more") {
-                    Button { Task { await actions.watchLater() } } label: { Label(L10n.text("Watch Later"), systemImage: "clock") }
+                    Button { Task { await actions.watchLater() } } label: { Label(actions.watchLaterTitle, systemImage: "clock") }
                     Button { Task { await actions.triple() } } label: { Label(L10n.text("Like, Coin and Favorite"), systemImage: "sparkles") }
                     Divider()
                     Button(action: toggleSaved) {
@@ -1585,6 +1496,7 @@ private enum BilibiliTVMetrics {
 struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
     @Environment(Store.self) private var store
     let bvid: String
+    let listedInWatchLater: Bool
     let title: String
     let cover: URL?
     let coverHeaders: [String: String]
@@ -1642,7 +1554,7 @@ struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
         .animation(.smooth(duration: 0.35), value: actions.state)
         .task(id: bvid) {
             async let suggested = BilibiliAPI.related(bvid: bvid)
-            await actions.load(bvid)
+            await actions.load(bvid, listedInWatchLater: listedInWatchLater)
             if let aid = actions.state?.aid, let page = try? await BilibiliAPI.comments(aid: aid, newest: false, cursor: nil) {
                 hotComments = Array(page.comments.prefix(12))
             }
@@ -1663,7 +1575,7 @@ struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
             showsSignIn = true
         }
         .fullScreenCover(isPresented: $showsSignIn, onDismiss: {
-            Task { await actions.load(bvid); if let mid = creator?.mid { await maker.load(mid) } }
+            Task { await actions.load(bvid, listedInWatchLater: listedInWatchLater); if let mid = creator?.mid { await maker.load(mid) } }
         }) { BilibiliAccountView() }
     }
 
@@ -1692,7 +1604,7 @@ struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
             status.frame(maxWidth: 1200, alignment: .leading)
             VStack(alignment: .leading, spacing: 12) {
                 Text(title).font(.system(size: 64, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
-                    .frame(maxWidth: 1300, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .shadow(color: .black.opacity(0.45), radius: 12)
                 // A line kept while the facts load, so the page doesn't move when they come in.
                 Text(facts.isEmpty ? " " : facts).font(.system(size: 28, weight: .medium)).lineLimit(1).opacity(0.7)
@@ -1732,7 +1644,7 @@ struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
                 }
                 .disabled(state == nil)
                 plateMenu("ellipsis", on: false, caption: L10n.text("More"), title: L10n.text("More"), id: "bilibili.more", focus: .more) {
-                    Button { Task { await actions.watchLater() } } label: { Label(L10n.text("Watch Later"), systemImage: "clock") }
+                    Button { Task { await actions.watchLater() } } label: { Label(actions.watchLaterTitle, systemImage: "clock") }
                     Button { Task { await actions.triple() } } label: { Label(L10n.text("Like, Coin and Favorite"), systemImage: "sparkles") }
                     Divider()
                     Button(action: download) { Label(L10n.text("Cache"), systemImage: "arrow.down.circle") }

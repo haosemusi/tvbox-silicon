@@ -5,6 +5,38 @@ import Testing
 private func playlist(_ name: String, _ address: String) -> LiveSource { LiveSource(name: name, url: URL(string: address)!) }
 private let huya = LiveSource(name: "Huya", url: URL(string: "huya://rooms")!)
 
+@Test func bilibiliLiveBackupUsesOtherHLSFormatsAndCDNs() throws {
+    let reply = try JSONDecoder().decode([String: JSONValue].self, from: Data(#"""
+    {"code":0,"data":{"live_status":1,"playurl_info":{"playurl":{"stream":[
+      {"protocol_name":"http_stream","format":[
+        {"format_name":"flv","codec":[{"codec_name":"avc","base_url":"/room.flv","url_info":[{"host":"https://flv.example"}]}]}
+      ]},
+      {"protocol_name":"http_hls","format":[
+        {"format_name":"ts","codec":[{"codec_name":"avc","base_url":"/room.m3u8","url_info":[
+          {"host":"https://first.example","extra":"?token=renewed"},{"host":"https://mirror.example","extra":"?token=alternate"}
+        ]}]},
+        {"format_name":"fmp4","codec":[
+          {"codec_name":"hevc","base_url":"/hevc/index.m3u8","url_info":[{"host":"https://hevc.example"}]},
+          {"codec_name":"avc","base_url":"/room/index.m3u8","url_info":[
+            {"host":"https://first.example","extra":"?token=fmp4"},{"host":"https://mirror.example","extra":"?token=fmp4"}
+          ]}
+        ]}
+      ]}
+    ]}}}}
+    """#.utf8))
+    let initial = try #require(URL(string: "https://first.example/room.m3u8?token=old"))
+    let backups = try LiveCatalog.bilibiliBackupLines(reply, after: initial)
+    #expect(backups.map(\.url.absoluteString) == [
+        "https://first.example/room/index.m3u8?token=fmp4",
+        "https://mirror.example/room/index.m3u8?token=fmp4",
+        "https://mirror.example/room.m3u8?token=alternate"
+    ])
+    #expect(backups.allSatisfy { $0.headers["Referer"] == "https://live.bilibili.com/" && $0.headers["User-Agent"] != nil })
+    let reverse = try LiveCatalog.bilibiliBackupLines(reply, after: backups[0].url)
+    #expect(reverse.first?.url.path == "/room.m3u8")
+    #expect(throws: TVError.self) { try LiveCatalog.bilibiliBackupLines(["code": .number(0)], after: initial) }
+}
+
 @Test @MainActor func hiddenLiveSourcesPersistAndSync() throws {
     let suite = "hidden.live." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))

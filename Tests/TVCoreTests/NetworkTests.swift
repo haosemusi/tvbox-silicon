@@ -8,6 +8,27 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let path = request.url!.path
         let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if path == "/x/v2/dm/web/seg.so", query.contains(URLQueryItem(name: "oid", value: "137649199")),
+           let index = query.first(where: { $0.name == "segment_index" })?.value {
+            let text = Array("segment \(index)".utf8)
+            // DmSegMobileReply with one DanmakuElem at 1 second.
+            let body = Data([0x0A, UInt8(text.count + 5), 0x10, 0xE8, 0x07, 0x3A, UInt8(text.count)] + text)
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: body)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        if ["/480.m4s", "/360.m4s"].contains(path) {
+            // One two-second fragment of 100 bytes, immediately after its 44-byte index.
+            let words: [UInt32] = [44, 0x73696478, 0, 1, 1000, 0, 0, 1, 100, 2000, 0x9000_0000]
+            let box = Data(words.flatMap { word in [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: word >> $0) } })
+            let response = HTTPURLResponse(url: request.url!, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: [:])!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: box)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         let status: Int
         let body: String
         if path == "/failure" { status = 503; body = "Unavailable" }
@@ -30,11 +51,27 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
             status = 200; body = #"{"list":[{"vod_play_from":"自动","vod_play_url":"1$opaque-episode"}]}"#
         } else if path == "/x/player/playurl" {
             status = 200
-            body = #"{"code":0,"data":{"format":"mp4","durl":[{"url":"https://cdn.example.com/video.mp4"}]}}"#
+            let quality = query.first { $0.name == "qn" }?.value ?? ""
+            body = #"{"code":0,"data":{"format":"mp4","durl":[{"url":"https://cdn.example.com/\#(quality).mp4"}]}}"#
         } else if path == "/login" {
             status = 200; body = #"{"parse":0,"url":"","errMsg":"未扫码登录无法观看"}"#
         } else if path == "/qualities" {
-            status = 200; body = #"{"parse":0,"url":["480P","https://example.com/480.mp4","360P","https://example.com/360.mp4"]}"#
+            status = 200
+            let highest = query.contains { $0.name == "play" && $0.value == "broken-high" }
+                ? "magnet:?xt=urn:btih:example" : "https://example.com/480.mp4"
+            body = #"{"parse":0,"url":["360P","https://example.com/360.mp4","480P","\#(highest)"]}"#
+        } else if path == "/dash-only" {
+            status = 200; body = #"""
+            {"dash":{"video":[
+              {"id":16,"codecs":"avc1.42001e","width":640,"height":360,"urls":["https://example.com/360.m4s"],"initialization":"0-99","indexRange":"100-143"},
+              {"id":32,"codecs":"avc1.42001e","width":854,"height":480,"urls":["https://example.com/480.m4s"],"initialization":"0-99","indexRange":"100-143"}
+            ]}}
+            """#
+        } else if path == "/playback-modes" {
+            status = 200
+            let proxy = query.contains(where: { $0.name == "play" && $0.value == "unsupported-proxy" })
+                ? "http://127.0.0.1:-1/proxy?do=quark" : "https://example.com/proxy.mp4"
+            body = #"{"parse":0,"url":["原画","https://example.com/original.mp4","代理","\#(proxy)","流畅","https://example.com/smooth.m3u8"]}"#
         } else if path == "/subs" {
             status = 200
             body = #"{"parse":0,"url":"https://cdn.example.com/film.mkv","subs":[{"name":"film.chs.srt","url":"http://127.0.0.1:9978/proxy?do=quark&type=sub","lang":"chs","format":"application/x-subrip"}]}"#
@@ -54,7 +91,7 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
                 body = #"{"class":[{"type_id":1,"type_name":"Movie"}],"list":[{"vod_id":7,"vod_name":"A","vod_remarks":"HD"},{"vod_id":8,"vod_name":"B"},{"vod_id":9,"vod_name":"C","vod_pic":"https://img.example.com/c.jpg"}]}"#
             }
         } else if path == "/bili" {
-            status = 200; body = #"{"parse":0,"url":["480P","http://127.0.0.1:-1/proxy?do=bili&aid=123&cid=456&qn=32&type=mpd"]}"#
+            status = 200; body = #"{"parse":1,"url":["360P","http://127.0.0.1:-1/proxy?do=bili&aid=123&cid=456&qn=16&type=mpd","480P","http://127.0.0.1:-1/proxy?do=bili&aid=123&cid=456&qn=32&type=mpd"]}"#
         } else if query.contains(where: { $0.name == "play" }) {
             status = 200
             body = path == "/parse" ? #"{"parse":1,"url":"https://example.com/watch/1"}"# : #"{"parse":0,"url":"https://example.com/video.m3u8","header":"{\"Referer\":\"https://example.com/\"}"}"#
@@ -134,10 +171,61 @@ private func client() -> HTTPClient {
     let base = URL(string: "https://example.com/config.json")!
     let sub = try Subscription.parse(Data(#"{"sites":[{"key":"a","type":4,"api":"/qualities"}]}"#.utf8), origin: base)
     let api = CatalogClient(site: sub.sites[0], origin: base, http: client())
-    let plan = try await api.preparePlayback(Episode(id: "a", name: "Episode", address: "id", flag: ""))
-    #expect(plan.choices.map(\.name) == ["480P", "360P"])
-    let channel = try await api.resolvePlayback(plan, choice: plan.choices[1])
+    let episode = Episode(id: "a", name: "Episode", address: "id", flag: "")
+    let plan = try await api.preparePlayback(episode)
+    #expect(plan.rankedQualities?.map(\.name) == ["480P", "360P"])
+    let highest = try await api.playback(episode)
+    #expect(highest.url.absoluteString == "https://example.com/480.mp4")
+    #expect(highest.playbackModes?.isQuality == true)
+    #expect(highest.playbackModes?.options.map(\.name) == ["480P", "360P"])
+    #expect(highest.playbackModes?.currentName == "480P")
+    let channel = try await api.resolvePlayback(plan, choice: plan.choices[0])
     #expect(channel.url.absoluteString == "https://example.com/360.mp4")
+    let fallback = try await api.playback(Episode(id: "a", name: "Episode", address: "broken-high", flag: ""))
+    #expect(fallback.url == channel.url)
+    #expect(fallback.playbackModes?.currentName == "360P")
+}
+
+@Test func dashOnlyPlaybackStartsAtHighestQuality() async throws {
+    let base = URL(string: "https://example.com/config.json")!
+    let sub = try Subscription.parse(Data(#"{"sites":[{"key":"a","type":4,"api":"/dash-only"}]}"#.utf8), origin: base)
+    let api = CatalogClient(site: sub.sites[0], origin: base, http: client())
+    let channel = try await api.playback(Episode(id: "a", name: "Episode", address: "id", flag: ""))
+    let qualities = DashStreams.qualities(for: channel.url)
+    #expect(qualities.map(\.id) == [32, 16])
+    #expect(channel.url == qualities.first?.url)
+    let adaptive = try #require(DashStreams.adaptiveURL(for: channel.url))
+    #expect(adaptive.lastPathComponent == "master.m3u8")
+    #expect(DashStreams.qualities(for: adaptive) == qualities)
+}
+
+@Test func bilibiliPartLoadsDanmakuWithoutAFeedURL() async throws {
+    let part = try #require(BilibiliAPI.Part(address: "80433022_137649199"))
+    let media = try #require(URL(string: "https://example.com/bili-danmaku-regression.mp4"))
+    DanmakuSource.register(media, bilibiliPart: part)
+    let fallback = await DanmakuSource.comments(for: media, session: client().session)
+    #expect(fallback?.count == 10)
+    #expect(fallback?.contains { $0.time == 1 && $0.text == "segment 1" } == true)
+
+    DanmakuSource.register(media, bilibiliCID: String(part.cid), duration: 60)
+    for _ in 0..<9 { DanmakuSource.register(media, bilibiliPart: part) }
+    let knownDuration = await DanmakuSource.comments(for: media, session: client().session)
+    #expect(knownDuration?.map(\.text) == ["segment 1"])
+}
+
+@Test func biliProxyResolvesEachQualityWithoutARecommendedSource() async throws {
+    let base = URL(string: "https://example.com/config.json")!
+    let sub = try Subscription.parse(Data(#"{"sites":[{"key":"a","type":4,"api":"/bili"}]}"#.utf8), origin: base)
+    let api = CatalogClient(site: sub.sites[0], origin: base, http: client())
+    let episode = Episode(id: "a", name: "Episode", address: "id", flag: "")
+    let channel = try await api.playback(episode)
+    #expect(channel.url.absoluteString == "https://cdn.example.com/32.mp4")
+    #expect(channel.headers["Referer"] == Bilibili.mediaHeaders["Referer"])
+    #expect(DanmakuSource.has(channel.url))
+    let plan = try await api.preparePlayback(episode)
+    let lower = try await api.resolvePlayback(plan, choice: plan.choices[0])
+    #expect(lower.url.absoluteString == "https://cdn.example.com/16.mp4")
+    #expect(lower.playbackModes?.currentName == "360P")
 }
 
 @Test func playResultSubtitleFilesReachThePlayer() async throws {
@@ -151,6 +239,39 @@ private func client() -> HTTPClient {
     // Saved channels leave them out: a plugin's addresses last one session.
     let saved = try JSONDecoder().decode(Channel.self, from: JSONEncoder().encode(channel))
     #expect(saved.subtitles.isEmpty && saved.url == channel.url)
+}
+
+@Test func quarkPlaybackModesPreferProxyAndStillResolveOriginal() async throws {
+    let base = URL(string: "https://example.com/config.json")!
+    let sub = try Subscription.parse(Data(#"{"sites":[{"key":"a","type":4,"api":"/playback-modes"}]}"#.utf8), origin: base)
+    let api = CatalogClient(site: sub.sites[0], origin: base, http: client())
+    let quark = Episode(id: "a", name: "Episode", address: "id", flag: "夸父原1")
+    let plan = try await api.preparePlayback(quark)
+    #expect(api.preferredPlaybackChoice(in: plan)?.name == "代理")
+    let proxy = try await api.playback(quark)
+    #expect(proxy.url.absoluteString == "https://example.com/proxy.mp4")
+    #expect(proxy.playbackModes?.selected == 1)
+    #expect(proxy.playbackModes?.options.map(\.name) == ["原画", "代理", "流畅"])
+
+    let original = try await api.resolvePlayback(plan, choice: plan.choices[0])
+    #expect(original.url.absoluteString == "https://example.com/original.mp4")
+    #expect(original.playbackModes?.selected == 0)
+    let saved = try JSONDecoder().decode(Channel.self, from: JSONEncoder().encode(proxy))
+    #expect(saved.playbackModes == nil)
+
+    let unavailable = Episode(id: "a", name: "Episode", address: "unsupported-proxy", flag: "其他")
+    let unavailablePlan = try await api.preparePlayback(unavailable)
+    #expect(api.preferredPlaybackChoice(in: unavailablePlan)?.name == "代理")
+    let fallback = try await api.playback(unavailable)
+    #expect(fallback.url == original.url)
+    #expect(fallback.playbackModes?.selected == 0)
+
+    let other = Episode(id: "a", name: "Episode", address: "id", flag: "其他网盘")
+    let otherPlan = try await api.preparePlayback(other)
+    #expect(api.preferredPlaybackChoice(in: otherPlan) == nil)
+    let otherChannel = try await api.playback(other)
+    #expect(otherChannel.url == original.url)
+    #expect(otherChannel.playbackModes == nil)
 }
 
 @Test func resolvedMediaWithStaleParseFlagCanPlay() async throws {

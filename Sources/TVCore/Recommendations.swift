@@ -83,25 +83,29 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
         let items: [Recommendation]
         let categories: [Category]
         let date: Date
+        let bilibiliCookie: String?
     }
     private var cache: [String: Cached] = [:]
     private var identity: String?
+    private var activeBilibiliCookie: String?
     private var generation = UUID()
     public init() {}
 
     public func reset() {
         // An empty model counts no reset, so a view that resets it for want of a source doesn't load again and again.
         if identity != nil || busy { resets += 1 }
-        generation = UUID(); identity = nil; cache = [:]
+        generation = UUID(); identity = nil; activeBilibiliCookie = nil; cache = [:]
         items = []; categories = []; site = nil; busy = false; error = nil
     }
 
     public func load(client: CatalogClient, subscriptionDate: Date, force: Bool = false) async {
         let key = "\(client.origin)|\(subscriptionDate.timeIntervalSince1970)|\(client.site.key)"
+        let bilibiliCookie = client.site.isBilibili ? BilibiliAccount.load().cookie : nil
         let token = UUID(); generation = token
-        if identity != key { items = []; categories = [] }
+        if identity != key || activeBilibiliCookie != bilibiliCookie { items = []; categories = [] }
+        activeBilibiliCookie = bilibiliCookie
         identity = key; site = client.site; error = nil
-        if !force, let cached = cache[key], Date().timeIntervalSince(cached.date) < 600 {
+        if !force, let cached = cache[key], cached.bilibiliCookie == bilibiliCookie, Date().timeIntervalSince(cached.date) < 600 {
             items = cached.items; categories = cached.categories; busy = false; return
         }
         busy = true
@@ -110,7 +114,7 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
             try Task.checkCancellation()
             guard generation == token else { return }
             items = result.items; categories = result.categories; busy = false
-            cache[key] = Cached(items: result.items, categories: result.categories, date: Date())
+            cache[key] = Cached(items: result.items, categories: result.categories, date: Date(), bilibiliCookie: bilibiliCookie)
             if cache.count > 4, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key { cache[oldest] = nil }
         } catch {
             guard generation == token else { return }

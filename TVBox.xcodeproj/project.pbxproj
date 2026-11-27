@@ -1821,7 +1821,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				ICLOUD_ENTITLEMENTS = "";
+				ICLOUD_ENTITLEMENTS = Config/iCloud.entitlements;
+				ICLOUD_KVSTORE_BUNDLE_IDENTIFIER = com.jj.yingxia.ios;
 				INFOPLIST_KEY_CFBundleDisplayName = Yingxia;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -1850,7 +1851,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.macos;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.macos;
 				SDKROOT = macosx;
 			};
 			name = Release;
@@ -1872,7 +1873,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.ios;
 				SDKROOT = iphoneos;
 				STRIP_STYLE = "non-global";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1895,7 +1896,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.tv;
 				SDKROOT = appletvos;
 				STRIP_STYLE = "non-global";
 				TARGETED_DEVICE_FAMILY = 3;
@@ -1919,7 +1920,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.ios;
 				SDKROOT = iphoneos;
 				STRIP_STYLE = "non-global";
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -1942,7 +1943,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.tv;
 				SDKROOT = appletvos;
 				STRIP_STYLE = "non-global";
 				TARGETED_DEVICE_FAMILY = 3;
@@ -2001,7 +2002,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				ICLOUD_ENTITLEMENTS = "";
+				ICLOUD_ENTITLEMENTS = Config/iCloud.entitlements;
+				ICLOUD_KVSTORE_BUNDLE_IDENTIFIER = com.jj.yingxia.ios;
 				INFOPLIST_KEY_CFBundleDisplayName = Yingxia;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -2029,7 +2031,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.macos;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jj.yingxia.macos;
 				SDKROOT = macosx;
 			};
 			name = Debug;

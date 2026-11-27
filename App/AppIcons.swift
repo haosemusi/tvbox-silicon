@@ -376,6 +376,16 @@ struct AppIconSettingsView: View {
             }
             #endif
         }
+        #if os(iOS)
+        .alert(L10n.text("App Icon"), isPresented: Binding(
+            get: { icons.failure != nil },
+            set: { if !$0 { icons.failure = nil } }
+        )) {
+            Button(L10n.text("OK"), role: .cancel) { icons.failure = nil }
+        } message: {
+            Text(icons.failure ?? "")
+        }
+        #endif
         #if DEBUG && (os(iOS) || os(tvOS))
         // `-qaChooseIcon <name>` picks that icon as a tap would. Not on the Mac, where the choice is saved in the
         // viewer's own defaults; pass `-appIcon <name>` there instead.

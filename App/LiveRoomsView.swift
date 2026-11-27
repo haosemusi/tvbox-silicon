@@ -7,8 +7,10 @@ import TVCore
 struct LivePlatformView: View {
     let platform: LivePlatform
     var initialQuery = ""
+    private let fixedArea: LiveArea?
     @Environment(\.dismiss) private var dismiss
-    @State private var areas: [LiveArea] = []
+    @State private var groups: [LiveAreaGroup] = []
+    @State private var groupID: String?
     @State private var area: LiveArea?
     @State private var rooms: [LiveRoom] = []
     @State private var page = 0
@@ -27,15 +29,17 @@ struct LivePlatformView: View {
     #endif
     @State private var qrPlan: LivePluginQRPlan?
     @State private var qrSignIn = false
-    /// The home page of a plugin platform, while its "Recommended" area is selected.
+    /// The plugin's recommendations, fetched with the categories and reused when switching filters.
     @State private var feed: LivePluginCatalog.HomeFeed?
     @State private var deviceCode = false
     @State private var deviceSignIn = false
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var selectedGroup: LiveAreaGroup? { groups.first { $0.id == groupID } }
 
-    init(platform: LivePlatform, initialQuery: String = "") {
+    init(platform: LivePlatform, initialQuery: String = "", fixedArea: LiveArea? = nil) {
         self.platform = platform
         self.initialQuery = initialQuery
+        self.fixedArea = fixedArea
         _searchable = State(initialValue: platform.searchable)
     }
 
@@ -46,15 +50,16 @@ struct LivePlatformView: View {
             }.pageContainer()
         }
         .screenBackdrop()
-        .liveSearchable(searchable, text: $query, prompt: L10n.text("Search %@", platform.name))
-        .screenTitle(platform.name)
+        .liveSearchable(fixedArea == nil && searchable, text: $query, prompt: L10n.text("Search %@", platform.name))
+        .screenTitle(fixedArea?.name ?? platform.name)
         .onAppear { searchable = platform.searchable }
         #if !os(tvOS)
         .toolbar { Button { reload() } label: { Image(systemName: "arrow.clockwise") }.disabled(loader != nil).accessibilityLabel(L10n.text("Refresh")) }
         #endif
         .task {
             if query.isEmpty, !initialQuery.isEmpty { query = initialQuery }
-            if areas.isEmpty { reload() }
+            if groups.isEmpty, area == nil, !exhausted, error == nil { reload() }
+            else if page == 0, error == nil { more() }
         }
         .onDisappear { loader?.cancel(); loader = nil }
         #if !os(tvOS)
@@ -86,17 +91,7 @@ struct LivePlatformView: View {
 
     @ViewBuilder private var browse: some View {
         if platform.account == "douyin" && !searchable { DouyinSignInBanner() }
-        if areas.count > 1 {
-            ChipRow {
-                GlassGroup(spacing: 8) {
-                    HStack(spacing: 8) {
-                        ForEach(areas) { value in
-                            Chip(title: value.name, selected: area == value) { select(value) }
-                        }
-                    }
-                }.padding(.vertical, 4)
-            }
-        } else if areas.isEmpty && loader != nil { ChipSkeletonRow() }
+        if fixedArea == nil { filters }
         if let error {
             #if !os(tvOS)
             if needsSignIn, signInFlow != nil || qrPlan != nil || deviceCode {
@@ -128,14 +123,76 @@ struct LivePlatformView: View {
             #endif
         }
         if let feed, let area, LiveCatalog.isHome(area), feed.sections.count > 1 || !feed.banners.isEmpty {
-            LiveHomeFeedView(feed: feed, areas: areas) { select($0) }
+            LiveHomeFeedView(feed: feed, areas: groups.flatMap(\.areas)) { value in
+                if let group = groups.first(where: { $0.areas.contains(value) }) { select(value, in: group) }
+            }
         } else {
             LiveRoomGrid(rooms: rooms) { room in if room.id == rooms.last?.id { more() } }
         }
         if loader != nil && rooms.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60) }
-        if loader == nil && error == nil && page > 0 && rooms.isEmpty {
+        if loader == nil && error == nil && rooms.isEmpty && (page > 0 || (exhausted && area == nil)) {
             EmptyResults(symbol: "dot.radiowaves.left.and.right", title: L10n.text("No Live Rooms"))
         }
+    }
+
+    @ViewBuilder private var filters: some View {
+        if groups.isEmpty && loader != nil {
+            ChipSkeletonRow()
+        } else if groups.count > 1 || (selectedGroup?.areas.count ?? 0) > 1 {
+            VStack(alignment: .leading, spacing: 4) {
+                if groups.count > 1 {
+                    filterRow {
+                        ForEach(groups) { group in
+                            Chip(title: group.name, selected: group.id == groupID) {
+                                if group.id != groupID, let first = group.areas.first { select(first, in: group) }
+                            }
+                        }
+                    }
+                }
+                if let group = selectedGroup, group.areas.count > 1 {
+                    subcategoryRow(group)
+                }
+            }
+        }
+    }
+
+    private func filterRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ChipRow {
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) { content() }
+            }.padding(.vertical, 4)
+        }.tvFocusSection()
+    }
+
+    private func subcategoryRow(_ group: LiveAreaGroup) -> some View {
+        let listTitle = L10n.text("All Categories")
+        return HStack(spacing: 10) {
+            ScrollViewReader { proxy in
+                filterRow {
+                    ForEach(group.areas) { value in
+                        Chip(title: value.name, selected: value == area) { select(value, in: group) }
+                            .id(value.id)
+                    }
+                }
+                #if os(tvOS)
+                .clipped() // Keep the scrolling chips clear of the fixed button.
+                #endif
+                .onAppear { if let area { proxy.scrollTo(area.id) } }
+                .onChange(of: area?.id) { _, id in if let id { proxy.scrollTo(id) } }
+            }
+            .id(group.id)
+            .frame(maxWidth: .infinity)
+
+            RouteLink {
+                LiveSubcategoryPicker(platform: platform, group: group, selection: area?.id) { select($0, in: group) }
+            } label: {
+                Label(listTitle, systemImage: "list.bullet").labelStyle(.iconOnly)
+            }
+            .controlButton()
+            .accessibilityLabel(listTitle).help(listTitle)
+            .accessibilityIdentifier("live.subcategories.open")
+        }
+        .tvFocusSection()
     }
 
     private func failure(_ error: String) -> some View {
@@ -157,21 +214,26 @@ struct LivePlatformView: View {
     }
 
     private func reload() {
-        loader?.cancel()
-        areas = []; rooms = []; page = 0; exhausted = false; error = nil; needsSignIn = false; feed = nil
+        loader?.cancel(); loader = nil
+        groups = []; groupID = nil; area = fixedArea; rooms = []; page = 0; exhausted = false; error = nil; needsSignIn = false; feed = nil
+        if fixedArea != nil { more(); return }
         loader = Task {
             do {
-                let found = try await LiveCatalog.areas(platform)
+                let listing = try await LiveCatalog.browse(platform)
                 guard !Task.isCancelled else { return }
-                areas = found
-                var chosen = found.first
+                groups = listing.groups; feed = listing.feed
+                var group = groups.first
+                var chosen = group?.areas.first
                 #if DEBUG
                 // `-qaLiveArea <name>` opens that area, for screenshots.
-                if let name = UserDefaults.standard.string(forKey: "qaLiveArea"), let match = found.first(where: { $0.name == name }) { chosen = match }
+                if let name = UserDefaults.standard.string(forKey: "qaLiveArea"),
+                   let match = groups.first(where: { $0.name == name || $0.areas.contains { $0.name == name } }) {
+                    group = match
+                    chosen = match.areas.first { $0.name == name } ?? match.areas.first
+                }
                 #endif
-                area = chosen
                 loader = nil
-                more()
+                if let group, let chosen { select(chosen, in: group) } else { exhausted = true }
             } catch {
                 guard !Task.isCancelled else { return }
                 Diagnostics.shared.failure("live", "\(platform.id) areas", error)
@@ -180,10 +242,16 @@ struct LivePlatformView: View {
         }
     }
 
-    private func select(_ value: LiveArea) {
-        guard value != area else { return }
+    private func select(_ value: LiveArea, in group: LiveAreaGroup) {
+        guard group.id != groupID || value != area else { return }
         loader?.cancel(); loader = nil
-        area = value; rooms = []; page = 0; exhausted = false; error = nil; feed = nil
+        groupID = group.id; area = value; rooms = []; page = 0; exhausted = false; error = nil
+        if LiveCatalog.isHome(value) {
+            var seen = Set<String>()
+            rooms = (feed?.sections.flatMap(\.rooms) ?? []).filter { seen.insert($0.id).inserted }
+            exhausted = true
+            return
+        }
         more()
     }
 
@@ -193,17 +261,7 @@ struct LivePlatformView: View {
         let next = page + 1
         loader = Task {
             do {
-                var found: [LiveRoom]
-                if LiveCatalog.isHome(area) {
-                    // One page: the feed's sections, also flattened for when it has a single one.
-                    let home = next == 1 ? try await LiveCatalog.homeFeed(platform) : LivePluginCatalog.HomeFeed()
-                    guard !Task.isCancelled else { return }
-                    if next == 1 { feed = home }
-                    var seen = Set<String>()
-                    found = home.sections.flatMap(\.rooms).filter { seen.insert($0.id).inserted }
-                } else {
-                    found = try await LiveCatalog.rooms(platform, area: area, page: next)
-                }
+                let found = try await LiveCatalog.rooms(platform, area: area, page: next)
                 guard !Task.isCancelled else { return }
                 var seen = Set(rooms.map(\.id))
                 let fresh = found.filter { seen.insert($0.id).inserted }
@@ -217,6 +275,91 @@ struct LivePlatformView: View {
             }
             loader = nil
         }
+    }
+}
+
+/// The games or subcategories in one group, arranged to fit the available width.
+private struct LiveSubcategoryPicker: View {
+    let platform: LivePlatform
+    let group: LiveAreaGroup
+    let selection: String?
+    let choose: (LiveArea) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedArea: String?
+    #if os(tvOS)
+    private let minimumWidth: CGFloat = 320, spacing: CGFloat = 16
+    #elseif os(macOS)
+    private let minimumWidth: CGFloat = 190, spacing: CGFloat = 10
+    #else
+    private let minimumWidth: CGFloat = 136, spacing: CGFloat = 10
+    #endif
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: spacing)], spacing: spacing) {
+                    ForEach(group.areas) { area in
+                        tile(area).id(area.id)
+                    }
+                }.pageContainer()
+            }
+            .defaultFocus($focusedArea, selection)
+            .onAppear { if let selection { proxy.scrollTo(selection, anchor: .center) } }
+        }
+        .screenBackdrop()
+        .screenTitle(group.name)
+    }
+
+    private func tile(_ area: LiveArea) -> some View {
+        let selected = selection == area.id
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return HStack(spacing: 0) {
+            Button {
+                choose(area)
+                dismiss()
+            } label: {
+                Text(area.name)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 10).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .glassRow()
+            .focused($focusedArea, equals: area.id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("live.subcategories.option.\(area.id)")
+
+            LiveAreaHeartButton(favorite: FavoriteLiveArea(platform: platform, area: area))
+        }
+        .background(Color.primary.opacity(selected ? 0.09 : 0.045), in: shape)
+        .overlay {
+            if selected {
+                shape.strokeBorder(Brand.accent.opacity(0.75), lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+private struct LiveAreaHeartButton: View {
+    @Environment(Store.self) private var store
+    let favorite: FavoriteLiveArea
+
+    var body: some View {
+        let saved = store.favorites.contains(favorite)
+        let label = L10n.text(saved ? "Remove %@ from favorites" : "Add %@ to favorites", favorite.area.name)
+        Button { store.favorites.toggle(favorite) } label: {
+            Image(systemName: saved ? "heart.fill" : "heart")
+                .font(.title3)
+                .foregroundStyle(saved ? Brand.rose : Color.primary.opacity(0.62))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .glassRow()
+        .accessibilityLabel(label).help(label)
+        .accessibilityIdentifier("live.subcategories.favorite.\(favorite.area.id)")
     }
 }
 
@@ -459,17 +602,9 @@ struct LiveRoomCard: View {
     var previewRevision: UUID?
     @State private var previewFrame: CGImage?
     private var channel: Channel { savedChannel ?? room.channel }
-    private var name: String { room.host.isEmpty ? room.title : room.host }
 
     var body: some View {
         playButton
-        #if !os(tvOS)
-            .overlay(alignment: .topTrailing) {
-                FavoriteHeartButton(item: .live(channel), name: name, onArtwork: true)
-                    .padding(8)
-                    .accessibilityIdentifier("live.room.favorite")
-            }
-        #endif
             .task(id: previewRevision) {
                 guard previewRevision != nil else { return }
                 let frame = await LiveRoomPreview.capture(channel)
@@ -478,7 +613,6 @@ struct LiveRoomCard: View {
     }
 
     private var playButton: some View {
-        let favorite = store.isFavorite(channel)
         let subtitle = (savedChannel == nil ? [] : [room.platform.name]) + [room.host, room.area]
         return Button { store.playing = channel } label: {
             VStack(alignment: .leading, spacing: 8) {
@@ -508,14 +642,6 @@ struct LiveRoomCard: View {
                                 .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
                         }
                     }
-                    #if os(tvOS)
-                    .coverOverlay(alignment: .topTrailing) {
-                        if favorite {
-                            Image(systemName: "heart.fill").font(.caption).foregroundStyle(Brand.rose)
-                                .padding(6).glassSurface(.regular.tint(.black.opacity(0.45)), in: Circle()).padding(8)
-                        }
-                    }
-                    #endif
                 Text(room.title.isEmpty ? room.host : room.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .lineLimit(1).truncationMode(.tail).cardCaption()
                 Text(subtitle.filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -525,11 +651,6 @@ struct LiveRoomCard: View {
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .cardButton()
-        .contextMenu {
-            Button(L10n.text(favorite ? "Remove from Favorites" : "Favorite"),
-                   systemImage: favorite ? "heart.slash" : "heart") { store.toggleFavorite(channel) }
-                .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", name))
-        }
         .accessibilityLabel("\(room.host), \(room.title)")
     }
 }

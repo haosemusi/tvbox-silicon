@@ -285,6 +285,10 @@
 "Unavailable Sources" = "不可用的来源";
 
 "Done" = "完成";
+"Link" = "链接";
+"Cloud Links" = "网盘链接";
+"Scan to open the link." = "扫码打开链接。";
+"Xunlei Drive" = "迅雷网盘";
 
 "Retry failed sources" = "重试失败来源";
 
@@ -501,6 +505,9 @@
 "Following" = "关注";
 "Bilibili Live could not be reached. Try again later." = "无法连接哔哩哔哩直播，请稍后再试。";
 "Quality" = "画质";
+"Playback Mode" = "播放方式";
+"Couldn’t switch playback mode" = "无法切换播放方式";
+"This playback mode is no longer available." = "此播放方式已不可用。";
 "Audio Quality" = "音质";
 "Auto" = "自动";
 "LIVE" = "直播";
@@ -636,7 +643,7 @@
 "Show All Sources" = "显示全部源";
 "Show All" = "全部显示";
 "Hide All" = "全部隐藏";
-"Pinned Sources" = "置顶点播源";
+"No Pinned Sources" = "暂无置顶来源";
 "Search history" = "搜索播放历史";
 "Manage history" = "管理历史";
 "Select all" = "全选";
@@ -689,6 +696,13 @@
 "Huya Live" = "虎牙直播";
 "Douyin Live" = "抖音直播";
 "Recommended" = "推荐";
+"Online Games" = "网游";
+"Single-Player Games" = "单机";
+"Entertainment" = "娱乐";
+"Mobile Games" = "手游";
+"All Categories" = "全部分类";
+"Favorite Live Categories" = "收藏的直播分类";
+"This live platform is unavailable." = "该直播平台当前不可用。";
 "%@ could not be reached. Try again later." = "无法连接%@，请稍后再试。";
 "Original" = "原画";
 "Super HD" = "超清";
@@ -1760,6 +1774,8 @@
 "Sign in to Bilibili in Settings first." = "请先在设置中登录哔哩哔哩。";
 "UP主" = "UP主";
 "Watch Later" = "稍后再看";
+"Remove from Watch Later" = "取消稍后再看";
+"Removed from Watch Later." = "已从稍后再看移除。";
 "Watch Live" = "看直播";
 "Skip Intro" = "跳过片头";
 "Skip Outro" = "跳过片尾";
@@ -1844,6 +1860,7 @@
 "Sign-In Needed" = "需登录";
 "Source" = "插件源";
 "Source Address or Key" = "插件源地址或短码";
+"Copy Source Address" = "复制源地址";
 "The download isn't the plugin %@." = "下载的文件不是插件 %@。";
 "The live stream ended." = "直播已结束。";
 "The live stream sent no picture." = "直播流没有画面。";
@@ -2415,6 +2432,14 @@
 "This program can no longer be replayed." = "这个节目已过了回看期限。";
 
 "Search results reached the memory limit. Try a more specific search." = "搜索结果已达到内存上限，请尝试更具体的关键词。";
+
+"Show in One Column" = "切换为一列";
+"Show in Two Columns" = "切换为两列";
+"Select Sources" = "选择源";
+"Danmaku Priority" = "弹幕优先级";
+"Subscription First" = "订阅源优先";
+"App First" = "App 优先";
+"If the first choice has no comments, the app tries the other." = "优先来源没有弹幕时，会尝试另一个来源。";
 
 "Favorites Live Now" = "已收藏 · 正在直播";
 "No Favorite Live Rooms Yet" = "还没有收藏直播间";

@@ -7,8 +7,8 @@ import VideoToolbox
 /// quality, which AVPlayer cannot open (`dash` in the play result; Yingxia's Bilibili source does this).
 /// Every file starts with a `sidx` index of its fragments, so the same files can be described as HLS
 /// byte ranges instead: a media playlist per file and a master playlist that pairs each video quality
-/// with the audio. AVPlayer reads the playlists through a resource loader, fetches the fragments
-/// straight from the CDN with the source's headers, and picks the quality by bandwidth.
+/// with the audio. AVPlayer reads the playlists through a resource loader and fetches the fragments
+/// straight from the CDN with the source's headers.
 ///
 /// `dash` is `{"video": [Representation], "audio": [Representation], "duration": seconds}`, each
 /// representation `{id, label, codecs, width, height, bandwidth, frameRate, range, urls, initialization,
@@ -18,6 +18,12 @@ public enum DashStreams {
 
     /// The qualities a stream from `stream` can be switched to, best first; empty for any other address.
     public static func qualities(for url: URL) -> [StreamQuality] { url.scheme == scheme ? PlaylistStore.shared.qualities(url) : [] }
+
+    /// The master playlist for automatic, bandwidth-based quality selection.
+    public static func adaptiveURL(for url: URL) -> URL? {
+        guard url.scheme == scheme else { return nil }
+        return url.deletingLastPathComponent().appendingPathComponent("master.m3u8")
+    }
 
     /// The DASH files behind an address from `stream`: the quality its playlist names (a single-quality
     /// master), else `quality`, else the best. Nil for any other address.
@@ -40,7 +46,7 @@ public enum DashStreams {
         return asset
     }
 
-    /// The master playlist address for a play result's `dash`, or nil when it has no usable video.
+    /// The highest usable quality's playlist for a play result's `dash`, or nil when it has no usable video.
     /// `danmaku` is the result's comment feed, which the files keep for downloads.
     static func stream(_ dash: [String: JSONValue], headers: [String: String], danmaku: String?, session: URLSession = .shared) async throws -> URL? {
         let videos = choose((dash["video"]?.array ?? []).compactMap { $0.object.flatMap(Representation.init) })
@@ -56,6 +62,7 @@ public enum DashStreams {
             for await (position, index) in group { found[position] = index }
             return found
         }
+        try Task.checkCancellation()
         let video = videos.indices.compactMap { position in indexed[position].map { (videos[position], $0) } }
         guard !video.isEmpty else { throw TVError.unsupported(L10n.text("The video servers could not be reached. Try again later.")) }
         let sound = audio.flatMap { audio in indexed[videos.count].map { (audio, $0) } }
@@ -103,13 +110,16 @@ public enum DashStreams {
         }
         PlaylistStore.shared.add(files, token: token, headers: headers, qualities: qualities, sources: sources)
         Diagnostics.shared.record(.info, "dash", "qualities=\(video.map { "\($0.0.quality)/\($0.0.codecs)" }.joined(separator: ",")) audio=\(sound?.0.codecs ?? "-") host=\(video[0].1.url.host() ?? "-")")
-        guard let master = URL(string: address("master.m3u8")) else { return nil }
-        if let cid { DanmakuSource.register(master, bilibiliCID: cid, duration: duration) }
-        return master
+        guard let best = qualities.first?.url else { return nil }
+        if let cid {
+            DanmakuSource.register(best, bilibiliCID: cid, duration: duration)
+            if let adaptive = adaptiveURL(for: best) { DanmakuSource.register(adaptive, bilibiliCID: cid, duration: duration) }
+        }
+        return best
     }
 
     /// One stream per quality, in the codec this device decodes best: HEVC where it is hardware
-    /// decoded, else AVC, else AV1 where that is. Highest quality first, which AVPlayer starts with.
+    /// decoded, else AVC, else AV1 where that is. Highest quality first.
     /// HDR (PQ) needs HEVC or AV1: AVC files labelled PQ are left out.
     static func choose(_ streams: [Representation]) -> [Representation] {
         let hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)

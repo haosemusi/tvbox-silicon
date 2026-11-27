@@ -4,24 +4,92 @@ import Combine
 import CoreText
 import TVCore
 
-/// Bullet comments over the video. Positions come from the player's clock on every frame, so the
-/// comments pause, seek and change speed with the video; each comment's text is drawn once.
+/// Live chat arrives independently of the media timestamps, which can jump when HLS changes
+/// segments or reconnects. Only the history list needs the video's time for seeking.
+@MainActor @Observable final class LiveDanmakuFeed {
+    let id = UUID()
+    private(set) var history: [Danmaku] = []
+    private(set) var hasComments = false
+    @ObservationIgnored private(set) var comments: [Danmaku] = []
+    private(set) var revision = 0
+    private(set) var running = false
+    @ObservationIgnored private var elapsed = 0.0
+    @ObservationIgnored private var startedAt: Double?
+    @ObservationIgnored private var pendingHistory: [Danmaku] = []
+    @ObservationIgnored private var pendingComments: [Danmaku] = []
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
+
+    var time: Double { elapsed + (startedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0) }
+
+    func setRunning(_ running: Bool) {
+        guard running != self.running else { return }
+        elapsed = time
+        startedAt = running ? ProcessInfo.processInfo.systemUptime : nil
+        self.running = running
+    }
+
+    func receive(_ text: String, color: UInt32, position: Danmaku.Position, mediaTime: Double) {
+        let previous = pendingHistory.last?.time ?? history.last?.time ?? 0
+        let recorded = max(previous, mediaTime.isFinite ? mediaTime + 0.2 : 0)
+        pendingHistory.append(Danmaku(time: recorded, position: position, color: color, text: text))
+        if running {
+            let last = pendingComments.last?.time ?? comments.last?.time ?? 0
+            let arrival = max(time + 0.2, last.nextUp)
+            pendingComments.append(Danmaku(time: arrival, position: position, color: color, text: text))
+        }
+        guard flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { self?.flush() }
+        }
+    }
+
+    private func flush() {
+        flushTask = nil
+        history.append(contentsOf: pendingHistory)
+        pendingHistory.removeAll(keepingCapacity: true)
+        if history.count > 4000 { history.removeFirst(history.count - 3000) }
+        if !hasComments { hasComments = true }
+
+        guard !pendingComments.isEmpty else { return }
+        let recent = comments + pendingComments
+        pendingComments.removeAll(keepingCapacity: true)
+        // Keep enough for the density filter's ten-second repeat window, with a bound on chat bursts.
+        let cutoff = time - 12
+        let first = max(recent.partitioningIndex { $0.time >= cutoff }, recent.count - 1000)
+        comments = Array(recent[first...])
+        revision += 1
+    }
+
+    func stop() {
+        flushTask?.cancel(); flushTask = nil
+        setRunning(false)
+    }
+}
+
+/// Bullet comments over the video. Timed comments follow the playhead; live chat uses its own
+/// continuous clock. Each comment's text is drawn once.
 struct DanmakuOverlay: View {
     let player: AVPlayer
     let comments: [Danmaku]
     var opacity = 0.9
     var revision = ""
+    var live: LiveDanmakuFeed?
     @State private var jumps = 0
     /// The clock runs: paused or waiting for the download, the comments stand still and nothing needs drawing again.
     @State private var running = true
 
     var body: some View {
-        DanmakuCanvas(comments: comments, revision: revision, opacity: opacity, jumps: jumps, running: running) { player.currentTime().seconds }
+        DanmakuCanvas(comments: live?.comments ?? comments, revision: live?.id.uuidString ?? revision,
+                      opacity: opacity, jumps: jumps, running: live?.running ?? running, liveUpdate: live?.revision) {
+            live?.time ?? player.currentTime().seconds
+        }
             .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.timeJumpedNotification)) { notification in
-                guard let item = notification.object as? AVPlayerItem, item === player.currentItem else { return }
+                guard live == nil, let item = notification.object as? AVPlayerItem, item === player.currentItem else { return }
                 jumps += 1
             }
             .onReceive(player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main)) { status in
+                guard live == nil else { return }
                 let next = status == .playing
                 if next != running { running = next }
             }
@@ -40,6 +108,8 @@ struct DanmakuCanvas: View {
     var jumps = 0
     /// Whether the clock moves. While it stands still the comments are drawn once, not on every frame (#1428).
     var running = true
+    /// Changes on a live batch even if trimming leaves the comment count unchanged.
+    var liveUpdate: Int? = nil
     let clock: () -> Double
     @AppStorage(DanmakuArea.key) private var area = DanmakuArea.standard
     @AppStorage(DanmakuStyle.fontSizeKey) private var fontSize = DanmakuStyle.standardFontSize
@@ -55,7 +125,7 @@ struct DanmakuCanvas: View {
     @Environment(\.displayScale) private var scale
 
     private struct Load: Equatable {
-        let revision: String, count: Int, filter: DanmakuFilter
+        let revision: String, count: Int, filter: DanmakuFilter, liveUpdate: Int?
     }
 
     private var filter: DanmakuFilter { DanmakuFilter(colors: colors, words: DanmakuFilter.words(blockedWords), density: density) }
@@ -78,10 +148,10 @@ struct DanmakuCanvas: View {
         // No `ignoresSafeArea` here: it would win over the caller's, and the iPhone keeps comments below the Dynamic Island.
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: Load(revision: revision, count: comments.count, filter: filter)) {
-            // Filtering keeps the order and drops comments in place, so a live track still only grows at the end.
+        .task(id: Load(revision: revision, count: comments.count, filter: filter, liveUpdate: liveUpdate)) {
             let filter = filter
-            engine.load(filter.apply(comments), revision: "\(revision)|\(filter.colors)|\(filter.density.rawValue)|\(DanmakuFilter.stored(filter.words))")
+            engine.load(filter.apply(comments), revision: "\(revision)|\(filter.colors)|\(filter.density.rawValue)|\(DanmakuFilter.stored(filter.words))",
+                        live: liveUpdate != nil)
         }
         .onChange(of: jumps) { engine.jumped(to: clock()) }
     }
@@ -192,6 +262,7 @@ final class DanmakuEngine: @unchecked Sendable {
     private var scroll = true, top = true, bottom = true
     private var fontSize: CGFloat = 24
     private var next = 0
+    private var liveConsumedThrough = -Double.infinity
     private var active: [Active] = []
     private var lastTime = -1.0
     /// When (system uptime) the clock last moved more than `step` between two frames: a seek, which the player's
@@ -204,15 +275,22 @@ final class DanmakuEngine: @unchecked Sendable {
     /// dozens of comments in one frame and stall it; the rest wait a frame, and those a second late are dropped.
     private static let perFrame = 4, onScreen = 150
 
-    func load(_ comments: [Danmaku], revision: String = "") {
+    func load(_ comments: [Danmaku], revision: String = "", live: Bool = false) {
         lock.withLock {
-            // Live comments only grow at the end: keep the layout and what is already on screen.
+            // A rolling live buffer can drop its oldest comments without disturbing the active sprites.
+            if live, revision == self.revision {
+                if next > 0 { liveConsumedThrough = max(liveConsumedThrough, self.comments[next - 1].time) }
+                next = comments.partitioningIndex { $0.time > liveConsumedThrough }
+                self.comments = comments
+                return
+            }
             // A new track or time offset supplies a new revision even when its first comment is unchanged.
             if revision == self.revision, !self.comments.isEmpty, comments.count > self.comments.count,
                comments.first == self.comments.first, comments[self.comments.count - 1] == self.comments.last {
                 self.comments = comments; return
             }
-            self.comments = comments; self.revision = revision; layout = nil
+            self.comments = comments; self.revision = revision; layout = nil; next = 0
+            liveConsumedThrough = -.infinity
         }
     }
 
@@ -230,7 +308,7 @@ final class DanmakuEngine: @unchecked Sendable {
                spacing: Double = DanmakuStyle.standardSpacing,
                speed: Double = DanmakuStyle.standardSpeed, scroll: Bool = true, top: Bool = true, bottom: Bool = true) -> [Sprite] {
         lock.withLock {
-            guard time.isFinite, !comments.isEmpty, size.width > 0, size.height > 0 else { return [] }
+            guard time.isFinite, !comments.isEmpty || !active.isEmpty, size.width > 0, size.height > 0 else { return [] }
             let speed = DanmakuStyle.clampedSpeed(speed), spacing = DanmakuStyle.lineSpacing(spacing)
             // Changes restart at the player's current time; past comments never replay with a new style.
             // Moving back more than a moment, or a large forward jump between frames, also clears the old placements; the
@@ -382,8 +460,14 @@ enum DanmakuText {
 /// with playback until you scroll it yourself.
 struct DanmakuListView: View {
     let player: AVPlayer
-    let comments: [Danmaku]
-    var chosen: () -> Void = {}
+    private let timedComments: [Danmaku]
+    private let live: LiveDanmakuFeed?
+    private let chosen: () -> Void
+    private var comments: [Danmaku] { live?.history ?? timedComments }
+
+    init(player: AVPlayer, comments: [Danmaku], live: LiveDanmakuFeed? = nil, chosen: @escaping () -> Void = {}) {
+        self.player = player; timedComments = comments; self.live = live; self.chosen = chosen
+    }
     @State private var query = ""
     @State private var now: Double = 0
     @State private var following = true
@@ -404,14 +488,16 @@ struct DanmakuListView: View {
     private static let page = 100
 
     var body: some View {
+        let snapshot = comments
         ScrollViewReader { proxy in
             // Not a List: tvOS puts a square focus background behind list cells. Not glass rows either: the list sits
             // over the playing video and its moving comments, so a glass row blurred a changing picture on every frame
             // and every press of the remote lagged. A plain white plate, as in the TV's own lists.
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(window, id: \.self) { index in
-                        Button { jump(to: comments[index].time) } label: { tvRow(comments[index]) }
+                    ForEach(window.clamped(to: snapshot.indices), id: \.self) { index in
+                        let comment = snapshot[index]
+                        Button { jump(to: comment.time) } label: { tvRow(comment) }
                             .buttonStyle(TVDanmakuRowStyle())
                             .id(index)
                             .onAppear { grow(reaching: index, proxy) }
@@ -423,15 +509,21 @@ struct DanmakuListView: View {
             .background(.black.opacity(0.55))
             // A TV scroll view draws its rows past its edges; these would run outside the panel.
             .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-            .onAppear {
-                let now = player.currentTime().seconds
-                let start = now.isFinite ? comments.firstIndex { $0.time >= now - 1 } ?? max(0, comments.count - 1) : 0
-                window = max(0, start - 20)..<min(comments.count, start + Self.page)
-                Task { @MainActor in
-                    proxy.scrollTo(start, anchor: .top)
-                    placed = true
-                }
+            .onAppear { place(proxy) }
+            .onChange(of: snapshot.count) { before, after in
+                if after < before { place(proxy) }
             }
+        }
+    }
+
+    private func place(_ proxy: ScrollViewProxy) {
+        let snapshot = comments
+        let now = player.currentTime().seconds
+        let start = now.isFinite ? snapshot.firstIndex { $0.time >= now - 1 } ?? max(0, snapshot.count - 1) : 0
+        window = max(0, start - 20)..<min(snapshot.count, start + Self.page)
+        Task { @MainActor in
+            proxy.scrollTo(start, anchor: .top)
+            placed = true
         }
     }
 

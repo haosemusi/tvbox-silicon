@@ -97,6 +97,33 @@ public enum BilibiliAPI {
         throw TVError.unsupported(message.isEmpty || message == "\(code)" ? L10n.text("Bilibili refused the request. Try again later.") : message)
     }
 
+    /// A legacy TVBox Bilibili proxy address can be played as a single progressive MP4 when offered.
+    static func progressivePlayback(_ part: Part, quality: Int?, session: URLSession) async throws -> URL {
+        let endpoint = part.episode == nil ? "/x/player/playurl" : "/pgc/player/web/v2/playurl"
+        var components = URLComponents(string: "https://api.bilibili.com" + endpoint)!
+        components.queryItems = [
+            URLQueryItem(name: "cid", value: String(part.cid)),
+            URLQueryItem(name: "qn", value: String(quality ?? 80)),
+            URLQueryItem(name: "fnval", value: "1"),
+            URLQueryItem(name: "fnver", value: "0"),
+            part.episode.map { URLQueryItem(name: "ep_id", value: String($0)) }
+                ?? URLQueryItem(name: "avid", value: String(part.aid))
+        ]
+        let reply = try await BilibiliSigner.shared.json(components.url!, cookie: account.cookie, session: session)
+        try check(reply)
+        let media = part.episode == nil ? reply["data"]?.object : reply["result"]?.object?["video_info"]?.object
+        if media?["is_preview"]?.int == 1 {
+            throw TVError.unsupported(L10n.text("This episode needs a Bilibili premium membership. Only a short preview is available."))
+        }
+        guard let files = media?["durl"]?.array, files.count == 1,
+              let address = files.first?.object?["url"]?.string, let url = try? WebAddress.resolve(address),
+              media?["format"]?.string?.lowercased().contains("mp4") == true || url.pathExtension.lowercased() == "mp4" else {
+            throw TVError.unsupported(L10n.text("This video has no single MP4 stream available for this account."))
+        }
+        DanmakuSource.register(url, bilibiliCID: String(part.cid), duration: media?["timelength"]?.double.map { $0 / 1000 })
+        return url
+    }
+
     static func picture(_ value: JSONValue?) -> URL? {
         guard var text = value?.string, !text.isEmpty else { return nil }
         if text.hasPrefix("//") { text = "https:" + text }
@@ -226,8 +253,19 @@ public enum BilibiliAPI {
                                                                           on ? "add_media_ids" : "del_media_ids": chosen.joined(separator: ",")])
     }
 
-    public static func watchLater(aid: Int) async throws {
-        try await post("https://api.bilibili.com/x/v2/history/toview/add", ["aid": String(aid)])
+    public static let watchLaterCategory = "my_later"
+
+    public static func watchLaterIDs() async throws -> Set<Int> {
+        let reply = try await get("https://api.bilibili.com/x/v2/history/toview")
+        guard let data = reply["data"]?.object else {
+            throw TVError.unsupported(L10n.text("Bilibili refused the request. Try again later."))
+        }
+        return Set((data["list"]?.array ?? []).compactMap { $0.object?["aid"]?.int })
+    }
+
+    public static func watchLater(aid: Int, _ on: Bool = true) async throws {
+        let action = on ? "add" : "del"
+        try await post("https://api.bilibili.com/x/v2/history/toview/\(action)", ["aid": String(aid)])
     }
 
     /// The videos Bilibili suggests beside this one, as the source lists videos.

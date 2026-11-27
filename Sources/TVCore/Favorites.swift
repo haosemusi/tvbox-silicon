@@ -5,6 +5,21 @@ public enum FavoriteKind: String, Codable, Sendable, CaseIterable {
     case live, video, episode, music, cloud
 }
 
+/// A shortcut to a category's current rooms. The area ID also carries the parent ID for plugins.
+public struct FavoriteLiveArea: Codable, Hashable, Sendable, Identifiable {
+    public let platformID: String
+    public let platformName: String
+    public let area: LiveArea
+
+    public init(platform: LivePlatform, area: LiveArea) {
+        platformID = platform.id
+        platformName = platform.name
+        self.area = area
+    }
+
+    public var id: String { "\(platformID.utf8.count):\(platformID)\(area.id)" }
+}
+
 public struct FavoriteVideo: Codable, Hashable, Sendable {
     public var origin: URL
     public var sourceKey: String
@@ -159,13 +174,20 @@ struct FavoriteDocument: Codable {
     /// case would make an older build, or another device on one, fail to read the whole list.
     public private(set) var musicCollections: [MusicCollection] = []
     private static let collectionsKey = "favoriteMusicCollections"
+    /// Kept apart from the channel favorites document so older versions can still read and sync it.
+    public private(set) var liveAreas: [FavoriteLiveArea] = []
+    private static let liveAreasKey = "favoriteLiveAreas"
     /// Called after the viewer changes the list (not after `adopt`), for iCloud sync.
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
+    @ObservationIgnored public var onLiveAreasChange: (@MainActor () -> Void)?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.collectionsKey), let saved = try? JSONDecoder().decode([MusicCollection].self, from: data) {
             musicCollections = saved
+        }
+        if let data = defaults.data(forKey: Self.liveAreasKey), let saved = try? JSONDecoder().decode([FavoriteLiveArea].self, from: data) {
+            liveAreas = saved
         }
         var migrated = false
         if let data = defaults.data(forKey: Self.storageKey) {
@@ -254,6 +276,32 @@ struct FavoriteDocument: Codable {
 
     public var liveChannels: [Channel] {
         items.compactMap { if case .live(let channel) = $0 { channel } else { nil } }
+    }
+
+    public func contains(_ area: FavoriteLiveArea) -> Bool { liveAreas.contains { $0.id == area.id } }
+
+    public func toggle(_ area: FavoriteLiveArea) {
+        if let index = liveAreas.firstIndex(where: { $0.id == area.id }) { liveAreas.remove(at: index) }
+        else { liveAreas.insert(area, at: 0) }
+        persistLiveAreas()
+        onLiveAreasChange?()
+    }
+
+    public var liveAreaSyncValues: [String: FavoriteLiveArea] {
+        Dictionary(liveAreas.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    public func adoptLiveAreas(_ synced: [CloudSyncItem<FavoriteLiveArea>]) {
+        let rank = Dictionary(liveAreas.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: min)
+        liveAreas = synced.sorted { lhs, rhs in
+            if lhs.stamp != rhs.stamp { return lhs.stamp > rhs.stamp }
+            return (rank[lhs.id] ?? Int.max, lhs.id) < (rank[rhs.id] ?? Int.max, rhs.id)
+        }.map(\.value)
+        persistLiveAreas()
+    }
+
+    private func persistLiveAreas() {
+        if let data = try? JSONEncoder().encode(liveAreas) { defaults.set(data, forKey: Self.liveAreasKey) }
     }
 
     /// The songs saved with Like, newest first, which Liked Songs plays as one list.

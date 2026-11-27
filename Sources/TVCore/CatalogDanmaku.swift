@@ -55,7 +55,8 @@ public enum CatalogDanmakuParser {
                 var colorText = (row[2] as? String ?? "").replacingOccurrences(of: "#", with: "")
                 if colorText.count == 3 { colorText = colorText.map { "\($0)\($0)" }.joined() }
                 let color = UInt32(colorText, radix: 16) ?? 0xffffff
-                guard let comment = CatalogDanmakuComment(time: time.doubleValue, mode: mode, color: color, text: text), seen.insert(comment).inserted else { return nil }
+                guard let comment = CatalogDanmakuComment(time: time.doubleValue, mode: mode, color: color, text: text),
+                      code != 200 || !isRelayNotice(comment), seen.insert(comment).inserted else { return nil }
                 return comment
             })
         }
@@ -70,6 +71,11 @@ public enum CatalogDanmakuParser {
                   let comment = CatalogDanmakuComment(time: time, mode: mode, color: color, text: text), seen.insert(comment).inserted else { return nil }
             return comment
         })
+    }
+
+    /// The backup relay can return this courtesy message as its only item, even though it found no comments.
+    static func isRelayNotice(_ comment: CatalogDanmakuComment) -> Bool {
+        comment.time == 1 && comment.mode == .top && comment.text.hasPrefix("请遵守弹幕礼仪，祝您观影愉快")
     }
 
     /// At most `maximumComments`, in time order and spread over the whole video. Services list comments in the order

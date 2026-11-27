@@ -55,11 +55,7 @@ extension Subscription {
 public enum ImportedFiles {
     static let host = "files.yingxia.invalid"
     static var directory: URL {
-        #if os(tvOS)
-        URL.cachesDirectory.appending(path: "ImportedFiles", directoryHint: .isDirectory)
-        #else
-        URL.applicationSupportDirectory.appending(path: "ImportedFiles", directoryHint: .isDirectory)
-        #endif
+        AppLibraryStorage.libraryDirectory.appending(path: "ImportedFiles", directoryHint: .isDirectory)
     }
 
     /// Copies a picked file in, replacing an earlier copy of the same name, and returns its address.

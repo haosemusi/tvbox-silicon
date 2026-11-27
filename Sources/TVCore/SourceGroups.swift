@@ -24,6 +24,10 @@ public struct SourceGroup: Equatable, Sendable, Identifiable {
         case .hidden: "hidden"
         }
     }
+
+    public static func pinned(_ sites: [Site]) -> SourceGroup {
+        SourceGroup(kind: .pinned, title: "Pinned Group", sites: sites)
+    }
 }
 
 public enum SourceGroups {
@@ -37,7 +41,7 @@ public enum SourceGroups {
         }
         var groups: [SourceGroup] = []
         let pinnedSites = pinOrder.filter(eligible)
-        if !pinnedSites.isEmpty { groups.append(SourceGroup(kind: .pinned, title: "Pinned Group", sites: pinnedSites)) }
+        if !pinnedSites.isEmpty { groups.append(.pinned(pinnedSites)) }
         let builtInSites = builtIns.filter { eligible($0) && !isPinned($0, fallback: builtInOrigin) }
         if !builtInSites.isEmpty { groups.append(SourceGroup(kind: .builtIn, title: "Recommended", sites: builtInSites)) }
         for entry in entries where entry.enabled {

@@ -12,6 +12,7 @@ struct DanmakuServiceSettings: View {
     @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
+    @AppStorage(DanmakuService.priorityKey) private var priorityChoice = ""
     @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
     /// The servers asked in order (#1408), and an address being added (tested first).
     @State private var servers = DanmakuService.servers()
@@ -31,6 +32,14 @@ struct DanmakuServiceSettings: View {
                 get: { automatic },
                 set: { save(server: server, source: source, automatic: $0) }))
                 .settingsSwitch().accessibilityIdentifier("danmaku.automatic")
+            Picker(L10n.text("Danmaku Priority"), selection: Binding(
+                get: { DanmakuPriority(rawValue: priorityChoice) ?? DanmakuService.priority() },
+                set: { priorityChoice = $0.rawValue })) {
+                ForEach(DanmakuPriority.allCases, id: \.self) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            .accessibilityIdentifier("danmaku.priority")
             Picker(L10n.text("Preferred Source Platform"), selection: Binding(
                 get: { source },
                 set: { save(server: server, source: $0, automatic: automatic) })) {
@@ -40,7 +49,7 @@ struct DanmakuServiceSettings: View {
             }
             .accessibilityIdentifier("danmaku.preferredSource")
         } header: { Text(L10n.text("Danmaku Service")) }
-          footer: { Text(L10n.text("Matching comments appear automatically. If none match or the service is unavailable, the video stays clear.")) }
+          footer: { Text(DanmakuService.priorityNote) }
 
         // The official server's fallback sends episode pages to other services; say so, and let it be turned off.
         if servers.contains(CatalogDanmakuClient.defaultServer) {

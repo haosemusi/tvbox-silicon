@@ -178,7 +178,7 @@ private actor FetchCancellationProbe {
     #expect(model.categories.count == 2)
 }
 
-/// Issue #2209: the Recommendations chip only appears when the source's home actually returned videos.
+/// The catalog can distinguish home picks from a fallback category even when the UI hides the recommendation chips.
 @MainActor @Test func catalogHomeTracksWhetherRecommendationsExist() async {
     let origin = URL(string: "https://example.com")!
     let categories: JSONValue = .array([
@@ -186,7 +186,11 @@ private actor FetchCancellationProbe {
         .object(["type_id": .string("dramas"), "type_name": .string("韩剧")]),
     ])
 
-    // Category-only home: falls into the first category and offers no extra Recommendations chip.
+    let recommendationNames = ["推荐", "推薦", "おすすめ", " Recommendations "]
+    #expect(recommendationNames.allSatisfy { Category(id: "rec", name: $0).isRecommendations })
+    #expect(!Category(id: "dramas", name: "韩剧").isRecommendations)
+
+    // A category-only home falls into the first category.
     let categoryOnly = CatalogBrowser()
     await categoryOnly.load(.home) { request in
         if request == .home { return CatalogPage(json: ["class": categories], origin: origin) }
@@ -197,7 +201,7 @@ private actor FetchCancellationProbe {
     await categoryOnly.load(.list(category: "dramas", query: "", page: 1)) { _ in page("drama") }
     #expect(!categoryOnly.hasRecommendations)
 
-    // Home with recommendations: keeps the Recommendations chip when browsing a category or searching.
+    // Home picks remain available when browsing a category or searching.
     let withHome = CatalogBrowser()
     await withHome.load(.home) { _ in
         CatalogPage(json: ["class": categories,

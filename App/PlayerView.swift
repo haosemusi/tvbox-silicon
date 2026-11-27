@@ -80,11 +80,15 @@ struct PlaybackView: View {
             #if os(tvOS)
             // Remove the native focus environment while recovery controls are shown.
             if session.error == nil {
-                NativePlayerView(player: session.player, comments: session.danmaku, showsDanmaku: $showsDanmaku, opacity: session.danmakuOpacity, revision: session.danmakuRevision,
+                NativePlayerView(player: session.player, comments: session.timedDanmaku, showsDanmaku: $showsDanmaku, opacity: session.danmakuOpacity,
+                                 revision: session.danmakuRevision, liveDanmaku: session.liveDanmaku,
                                  subtitles: session.subtitles, qualities: session.qualities, quality: session.quality, choose: { session.choose(quality: $0) },
                                  audioTracks: session.mediaTracks.audio,
                                  selectedAudioTrack: session.mediaTracks.audio.flatMap { session.mediaTracks.selected(in: $0) },
                                  chooseAudioTrack: { session.chooseAudioTrack($0, in: $1) },
+                                 playbackModes: channel.playbackModes, choosePlaybackMode: {
+                                     store.selectPlaybackMode($0, from: channel, session: session)
+                                 },
                                  audio: session.audioChoices, audioChoice: session.audioChoice, chooseAudio: { session.chooseAudio($0) },
                                  live: session.isLive, previous: episodeAction(store.step(back: true, from: channel, session: session)),
                                  next: episodeAction(store.step(back: false, from: channel, session: session)), waiting: waitContent,
@@ -122,7 +126,8 @@ struct PlaybackView: View {
                              waiting: waitContent, chromeVisible: chromeVisible, toggleChrome: toggleChrome, poke: poke, hold: holdChrome,
                              close: exit, layout: playerLayout, toggleFullScreen: watch.map { _ in toggleFullScreen })
             #else
-            NativePlayerView(player: session.player, comments: session.danmaku, showsDanmaku: $showsDanmaku, opacity: session.danmakuOpacity, revision: session.danmakuRevision,
+            NativePlayerView(player: session.player, comments: session.timedDanmaku, showsDanmaku: $showsDanmaku, opacity: session.danmakuOpacity,
+                             revision: session.danmakuRevision, liveDanmaku: session.liveDanmaku,
                              subtitles: session.subtitles).ignoresSafeArea()
             chrome.opacity(chromeVisible ? 1 : 0).allowsHitTesting(chromeVisible)
             #endif
@@ -173,6 +178,7 @@ struct PlaybackView: View {
         #endif
         // Translated subtitles are translated here, where Translation can ask to download a language.
         .subtitleTranslation()
+        .playbackModeAlert(session: session)
         #if os(macOS)
         .frame(minWidth: 880, minHeight: 540)
         #endif
@@ -327,7 +333,7 @@ struct PlaybackView: View {
         .playerEpisodesSheet(isPresented: $showsEpisodes, channel: channel)
         .playerChannelsSheet(isPresented: $showsChannels, channel: channel, session: session)
         .sheet(isPresented: $showsDanmakuList) {
-            DanmakuListView(player: session.player, comments: session.danmaku) { showsDanmakuList = false }
+            DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
         }
         .sheet(isPresented: $showsDanmakuSettings) {
@@ -363,6 +369,9 @@ struct PlaybackView: View {
                 Image(systemName: PlayerEpisodesSheet.symbol).font(.headline).frame(width: 22, height: 22)
             }
             .chromeButton()
+            PlaybackModeMenu(channel: channel, session: session) { title in
+                PlayerModeLabel(title: title).chromeButton()
+            }
             PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
                 Image(systemName: PlayerChannelsSheet.symbol).font(.headline).frame(width: 22, height: 22)
             }
@@ -409,7 +418,7 @@ struct PlaybackView: View {
                 DanmakuStylePickers(model: session.catalogDanmaku)
                 Button(L10n.text("Danmaku Settings…")) { showsDanmakuSettings = true }
                 Button { showsDanmakuList = true } label: { Label(L10n.text("Danmaku List"), systemImage: "list.bullet.rectangle") }
-                    .disabled(session.danmaku.isEmpty)
+                    .disabled(!session.hasDanmaku)
             } label: {
                 Image(systemName: DanmakuPreference.symbol).font(.headline).frame(width: 22, height: 22)
             }
@@ -519,7 +528,10 @@ struct PlaybackView: View {
         if let error = session.error {
             #if os(tvOS)
             TVPlaybackFailureView(channelName: channel.name, details: error, symbol: session.errorSymbol, backdrop: waitContent,
-                                  retry: { startCatalogPlayback(session, channel: channel, store: store) }, goBack: { dismiss() })
+                                  retry: { startCatalogPlayback(session, channel: channel, store: store) }, goBack: { dismiss() },
+                                  playbackModes: channel.playbackModes, choosePlaybackMode: {
+                                      store.selectPlaybackMode($0, from: channel, session: session)
+                                  })
             #elseif os(iOS)
             if playerLayout == .inline {
                 // At the top of a watch page: the same words, small, and Try Again; the page has Back.
@@ -676,6 +688,9 @@ private struct TVPlaybackFailureView: View {
     var backdrop: PlaybackWaitContent? = nil
     let retry: () -> Void
     let goBack: () -> Void
+    var playbackModes: PlaybackModes?
+    var choosePlaybackMode: (PlaybackModes.Option) -> Void = { _ in }
+    @State private var choosingPlaybackMode = false
     @State private var showsDetails = false
     @FocusState private var retryFocused: Bool
 
@@ -707,6 +722,12 @@ private struct TVPlaybackFailureView: View {
                 GlassGroup(spacing: 20) {
                     HStack(spacing: 20) {
                         Button(action: retry) { Label(L10n.text("Try Again"), systemImage: "arrow.clockwise") }.focused($retryFocused)
+                        if let playbackModes {
+                            Button { choosingPlaybackMode = true } label: {
+                                Label(L10n.text(playbackModes.isQuality ? "Quality" : "Playback Mode"),
+                                      systemImage: playbackModes.isQuality ? "sparkles.tv" : "rectangle.on.rectangle")
+                            }
+                        }
                         Button(action: goBack) { Label(L10n.text("Go back"), systemImage: "chevron.backward") }
                         Button { showsDetails.toggle() } label: { Label(L10n.text(showsDetails ? "Hide details" : "Show details"), systemImage: "info.circle") }
                     }
@@ -730,6 +751,14 @@ private struct TVPlaybackFailureView: View {
             .padding(64)
         }
         .onAppear { retryFocused = true }
+        .confirmationDialog(L10n.text(playbackModes?.isQuality == true ? "Quality" : "Playback Mode"),
+                            isPresented: $choosingPlaybackMode, titleVisibility: .visible) {
+            if let playbackModes {
+                ForEach(playbackModes.options.filter { $0.id != playbackModes.selected }) { option in
+                    Button(option.name) { choosePlaybackMode(option) }
+                }
+            }
+        }
         .onExitCommand(perform: goBack)
     }
 }
@@ -742,11 +771,14 @@ private struct NativePlayerView: View {
     @Binding var showsDanmaku: Bool
     var opacity = 0.9
     var revision = ""
+    var liveDanmaku: LiveDanmakuFeed?
     var subtitles: SubtitleCues? = nil
     var body: some View {
         ZStack {
             PlayerSurface(player: player)
-            if showsDanmaku && !comments.isEmpty { DanmakuOverlay(player: player, comments: comments, opacity: opacity, revision: revision).ignoresSafeArea() }
+            if showsDanmaku && (liveDanmaku != nil || !comments.isEmpty) {
+                DanmakuOverlay(player: player, comments: comments, opacity: opacity, revision: revision, live: liveDanmaku).ignoresSafeArea()
+            }
             if let subtitles { SubtitleOverlay(cues: subtitles).ignoresSafeArea() }
         }
     }
@@ -846,6 +878,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     @Binding var showsDanmaku: Bool
     var opacity = 0.9
     var revision = ""
+    var liveDanmaku: LiveDanmakuFeed?
     var subtitles: SubtitleCues? = nil
     var qualities: [StreamQuality] = []
     var quality: Int? = nil
@@ -854,6 +887,8 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     var audioTracks: MediaTracks.Group? = nil
     var selectedAudioTrack: AVMediaSelectionOption? = nil
     var chooseAudioTrack: @MainActor (AVMediaSelectionOption, AVMediaSelectionGroup) -> Void = { _, _ in }
+    var playbackModes: PlaybackModes? = nil
+    var choosePlaybackMode: @MainActor (PlaybackModes.Option) -> Void = { _ in }
     /// The sound tracks AVKit's own Audio menu can't offer (`PlaybackSession.audioChoices`), and the one playing.
     var audio: [UngroupedAudio.Choice] = []
     var audioChoice: CMPersistentTrackID? = nil
@@ -981,7 +1016,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         context.coordinator.exit = exitWhileWaiting
         context.coordinator.back.isEnabled = exitWhileWaiting != nil
         // The episodes, the chapters and the comment list are tabs in the info panel (swipe down), beside the video's own info.
-        let listed = "\(revision):\(comments.count):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? "")"
+        let listed = "\(revision):\(comments.count):\(liveDanmaku?.id.uuidString ?? ""):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? "")"
         if context.coordinator.listed != listed {
             context.coordinator.listed = listed
             var tabs: [UIViewController] = []
@@ -1011,11 +1046,11 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 list.preferredContentSize = CGSize(width: 0, height: 330)
                 tabs.append(list)
             }
-            if !comments.isEmpty {
+            if liveDanmaku != nil || !comments.isEmpty {
                 // Capped in the view as well: AVKit can size a tab by its content, and a scroll view's content is all of its
                 // rows, so the panel ran thousands of points past the top of the screen, its tabs and the focused row out of
                 // sight, and the remote seemed to do nothing (#1836).
-                let list = UIHostingController(rootView: DanmakuListView(player: player, comments: comments).frame(maxHeight: 480))
+                let list = UIHostingController(rootView: DanmakuListView(player: player, comments: comments, live: liveDanmaku).frame(maxHeight: 480))
                 list.title = L10n.text("Danmaku")
                 list.preferredContentSize = CGSize(width: 0, height: 480)
                 tabs.append(list)
@@ -1031,7 +1066,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 if let controller { Self.present(UIHostingController(rootView: findDanmaku()), over: controller) }
             })
         }
-        if !comments.isEmpty {
+        if liveDanmaku != nil || !comments.isEmpty {
             let area = danmakuArea
             let areas = DanmakuArea.allCases.map { option in
                 UIAction(title: option.title, state: area.wrappedValue == option ? .on : .off) { _ in area.wrappedValue = option }
@@ -1117,6 +1152,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             items.insert(UIAction(title: next.channel ? L10n.text("Next Channel") : L10n.text("Next Episode"), subtitle: next.name, image: UIImage(systemName: "forward.end.fill"),
                                   attributes: next.busy ? [.disabled] : []) { _ in next.play() }, at: previous == nil ? 0 : 1)
         }
+        let episodeMenuIndex = (previous == nil ? 0 : 1) + (next == nil ? 0 : 1)
         if let episodes {
             // 选集 from the transport bar: line › episode, or the episodes alone when there is one line.
             let select = episodes.select
@@ -1135,8 +1171,19 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                     return UIMenu(title: line.flag.isEmpty ? L10n.text("Play") : line.flag, subtitle: "\(line.episodes.count)",
                                   image: playing ? UIImage(systemName: "speaker.wave.2.fill") : nil, children: actions(line.episodes))
                 }
-            let at = (previous == nil ? 0 : 1) + (next == nil ? 0 : 1)
-            items.insert(UIMenu(title: L10n.text("Episodes"), image: UIImage(systemName: "rectangle.stack"), children: children), at: at)
+            items.insert(UIMenu(title: L10n.text("Episodes"), image: UIImage(systemName: "rectangle.stack"), children: children), at: episodeMenuIndex)
+        }
+        if let playbackModes, let title = playbackModes.currentName {
+            let choosePlaybackMode = choosePlaybackMode
+            let options = playbackModes.options.map { option in
+                UIAction(title: option.name, state: playbackModes.selected == option.id ? .on : .off) { _ in
+                    choosePlaybackMode(option)
+                }
+            }
+            let index = episodeMenuIndex + (episodes == nil ? 0 : 1)
+            let label = playbackModes.isQuality ? L10n.text("Quality") + " · " + title : title
+            let symbol = playbackModes.isQuality ? "sparkles.tv" : "rectangle.on.rectangle"
+            items.insert(UIMenu(title: label, image: UIImage(systemName: symbol), children: options), at: index)
         }
         do {
             let upscale = upscale, smooth = smooth, fills = fills
@@ -1282,7 +1329,9 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     private var overlay: AnyView {
         AnyView(ZStack {
             if let enhancer { EnhancedVideoSurface(enhancer: enhancer, fills: fills.wrappedValue) }
-            if showsDanmaku && !comments.isEmpty { DanmakuOverlay(player: player, comments: comments, opacity: opacity, revision: revision).ignoresSafeArea() }
+            if showsDanmaku && (liveDanmaku != nil || !comments.isEmpty) {
+                DanmakuOverlay(player: player, comments: comments, opacity: opacity, revision: revision, live: liveDanmaku).ignoresSafeArea()
+            }
             if let subtitles { SubtitleOverlay(cues: subtitles, fills: fills.wrappedValue) }
             if let titleRow { titleRow }
             if let waiting { waiting.view.transition(PlaybackWaitContent.transition) }
@@ -1734,10 +1783,25 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
         task?.cancel(); task = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        trackingMenus.removeAll()
     }
 
     /// The seek bar held: the controls stay until it is let go.
     @ObservationIgnored private var held = false
+    @ObservationIgnored private var trackingMenus: Set<ObjectIdentifier> = []
+
+    func menuBeganTracking(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu, window?.isKeyWindow == true, visible else { return }
+        trackingMenus.insert(ObjectIdentifier(menu))
+        task?.cancel()
+    }
+
+    func menuEndedTracking(_ notification: Notification) {
+        guard let menu = notification.object as? NSMenu,
+              trackingMenus.remove(ObjectIdentifier(menu)) != nil, trackingMenus.isEmpty else { return }
+        poke()
+    }
+
     func hold(_ on: Bool) {
         held = on
         poke()
@@ -1746,10 +1810,11 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
     func poke() {
         if !visible { withAnimation(.smooth(duration: 0.25)) { visible = true } }
         task?.cancel()
+        guard !held, trackingMenus.isEmpty else { return }
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
             // `-qaPlayerControls` keeps them up, for screenshots.
-            guard !Task.isCancelled, let self, !self.held, !UserDefaults.standard.bool(forKey: "qaPlayerControls") else { return }
+            guard !Task.isCancelled, let self, !UserDefaults.standard.bool(forKey: "qaPlayerControls") else { return }
             withAnimation(.smooth(duration: 0.4)) { self.visible = false }
             NSCursor.setHiddenUntilMouseMoves(true)
         }
@@ -1855,7 +1920,10 @@ private struct DesktopPlaybackView: View {
                 .allowsHitTesting(false)
                 // In with a fade; out at once, so the first frame replaces the wait with no pause or crossfade.
                 .animation(waitContent == nil ? nil : .easeInOut(duration: 0.7), value: waitContent == nil)
-                if showsDanmaku && !session.danmaku.isEmpty { DanmakuOverlay(player: session.player, comments: session.danmaku, opacity: session.danmakuOpacity, revision: session.danmakuRevision).ignoresSafeArea() }
+                if showsDanmaku && session.hasDanmaku {
+                    DanmakuOverlay(player: session.player, comments: session.timedDanmaku, opacity: session.danmakuOpacity,
+                                   revision: session.danmakuRevision, live: session.liveDanmaku).ignoresSafeArea()
+                }
                 SubtitleOverlay(cues: session.subtitles, fills: fillsFrame).ignoresSafeArea()
                 if pip.active { pipPlaceholder }
                 // Over the logo and the seek bar while they show.
@@ -1899,6 +1967,7 @@ private struct DesktopPlaybackView: View {
         }
         .preferredColorScheme(.dark)
         .ignoresSafeArea()
+        .playbackModeAlert(session: session)
         .onChange(of: showsDanmaku) { _, value in session.catalogDanmaku.enabled = value }
         .onChange(of: session.catalogDanmaku.enabled) { _, value in showsDanmaku = value }
         .onChange(of: floats) { _, value in window.level = value ? .floating : .normal }
@@ -1916,6 +1985,8 @@ private struct DesktopPlaybackView: View {
             }
         }
         .onChange(of: showsChrome) { _, value in setTrafficLights(visible: value) }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification), perform: idle.menuBeganTracking)
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification), perform: idle.menuEndedTracking)
         .onAppear {
             floats = window.level == .floating; idle.attach(window); tvBrowser.start(); CastController.shared.refresh()
             clock.attach(session.player)
@@ -1931,7 +2002,7 @@ private struct DesktopPlaybackView: View {
         .playerEpisodesSheet(isPresented: $showsEpisodes, channel: channel)
         .playerChannelsSheet(isPresented: $showsChannels, channel: channel, session: session)
         .sheet(isPresented: $showsDanmakuList) {
-            DanmakuListView(player: session.player, comments: session.danmaku) { showsDanmakuList = false }
+            DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
         }
         .sheet(isPresented: $showsDanmakuSettings) {
@@ -2011,7 +2082,12 @@ private struct DesktopPlaybackView: View {
                     .accessibilityIdentifier("player.liveFavorite")
                 }
                 CatalogPlaybackActions(channel: channel, session: session)
-                DesktopDanmakuMenu(session: session, hasDanmaku: !session.danmaku.isEmpty, showsDanmakuList: $showsDanmakuList,
+                PlaybackModeMenu(channel: channel, session: session) { title in
+                    PlayerModeLabel(title: title)
+                        .frame(height: 34)
+                        .playerBarButton()
+                }
+                DesktopDanmakuMenu(session: session, hasDanmaku: session.hasDanmaku, showsDanmakuList: $showsDanmakuList,
                                    showsDanmakuSettings: $showsDanmakuSettings)
                     .equatable()
                 optionsMenu
@@ -2448,8 +2524,8 @@ private struct DesktopAirPlayButton: NSViewRepresentable {
         view.isRoutePickerButtonBordered = false
         view.setRoutePickerButtonColor(.white, for: .normal)
         view.setRoutePickerButtonColor(.white.withAlphaComponent(0.7), for: .normalHighlighted)
-        view.setRoutePickerButtonColor(.controlAccentColor, for: .active)
-        view.setRoutePickerButtonColor(.controlAccentColor.withAlphaComponent(0.7), for: .activeHighlighted)
+        view.setRoutePickerButtonColor(.white, for: .active)
+        view.setRoutePickerButtonColor(.white.withAlphaComponent(0.7), for: .activeHighlighted)
         return view
     }
     func updateNSView(_ view: AVRoutePickerView, context: Context) {
@@ -2459,6 +2535,50 @@ private struct DesktopAirPlayButton: NSViewRepresentable {
 #endif
 
 #if !os(tvOS)
+struct PlaybackModeMenu<Label: View>: View {
+    @Environment(Store.self) private var store
+    let channel: Channel
+    let session: PlaybackSession
+    @ViewBuilder let label: (String) -> Label
+
+    var body: some View {
+        if let modes = channel.playbackModes, let current = modes.currentName {
+            let menuTitle = L10n.text(modes.isQuality ? "Quality" : "Playback Mode")
+            Menu {
+                Picker(menuTitle, selection: Binding(get: { modes.selected }, set: { id in
+                    if let option = modes.options.first(where: { $0.id == id }) {
+                        store.selectPlaybackMode(option, from: channel, session: session)
+                    }
+                })) {
+                    ForEach(modes.options) { Text($0.name).tag($0.id) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                label(current)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .accessibilityLabel(menuTitle)
+            .accessibilityValue(current)
+            .accessibilityIdentifier("player.playbackMode")
+        }
+    }
+}
+
+struct PlayerModeLabel: View {
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).accessibilityHidden(true)
+        }
+        .font(.system(size: 14, weight: .semibold))
+        .padding(.horizontal, 8)
+        .frame(maxWidth: 100)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
 /// Automatic, or one of the stream's qualities, best first.
 struct QualityPicker: View {
     let session: PlaybackSession
@@ -2497,6 +2617,17 @@ struct MediaAudioMenus: View {
     }
 }
 #endif
+
+private extension View {
+    func playbackModeAlert(session: PlaybackSession) -> some View {
+        alert(L10n.text("Couldn’t switch playback mode"), isPresented: Binding(
+            get: { session.playbackModeError != nil },
+            set: { if !$0 { session.playbackModeError = nil } }
+        ), presenting: session.playbackModeError) { _ in
+            Button(L10n.text("OK"), role: .cancel) {}
+        } message: { Text($0) }
+    }
+}
 
 /// What the player's Previous and Next buttons do: an episode of the video playing, or the file
 /// beside the playing one in its Cloud Files folder. Next plays from the queue once it waits there.

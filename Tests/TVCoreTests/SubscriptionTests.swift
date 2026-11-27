@@ -244,6 +244,30 @@ import Testing
     #expect(!CatPawOpen.isMediaProxy(try #require(URL(string: "https://example.com/spider/duoduo/3/proxy/quark/1"))))
 }
 
+@Test func catPawOpenConfigReplacesThePreviouslyImportedSources() throws {
+    let bundle = try #require(URL(string: "https://example.com/index.js"))
+    let origin = bundle.appendingPathExtension("md5")
+    func read(_ keys: [String]) throws -> Subscription {
+        let sites = keys.map { key in
+            JSONValue.object(["key": .string(key), "type": .number(3), "api": .string("/spider/\(key)/3")])
+        }
+        return try CatPawOpen.subscription(config: ["video": .object(["sites": .array(sites)])], bundle: bundle, origin: origin)
+    }
+
+    let original = try read(["a", "b"])
+    let hidden = try read(["b"])
+    #expect(original.sites.map(\.key) == ["a", "b"])
+    #expect(hidden.sites.map(\.key) == ["b"])
+    #expect(hidden.sites.first?.api == bundle.absoluteString)
+    #expect(hidden.sites.first?.raw["catPawOpen"] == .string("/spider/b/3"))
+    #expect(hidden.origin == original.origin)
+    #expect(try read([]).sites.isEmpty)
+    #expect(try read(["a", "b"]).sites == original.sites)
+    #expect(throws: TVError.self) {
+        try CatPawOpen.subscription(config: ["video": .object([:])], bundle: bundle, origin: origin)
+    }
+}
+
 @Test func catPawOpenConfigCentersAreFoundInTheirEntries() throws {
     let site = Site(key: "wex", name: "王二小", type: 3, api: "https://example.com/index.js", raw: ["catPawOpen": .string("/spider/wex/3")])
     let entry = Video(id: "config", name: "扫码打开配置中心", synopsis: "手机扫码打开：http://127.0.0.1:52380/website")

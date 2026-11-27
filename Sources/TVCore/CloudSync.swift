@@ -202,12 +202,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
 
     public init(cloud: any CloudValueStore = NSUbiquitousKeyValueStore.default, directory: URL? = nil, defaults: UserDefaults = .standard) {
         self.cloud = cloud; self.defaults = defaults
-        #if os(tvOS)
-        let base = URL.cachesDirectory
-        #else
-        let base = URL.applicationSupportDirectory
-        #endif
-        self.directory = directory ?? base.appending(path: "icloud-sync")
+        self.directory = directory ?? AppLibraryStorage.libraryDirectory.appending(path: "icloud-sync")
     }
 
     /// On unless the viewer turned it off in Settings.

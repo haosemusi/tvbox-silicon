@@ -16,6 +16,8 @@ import TVCore
     /// The music extensions' library groups come after the catalogs' shelves.
     let musicBrowse = MusicBrowseModel(sources: MusicBrowseModel.defaultSources() + [MusicExtensionCatalog()])
     let recommendationModel = RecommendationModel()
+    private(set) var watchNow = WatchNowState()
+    private(set) var videoSearchRevision = 0
     /// The profile whose library is open (#1456). Everything below that is a `private(set) var` is that profile's, and
     /// `openProfile(_:)` replaces it with another's.
     private(set) var profile: Profile
@@ -225,7 +227,7 @@ import TVCore
     }
     init(defaults: UserDefaults = .standard) {
         #if os(macOS)
-        if defaults === UserDefaults.standard { Self.adoptPreviousBundleDefaults(defaults) }
+        if defaults === UserDefaults.standard, !AppLibraryStorage.isPersonalMac { Self.adoptPreviousBundleDefaults(defaults) }
         #endif
         baseDefaults = defaults
         // Tests and QA's isolated data stay in the main profile.
@@ -325,6 +327,8 @@ import TVCore
         if profile.isMain { cloudSync?.flushPending() }
         Profiles.shared.select(target)
         profile = Profiles.shared.current
+        watchNow.cancel()
+        watchNow = WatchNowState()
         let library = Self.library(for: profile, base: baseDefaults)
         defaults = library.defaults
         playbackDefaults = library.playback
@@ -523,11 +527,7 @@ import TVCore
     /// so each parsed subscription lives in a file. tvOS only offers Caches, which the system may purge;
     /// `restoreSubscription()` refetches what is gone from the saved addresses.
     private static var subscriptionDirectory: URL {
-        #if os(tvOS)
-        return URL.cachesDirectory
-        #else
-        return URL.applicationSupportDirectory
-        #endif
+        AppLibraryStorage.libraryDirectory
     }
     private static var legacyFile: URL { subscriptionDirectory.appending(path: "subscription.json") }
     private func file(for entry: SubscriptionEntry) -> URL {
@@ -640,6 +640,30 @@ import TVCore
         let failed = subscriptions.filter { $0.enabled && subscriptionErrors[$0.address] != nil && !ImportedFiles.isMissing($0.address) }.count
         if failed > 0 { notice = L10n.text("%lld subscriptions could not be refreshed; their last copies stay in use.", failed) }
     }
+
+    /// The config center writes to the bundle already running on this device. Read that bundle's updated list.
+    func refreshCatPawSources(for client: CatalogClient) async {
+        guard client.site.isCatPawOpen else { return }
+        let copies = documents.filter { $0.value.origin == client.origin }
+        guard !copies.isEmpty else { return }
+        let profileID = profile.id
+        do {
+            let updated = try await CatPawOpen.refreshSubscription(for: client)
+            guard !Task.isCancelled, profile.id == profileID else { return }
+            var changed = false
+            for entry in subscriptions {
+                guard let previous = copies[entry.address], let current = documents[entry.address],
+                      current.importedAt == previous.importedAt, current.sites != updated.sites else { continue }
+                keep(updated, for: entry)
+                changed = true
+            }
+            if changed { rebuildSubscription() }
+        } catch is CancellationError {
+        } catch {
+            Diagnostics.shared.failure("subscription", "config center refresh", error)
+        }
+    }
+
     func setSubscription(_ entry: SubscriptionEntry, enabled: Bool) async {
         guard let index = subscriptions.firstIndex(where: { $0.address == entry.address }) else { return }
         subscriptions[index].enabled = enabled
@@ -818,6 +842,7 @@ import TVCore
         let hiddenLive = hiddenLiveSources
         let followed = followedShows
         sync.register("favorites", current: { favorites.syncValues }, apply: { favorites.adopt($0) })
+        sync.register("favoriteLiveAreas", current: { favorites.liveAreaSyncValues }, apply: { favorites.adoptLiveAreas($0) })
         sync.register("followedShows", current: { followed.syncValues }, apply: { followed.adopt($0) })
         sync.register("history", delay: .seconds(30), modifiedAt: { $0.updatedAt },
                       current: { Dictionary(history.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) },
@@ -838,6 +863,7 @@ import TVCore
         // Only "on" is an item: a new device's default (off) is no change, so it can't switch the order off everywhere.
         sync.register("sourceOrderOn", current: { order.enabled ? ["on": true] : [:] }, apply: { if order.enabled == $0.isEmpty { order.enabled = !$0.isEmpty } })
         favorites.onChange = { sync.changed("favorites") }
+        favorites.onLiveAreasChange = { sync.changed("favoriteLiveAreas") }
         followed.onChange = { sync.changed("followedShows") }
         history.onChange = { sync.changed("history") }
         pinned.onChange = { sync.changed("pinnedSources") }
@@ -905,6 +931,7 @@ import TVCore
         searchModel.search(keyword, config: config) { [hiddenSources] site in
             hiddenSources.contains(site, origin: config.origin)
         }
+        videoSearchRevision += 1
         section = .search
     }
     func toggleFavorite(_ channel: Channel) { favorites.toggle(.live(channel)) }
@@ -1023,10 +1050,12 @@ import TVCore
     private func episodeChannel(_ resolved: Channel, video: Video, episode: Episode, client: CatalogClient,
                                 resumePosition: Double? = nil) -> Channel {
         let context = PlaybackHistoryContext(origin: client.origin, site: client.site, video: video, episode: episode)
-        return Channel(name: context.displayName, group: resolved.group, url: resolved.url,
+        var channel = Channel(name: context.displayName, group: resolved.group, url: resolved.url,
                        logo: resolved.logo, headers: resolved.headers, skipScope: context.id,
                        historyContext: context, resumePosition: resumePosition, subtitles: resolved.subtitles, skips: resolved.skips,
                        bilibiliPart: client.site.isBilibili ? BilibiliAPI.Part(address: episode.address) : nil)
+        channel.playbackModes = resolved.playbackModes
+        return channel
     }
 
     /// The video and its episode list, for the player's episode buttons and the next episode.
@@ -1190,6 +1219,36 @@ import TVCore
                 Diagnostics.shared.failure("catalog", "episode \(catalog.client.reportContext) flag=\(episode.flag)", error)
                 self.episodeError = error.localizedDescription
                 failed?(error.localizedDescription)
+            }
+        }
+    }
+
+    func selectPlaybackMode(_ option: PlaybackModes.Option, from channel: Channel, session: PlaybackSession) {
+        guard playing == channel, let modes = channel.playbackModes, modes.selected != option.id,
+              modes.options.contains(option), let catalog = catalog(for: channel),
+              let episode = channel.historyContext?.episode(in: catalog.video.episodes) else { return }
+        cancelEpisodeSelection()
+        let request = episodeRequest
+        session.playbackModeError = nil
+        episodeTask = Task { [weak self, weak session] in
+            guard let self, let session else { return }
+            defer { if self.episodeRequest == request { self.episodeTask = nil } }
+            do {
+                // The selected mode's original URL may have expired while the current one played.
+                let plan = try await catalog.client.preparePlayback(episode)
+                guard let choice = plan.choices.first(where: { $0.id == option.id && $0.name == option.name })
+                        ?? plan.choices.first(where: { $0.name == option.name }) else {
+                    throw TVError.unsupported(L10n.text("This playback mode is no longer available."))
+                }
+                let resolved = try await catalog.client.resolvePlayback(plan, choice: choice)
+                guard !Task.isCancelled, self.episodeRequest == request, self.playing == channel else { return }
+                let next = self.catalogChannel(resolved, video: catalog.video, episode: episode, client: catalog.client,
+                                               resumePosition: session.playbackModePosition ?? channel.resumePosition)
+                session.preparePlaybackModeSwitch(to: next)
+                self.playing = next
+            } catch {
+                guard !Task.isCancelled, self.episodeRequest == request, self.playing == channel else { return }
+                session.playbackModeError = error.localizedDescription
             }
         }
     }

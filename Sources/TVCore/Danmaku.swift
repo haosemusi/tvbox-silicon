@@ -23,9 +23,19 @@ public enum DanmakuSource {
     nonisolated(unsafe) private static var order: [String] = []
     private static let lock = NSLock()
 
+    /// The selected part identifies its comments even if the source omitted the feed in its playback response.
+    public static func register(_ url: URL, bilibiliPart: BilibiliAPI.Part) {
+        register(url, bilibiliCID: String(bilibiliPart.cid), duration: nil)
+    }
+
     static func register(_ url: URL, bilibiliCID cid: String, duration: Double?) {
         lock.withLock {
-            tracks[url.absoluteString] = Track(cid: cid, duration: duration); order.append(url.absoluteString)
+            let address = url.absoluteString
+            let previous = tracks[address]
+            let knownDuration = previous?.cid == cid ? previous?.duration : nil
+            tracks[address] = Track(cid: cid, duration: duration ?? knownDuration)
+            order.removeAll { $0 == address }
+            order.append(address)
             while order.count > 8 { tracks[order.removeFirst()] = nil }
         }
     }
@@ -71,9 +81,10 @@ enum BilibiliDanmaku {
     static func load(cid: String, duration: Double?, session: URLSession) async -> [Danmaku] {
         // Unknown length: try the first hour; segments past the end come back empty.
         let count = max(1, min(60, Int(((duration ?? 3600) / segment).rounded(.up))))
+        let cookie = BilibiliAccount.load().cookie
         let segments = await withTaskGroup(of: [Danmaku].self) { group in
             for index in 1...count {
-                group.addTask { await fetch(cid: cid, index: index, session: session) }
+                group.addTask { await fetch(cid: cid, index: index, cookie: cookie, session: session) }
             }
             return await group.reduce(into: [[Danmaku]]()) { $0.append($1) }
         }
@@ -82,11 +93,12 @@ enum BilibiliDanmaku {
         return all
     }
 
-    private static func fetch(cid: String, index: Int, session: URLSession) async -> [Danmaku] {
+    private static func fetch(cid: String, index: Int, cookie: String, session: URLSession) async -> [Danmaku] {
         var components = URLComponents(string: "https://api.bilibili.com/x/v2/dm/web/seg.so")!
         components.queryItems = [URLQueryItem(name: "type", value: "1"), URLQueryItem(name: "oid", value: cid), URLQueryItem(name: "segment_index", value: String(index))]
         var request = URLRequest(url: components.url!, timeoutInterval: 15)
         Bilibili.mediaHeaders.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         guard let (data, response) = try? await session.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return [] }
         return parse(data)
     }

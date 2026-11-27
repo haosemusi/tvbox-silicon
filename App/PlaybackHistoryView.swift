@@ -165,17 +165,6 @@ struct PlaybackHistoryView: View {
     }
 }
 
-enum HistoryMetrics {
-    /// Continue Watching card width on Watch Now; the History page lets the grid size its cards.
-    #if os(tvOS)
-    static let card: CGFloat = DiscoverLayout.posterWidth
-    #elseif os(macOS)
-    static let card: CGFloat = 150
-    #else
-    static let card: CGFloat = 120
-    #endif
-}
-
 enum HistoryFormat {
     static func status(_ entry: PlaybackHistoryEntry) -> String {
         entry.completed ? L10n.text("Finished · Watch again") : L10n.text("Continue from %@", EpisodeSkipSettings.formatTime(entry.position))
@@ -352,8 +341,7 @@ struct HistoryCard: View {
                 Text(episodeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
             }
         }
-        .frame(width: details ? nil : HistoryMetrics.card)
-        .frame(maxWidth: details ? .infinity : nil, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// On Apple TV's Watch Now the captions are centred under the cover, as Discover's.

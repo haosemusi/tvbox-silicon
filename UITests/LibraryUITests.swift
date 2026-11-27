@@ -130,21 +130,34 @@ final class LibraryUITests: XCTestCase {
         app.buttons["cache.clear"].tap(); app.buttons["cache.confirmClear"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["单集弹幕：0"].waitForExistence(timeout: 10))
     }
-    @MainActor func testPinnedSourcesPersistOnHome() {
+    @MainActor func testPinnedSourcesShortcutOpensPinnedGroup() {
         continueAfterFailure = false
         var app = launch("sites", page: "site:qa-standard")
         let pin = app.buttons["source.pin.qa-standard"]
         XCTAssertTrue(pin.waitForExistence(timeout: 20))
         if pin.label == "取消置顶" { pin.tap() }
         pin.tap(); app.terminate()
-        app = launch("home", page: nil)
-        let source = app.buttons["home.pinned.qa-standard"]
+        app = launch("home", page: nil, extra: ["-recommendationSource", "qa-slow", "-homeShows.recommendations", "1"])
+        let shortcut = app.buttons["recommendations.pinned"]
+        XCTAssertTrue(shortcut.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.otherElements["home.pinnedSources"].exists)
+        shortcut.tap()
+        let group = app.buttons["recommendations.group.pinned"]
+        XCTAssertTrue(group.waitForExistence(timeout: 20))
+        XCTAssertTrue(group.isSelected)
+        let source = app.buttons["recommendations.pick.qa-standard"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         source.tap()
+        XCTAssertTrue(app.buttons["recommendations.source"].waitForExistence(timeout: 20))
+        app.terminate()
+        app = launch("sites", page: "site:qa-standard")
         XCTAssertTrue(app.buttons["source.pin.qa-standard"].waitForExistence(timeout: 20))
         app.buttons["source.pin.qa-standard"].tap(); app.terminate()
-        app = launch("home", page: nil)
-        XCTAssertFalse(app.buttons["home.pinned.qa-standard"].waitForExistence(timeout: 5))
+        app = launch("home", page: nil, extra: ["-homeShows.recommendations", "1"])
+        XCTAssertTrue(app.buttons["recommendations.pinned"].waitForExistence(timeout: 20))
+        app.buttons["recommendations.pinned"].tap()
+        XCTAssertTrue(app.buttons["recommendations.group.pinned"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["recommendations.pick.qa-standard"].exists)
     }
     @MainActor func testHistoryResumesAtSavedPosition() {
         continueAfterFailure = false

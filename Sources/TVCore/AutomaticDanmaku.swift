@@ -67,8 +67,11 @@ public struct AutomaticDanmakuResult: Codable, Sendable {
     public let source: String
     public var cached = false
     public var state: String
-    public init(comments: [CatalogDanmakuComment], track: String, source: String, cached: Bool = false, state: String) {
+    let manuallySelected: Bool?
+    public init(comments: [CatalogDanmakuComment], track: String, source: String, cached: Bool = false, state: String,
+                manuallySelected: Bool? = nil) {
         self.comments = comments; self.track = track; self.source = source; self.cached = cached; self.state = state
+        self.manuallySelected = manuallySelected
     }
 }
 
@@ -88,8 +91,8 @@ public struct DanmakuHTTP: Sendable {
         }
         try Task.checkCancellation(); return data
     }
-    func json(_ url: URL, body: Data? = nil, referer: String? = nil) async throws -> [String: Any] {
-        var request = URLRequest(url: url, timeoutInterval: 25)
+    func json(_ url: URL, body: Data? = nil, referer: String? = nil, timeout: TimeInterval = 25) async throws -> [String: Any] {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let body { request.httpMethod = "POST"; request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
@@ -129,14 +132,23 @@ public struct OfficialDanmakuCatalog: Sendable {
         let tracks = (album["videos"] as? [[String: Any]] ?? []).compactMap { row -> DanmakuTrack? in
             let label = (row["number"] as? String) ?? (row["number"] as? NSNumber)?.stringValue ?? ""
             guard let number = Int(label), number > 0, let address = row["pageUrl"] as? String,
-                  let page = OfficialVideoPage.validated(address) else { return nil }
+                  let page = iqiyiSearchPage(address) else { return nil }
             return DanmakuTrack(number: number, title: row["title"] as? String ?? label, page: page)
         }
         // Movies may have a single official page but no numbered videos.
         let movie = (album["channel"] as? String ?? "").hasPrefix("电影,")
-        let fallback = movie ? (album["pageUrl"] as? String).flatMap(OfficialVideoPage.validated).map { [DanmakuTrack(number: nil, title: "正片", page: $0)] } : nil
+        let fallback = movie ? (album["pageUrl"] as? String).flatMap(iqiyiSearchPage).map { [DanmakuTrack(number: nil, title: "正片", page: $0)] } : nil
         return DanmakuMapping(provider: "iqiyi", title: HTMLText.plain(album["title"] as? String ?? ""),
             year: (album["year"] as? [String: Any])?["value"] as? String, tracks: tracks.isEmpty ? fallback ?? [] : tracks)
+    }
+    /// iQIYI search also lists official episodes on other platforms behind its own redirect page.
+    private static func iqiyiSearchPage(_ address: String) -> URL? {
+        if let page = OfficialVideoPage.validated(address) { return page }
+        guard let parts = URLComponents(string: address), parts.scheme == "https", parts.host == "www.iqiyi.com",
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.path == "/common/redirect.html",
+              let targets = parts.queryItems?.filter({ $0.name == "url" }), targets.count == 1,
+              let target = targets[0].value else { return nil }
+        return OfficialVideoPage.validated(target)
     }
     public func tencent(_ context: PlaybackHistoryContext) async throws -> DanmakuMapping? {
         let endpoint = URL(string: "https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2")!
@@ -144,6 +156,7 @@ public struct OfficialDanmakuCatalog: Sendable {
             "pagesize": 30, "uuid": UUID().uuidString, "isPrefetch": true, "isneedQc": true,
             "extraInfo": ["multi_terminal_pc": "1", "themeType": "1", "sugRelatedIds": "{}", "appVersion": ""]]
         let root = try await http.json(endpoint, body: JSONSerialization.data(withJSONObject: payload), referer: "https://v.qq.com/")
+        if let code = root["ret"] as? Int, code != 0 { throw TVError.invalidConfiguration }
         let data = root["data"] as? [String: Any] ?? [:]
         let boxes = data["areaBoxList"] as? [[String: Any]] ?? []
         let items = boxes.flatMap { $0["itemList"] as? [[String: Any]] ?? [] } + ((data["normalList"] as? [String: Any])?["itemList"] as? [[String: Any]] ?? [])

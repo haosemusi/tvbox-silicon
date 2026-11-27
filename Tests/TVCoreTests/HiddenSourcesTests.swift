@@ -7,6 +7,22 @@ private func source(_ key: String) -> Site {
     Site(key: key, name: key, type: 1, api: "https://api.example/" + key, raw: ["key": .string(key)])
 }
 
+@Test @MainActor func batchPinKeepsExistingPinsAndSavesOnce() throws {
+    let suite = "pins.batch." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let pins = PinnedSources(defaults: defaults)
+    let a = source("a"), b = source("b"), c = source("c")
+    pins.toggle(a, origin: origin)
+    var changes = 0
+    pins.onChange = { changes += 1 }
+    pins.pin([c, a, b, c], origin: origin)
+    pins.pin([b, c], origin: origin)
+    #expect(changes == 1)
+    #expect(pins.revision == 2)
+    #expect(PinnedSources(defaults: defaults).arrange([b, c, a], origin: origin).map(\.key) == ["a", "c", "b"])
+}
+
 @Test @MainActor func hiddenSourcesPersistAndStayQualifiedBySubscription() throws {
     let suite = "hidden." + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))

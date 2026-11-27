@@ -14,10 +14,7 @@ struct LiveView: View {
     @State private var editing = false
     #endif
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var favoriteChannels: [Channel] {
-        var seen = Set<URL>()
-        return store.favorites.liveChannels.filter { LiveCatalog.isRoomAddress($0.url) && seen.insert($0.url).inserted }
-    }
+    private var favoriteChannels: [Channel] { store.favoriteRoomChannels }
 
     var body: some View {
         Group {
@@ -27,6 +24,11 @@ struct LiveView: View {
                         if trimmed.isEmpty {
                             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                                 favoriteRooms
+                                let platforms = sources.compactMap(\.platform)
+                                let saved = store.favorites.liveAreas.filter { favorite in platforms.contains { $0.id == favorite.platformID } }
+                                if !saved.isEmpty {
+                                    FavoriteLiveAreasSection(areas: saved, platforms: platforms)
+                                }
                                 if sources.isEmpty {
                                     emptySources
                                 } else {
@@ -90,25 +92,24 @@ struct LiveView: View {
 
     private var favoriteRooms: some View {
         let channels = favoriteChannels
-        let live = channels.filter { liveFavorites[$0.id] != nil }
+        let hasLiveRooms = channels.contains { liveFavorites[$0.id] != nil }
         let failed = channels.contains { favoriteFailures.contains($0.id) }
         return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             HStack {
-                SectionHeader(title: L10n.text("Favorites Live Now"))
+                SectionHeader(title: L10n.text("Live Now"))
                 if checkingFavorites { ProgressView().controlSize(.small) }
+                Spacer(minLength: 0)
                 #if os(tvOS)
-                Spacer()
                 refreshButton
                 #endif
-            }
-            if !live.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.gridRowSpacing) {
-                    ForEach(live) { channel in
-                        if let room = liveFavorites[channel.id] {
-                            LiveRoomCard(room: room, savedChannel: channel, previewRevision: store.playing == nil ? previewRevision : nil)
-                        }
+                if hasLiveRooms {
+                    LiveSeeAllLink(id: "live.rooms.seeAll") {
+                        FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision)
                     }
                 }
+            }
+            if hasLiveRooms {
+                FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision, horizontal: true)
             } else if !checkingFavorites, !failed {
                 Text(L10n.text(channels.isEmpty ? "No Favorite Live Rooms Yet" : "No Favorite Rooms Are Live"))
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -189,6 +190,77 @@ struct LiveView: View {
         liveFavorites = rooms
         favoriteFailures = failures
         previewRevision = check
+    }
+}
+
+private extension Store {
+    var favoriteRoomChannels: [Channel] {
+        var seen = Set<URL>()
+        return favorites.liveChannels.filter { LiveCatalog.isRoomAddress($0.url) && seen.insert($0.url).inserted }
+    }
+}
+
+private struct FavoriteLiveRooms: View {
+    @Environment(Store.self) private var store
+    @Binding var rooms: [String: LiveRoom]
+    @Binding var previewRevision: UUID
+    var horizontal = false
+
+    var body: some View {
+        let channels = store.favoriteRoomChannels.filter { rooms[$0.id] != nil }
+        if horizontal {
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: Layout.cardSpacing) {
+                    cards(channels, width: Layout.tileMin)
+                }
+                #if os(tvOS)
+                .padding(.horizontal, 20).padding(.vertical, 18)
+                #endif
+            }
+            #if !os(macOS)
+            .scrollIndicators(.hidden)
+            #endif
+        } else {
+            ScrollView {
+                Group {
+                    if channels.isEmpty {
+                        Text(L10n.text("No Favorite Rooms Are Live"))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)],
+                                  spacing: Layout.gridRowSpacing) {
+                            cards(channels)
+                        }
+                    }
+                }.pageContainer()
+            }
+            .screenBackdrop()
+            .screenTitle(L10n.text("Live Now"))
+        }
+    }
+
+    private func cards(_ channels: [Channel], width: CGFloat? = nil) -> some View {
+        let revision = store.playing == nil ? previewRevision : nil
+        return ForEach(channels) { channel in
+            if let room = rooms[channel.id] {
+                LiveRoomCard(room: room, savedChannel: channel, previewRevision: revision)
+                    .frame(width: width)
+            }
+        }
+    }
+}
+
+private struct LiveSeeAllLink<Destination: View>: View {
+    let id: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        RouteLink { destination() } label: {
+            Image(systemName: "chevron.forward").frame(minWidth: 16)
+        }
+        .controlButton()
+        .accessibilityLabel(L10n.text("See All"))
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -664,11 +736,11 @@ struct FavoritesView: View {
         FavoriteKind(rawValue: filterKind).flatMap { store.favorites.kinds.contains($0) ? $0 : nil }
     }
     private func shows(_ kind: FavoriteKind) -> Bool {
-        (filter == nil || filter == kind) && !store.favorites.items(kind).isEmpty
+        (filter == nil || filter == kind) && store.favorites.kinds.contains(kind)
     }
     var body: some View {
         Group {
-            if store.favorites.items.isEmpty {
+            if store.favorites.kinds.isEmpty {
                 EmptyPage(symbol: AppSection.favorites.icon, title: L10n.text("No Favorites Yet"),
                           message: L10n.text("Save a live channel, a video, an episode, a song, or a cloud file with the heart."),
                           action: AppSection.live.title, actionSymbol: AppSection.live.icon, perform: { store.section = .live })
@@ -788,6 +860,86 @@ struct FavoritesView: View {
             }
         }
         .tvFocusSection()
+    }
+}
+
+private struct FavoriteLiveAreasSection: View {
+    let areas: [FavoriteLiveArea]
+    let platforms: [LivePlatform]
+
+    private var compact: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
+    private let previewLimit = 6
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+            HStack {
+                SectionHeader(title: L10n.text("Favorite Live Categories"))
+                if compact, areas.count > previewLimit {
+                    Spacer(minLength: 0)
+                    LiveSeeAllLink(id: "live.favoriteCategories.seeAll") { FavoriteLiveAreasPage() }
+                }
+            }
+            FavoriteLiveAreasGrid(areas: compact ? Array(areas.prefix(previewLimit)) : areas, platforms: platforms, compact: compact)
+        }
+        .tvFocusSection()
+    }
+}
+
+private struct FavoriteLiveAreasPage: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if store.favorites.liveAreas.isEmpty {
+                    Text(L10n.text("No Favorites Yet")).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    FavoriteLiveAreasGrid(areas: store.favorites.liveAreas,
+                                          platforms: store.allLiveSources.compactMap(\.platform), compact: true)
+                }
+            }.pageContainer()
+        }
+        .screenBackdrop()
+        .screenTitle(L10n.text("Favorite Live Categories"))
+    }
+}
+
+private struct FavoriteLiveAreasGrid: View {
+    @Environment(Store.self) private var store
+    let areas: [FavoriteLiveArea]
+    let platforms: [LivePlatform]
+    let compact: Bool
+
+    var body: some View {
+        let columns = compact ? Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 2)
+            : [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)]
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(areas) { favorite in
+                shortcut(favorite, platform: platforms.first { $0.id == favorite.platformID })
+                    .rowCardButton()
+                    .contextMenu {
+                        Button(L10n.text("Remove from Favorites"), systemImage: "heart.slash") { store.favorites.toggle(favorite) }
+                    }
+                    .accessibilityIdentifier("live.favoriteCategory.\(favorite.platformID).\(favorite.area.id)")
+            }
+        }
+    }
+
+    @ViewBuilder private func shortcut(_ favorite: FavoriteLiveArea, platform: LivePlatform?) -> some View {
+        let label = FileRowLabel(symbol: "dot.radiowaves.left.and.right", tint: platform?.color ?? Brand.accent,
+                                 title: favorite.area.name, subtitle: platform?.name ?? favorite.platformName, chevron: true)
+            .padding(compact ? 8 : 12).frame(minHeight: compact ? 56 : 52).contentPanel().contentShape(Rectangle())
+        if let platform {
+            RouteLink { LivePlatformView(platform: platform, fixedArea: favorite.area) } label: { label }
+        } else {
+            Button { store.error = L10n.text("This live platform is unavailable.") } label: { label }
+        }
     }
 }
 

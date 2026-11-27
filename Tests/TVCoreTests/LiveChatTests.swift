@@ -11,6 +11,25 @@ import Testing
     #expect(LiveChats.make("douyu", room: "lpl") == nil)
 }
 
+@Test func livePluginPollInheritsAddressAndMethod() throws {
+    let address = try #require(URL(string: "https://example.org/chat?room=old&room=older&keep=1"))
+    let request = try #require(PluginChatConnection.request([
+        "query": .object(["room": .string("new")]),
+        "bodyText": .string("cursor"),
+    ], address: address, method: "POST", headers: ["Accept": "application/json"]))
+
+    #expect(request.url?.absoluteString == "https://example.org/chat?keep=1&room=new")
+    #expect(request.httpMethod == "POST")
+    #expect(request.httpBody == Data("cursor".utf8))
+    #expect(request.value(forHTTPHeaderField: "Accept") == "application/json")
+
+    let override = try #require(PluginChatConnection.request([
+        "url": .string("https://example.org/next"), "method": .string("get"),
+    ], address: address, method: "POST", headers: [:]))
+    #expect(override.url?.absoluteString == "https://example.org/next")
+    #expect(override.httpMethod == "GET")
+}
+
 @Test func douyuPacketsFrameSTTMessages() {
     let packet = DouyuLiveChat.packet("type@=mrkl/")
     // Length (from the second copy) twice, type 689, two zero bytes, the text and a NUL.

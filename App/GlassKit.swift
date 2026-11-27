@@ -1292,12 +1292,12 @@ struct PosterCard: View {
     init(name: String, poster: URL?, headers: [String: String] = [:], remarks: String = "", symbol: String = "film") {
         self.name = name; self.poster = poster; self.headers = headers; self.remarks = remarks; self.symbol = symbol
     }
-    init(video: Video) {
-        name = video.name; poster = video.poster; headers = video.posterHeaders; remarks = video.remarks
+    init(video: Video, remarks: String? = nil) {
+        name = video.name; poster = video.poster; headers = video.posterHeaders; self.remarks = remarks ?? video.remarks
     }
-    init(recommendation: Recommendation) {
+    init(recommendation: Recommendation, remarks: String? = nil) {
         name = recommendation.name; poster = recommendation.poster?.url
-        headers = recommendation.poster?.headers ?? [:]; remarks = recommendation.remarks
+        headers = recommendation.poster?.headers ?? [:]; self.remarks = remarks ?? recommendation.remarks
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1306,7 +1306,7 @@ struct PosterCard: View {
                 .posterClip(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .coverOverlay(alignment: .bottomLeading) {
                     if !remarks.isEmpty {
-                        Text(remarks).font(.caption2.weight(.semibold)).lineLimit(1)
+                        Text(remarks).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5)
                             .foregroundStyle(.white).padding(.horizontal, 6).padding(.vertical, 3)
                             .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
                     }

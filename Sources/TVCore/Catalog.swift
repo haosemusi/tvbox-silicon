@@ -11,11 +11,12 @@ public struct Category: Identifiable, Sendable {
 }
 
 extension Category {
-    /// The source's own recommendations category: a TVBox source lists "推荐" among its categories, and the app
-    /// shows the home's recommendations under a chip of its own, so the source's copy would be a second chip with
-    /// the same name (#2209).
+    /// The source's recommendations category, whose name may use a different language from the app.
     public var isRecommendations: Bool {
-        name == "推荐" || name == L10n.text("Recommendations")
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "推荐", "推薦", "recommendations", "おすすめ": true
+        default: false
+        }
     }
 }
 
@@ -553,7 +554,48 @@ public struct CatalogClient: Sendable {
     }
     public func playback(_ episode: Episode) async throws -> Channel {
         let plan = try await preparePlayback(episode)
-        return try await resolvePlayback(plan, choice: plan.choices[0])
+        if plan.rankedQualities != nil { return try await resolveHighestQuality(plan) }
+        guard let preferred = preferredPlaybackChoice(in: plan),
+              let fallback = plan.choices.first(where: { $0.id != preferred.id }) else {
+            return try await resolvePlayback(plan, choice: plan.choices[0])
+        }
+        do {
+            return try await resolvePlayback(plan, choice: preferred)
+        } catch where !(error is CancellationError) {
+            try Task.checkCancellation()
+            return try await resolvePlayback(plan, choice: fallback)
+        }
+    }
+
+    /// Try equivalent resolutions in order if a source's highest quality cannot be resolved.
+    public func resolveHighestQuality(_ plan: PlaybackPlan) async throws -> Channel {
+        let choices = plan.rankedQualities ?? Array(plan.choices.prefix(1))
+        guard let last = choices.last else { throw TVError.invalidURL }
+        for choice in choices.dropLast() {
+            do { return try await resolvePlayback(plan, choice: choice) }
+            catch where !(error is CancellationError) { try Task.checkCancellation() }
+        }
+        return try await resolvePlayback(plan, choice: last)
+    }
+
+    public func preferredPlaybackChoice(in plan: PlaybackPlan) -> PlaybackChoice? {
+        guard plan.choices.count > 1, let proxy = plan.choices.first(where: {
+            ["代理", "代理播放", "原画代理", "原畫代理", "proxy"].contains(
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }) else { return nil }
+        let namedQuark = [plan.group, site.key, site.name].contains {
+            let name = $0.lowercased()
+            return ["quark", "夸克", "夸父"].contains { name.contains($0) }
+        }
+        let usesQuark = plan.choices.contains { choice in
+            if Self.pluginProxyQuery(choice.address).contains(where: { $0.name == "do" && $0.value == "quark" }) {
+                return true
+            }
+            guard let url = URL(string: choice.address), let host = url.host()?.lowercased() else { return false }
+            if host == "quark.cn" || host.hasSuffix(".quark.cn") { return true }
+            return ["127.0.0.1", "localhost"].contains(host) && url.path.contains("/proxy/quark/")
+        }
+        return namedQuark || usesQuark ? proxy : nil
     }
 
     static func playbackClick(site: Site, result: [String: JSONValue]?) -> String {
@@ -569,7 +611,8 @@ public struct CatalogClient: Sendable {
             var params = ["play": episode.address, "flag": episode.flag]
             if site.type == 3 { params["detailID"] = episode.videoID }
             let result = try await request(params)
-            if let message = Self.providerError(result) { throw TVError.unsupported(message) }
+            let dash = result["dash"]?.object
+            if dash == nil, let message = Self.providerError(result) { throw TVError.unsupported(message) }
             if let fields = result["header"]?.object { headers.merge(fields.compactMapValues(\.string)) { _, new in new } }
             else if let text = result["header"]?.string, let data = text.data(using: .utf8),
                     let fields = try? JSONDecoder().decode([String: String].self, from: data) { headers.merge(fields) { _, new in new } }
@@ -582,22 +625,35 @@ public struct CatalogClient: Sendable {
                 return PlaybackPlan(choices: choices, headers: headers, group: episode.flag, requiresWebDetection: true, click: click, webPlayURL: prefix)
             }
             var choices = PlaybackChoice.parse(result["url"], prefix: prefix, fallbackName: episode.name)
-            guard !choices.isEmpty else { throw TVError.unsupported(L10n.text("The API did not return a single playback URL.")) }
             let duration = result["duration"]?.double.flatMap { $0 > 0 ? $0 : nil }
             let danmaku = result["danmaku"]?.string
             // Separate video and audio files (DASH), which the app describes as HLS for the player.
-            if let dash = result["dash"]?.object {
+            if let dash {
                 do {
-                    guard let master = try await DashStreams.stream(dash, headers: headers, danmaku: danmaku, session: http.session) else {
+                    guard let address = try await DashStreams.stream(dash, headers: headers, danmaku: danmaku, session: http.session) else {
                         throw TVError.unsupported(L10n.text("The API did not return a single playback URL."))
                     }
-                    return PlaybackPlan(choices: [PlaybackChoice(id: 0, name: episode.name, address: master.absoluteString)], headers: headers,
+                    return PlaybackPlan(choices: [PlaybackChoice(id: 0, name: episode.name, address: address.absoluteString)], headers: headers,
                                         group: episode.flag, requiresWebDetection: false, subtitles: ExternalSubtitle.parse(result["subs"]),
                                         skips: PlaybackSkip.parse(result["skips"]))
                 } catch {
                     if error is CancellationError || Task.isCancelled { throw CancellationError() }
-                    throw error
+                    choices = choices.filter { Self.isDirectMedia(Self.unwrapPluginProxy($0.address)) }
+                    if choices.isEmpty { throw error }
                 }
+            }
+            guard !choices.isEmpty else { throw TVError.unsupported(L10n.text("The API did not return a single playback URL.")) }
+            // A legacy Bili source may list several proxy URLs for one part. Use the subscribed
+            // Bilibili source's actual DASH qualities when available, with the legacy URLs as fallback.
+            if !site.isBilibili, let id = Self.bilibiliProxyID(choices[0].address),
+               choices.allSatisfy({ Self.bilibiliProxyID($0.address) == id && !Self.servesOwnProxy($0.address, catPaw: site.isCatPawOpen) }),
+               let cloud = CloudSources.current, let bilibili = cloud.sites.first(where: \.isBilibili) {
+                do {
+                    let client = CatalogClient(site: bilibili, origin: cloud.origin, http: http)
+                    let plan = try await client.preparePlayback(Episode(id: id, name: episode.name, address: id, flag: episode.flag),
+                                                               forDownload: forDownload)
+                    if choices.count == 1 || plan.choices.first?.address.hasPrefix(DashStreams.scheme + ":") == true { return plan }
+                } catch where !(error is CancellationError) { try Task.checkCancellation() }
             }
             // An encrypted MP4 with its key (`decryptKey`), which the app decrypts as it plays; `backupUrls` are the same
             // file elsewhere, and `retryHeader` what to add when a node answers 403.
@@ -618,8 +674,12 @@ public struct CatalogClient: Sendable {
                     if error is CancellationError || Task.isCancelled { throw CancellationError() }
                     throw TVError.unsupported(L10n.text("This video could not be prepared for playback. Please try again."))
                 }
-            } else if danmaku != nil, let url = try? WebAddress.resolve(choices[0].address) {
-                DanmakuSource.register(url, feed: danmaku, duration: duration)
+            } else if let cid = danmaku.flatMap(DanmakuSource.bilibiliCID) {
+                for choice in choices {
+                    if let url = try? WebAddress.resolve(Self.unwrapPluginProxy(choice.address)) {
+                        DanmakuSource.register(url, bilibiliCID: cid, duration: duration)
+                    }
+                }
             }
             return PlaybackPlan(choices: choices, headers: headers, group: episode.flag,
                                 requiresWebDetection: (result["parse"]?.int ?? 0) != 0 || (result["jx"]?.int ?? 0) != 0 || !prefix.isEmpty, click: click, webPlayURL: "",
@@ -647,6 +707,16 @@ public struct CatalogClient: Sendable {
     /// Neither exists on Apple TV, which throws the existing web-detection error.
     /// This does not call a spider `isVideoFormat`.
     public func resolvePlayback(_ plan: PlaybackPlan, choice: PlaybackChoice) async throws -> Channel {
+        var channel = try await resolvePlaybackAddress(plan, choice: choice)
+        if let qualities = plan.rankedQualities {
+            channel.playbackModes = PlaybackModes(choices: qualities, selected: choice.id, isQuality: true)
+        } else if preferredPlaybackChoice(in: plan) != nil {
+            channel.playbackModes = PlaybackModes(choices: plan.choices, selected: choice.id)
+        }
+        return channel
+    }
+
+    private func resolvePlaybackAddress(_ plan: PlaybackPlan, choice: PlaybackChoice) async throws -> Channel {
         // Addresses the app made itself from the play result: a keyed MP4 or DASH described as HLS.
         if let url = URL(string: choice.address), url.scheme == CENCStreams.scheme || url.scheme == DashStreams.scheme {
             return Channel(name: choice.name, group: plan.group, url: url, headers: url.scheme == DashStreams.scheme ? plan.headers : [:],
@@ -656,7 +726,7 @@ public struct CatalogClient: Sendable {
         if site.isCloudFiles, let url = URL(string: choice.address), url.scheme == CloudStreams.scheme {
             return Channel(name: choice.name, group: plan.group, url: url, headers: [:])
         }
-        if !plan.requiresWebDetection || Self.isDirectMedia(choice.address) {
+        if !plan.requiresWebDetection || Self.isDirectMedia(choice.address) || Self.bilibiliProxyID(choice.address) != nil {
             return try await playResolved(plan, choice: choice)
         }
         let playURL = plan.webPlayURL
@@ -702,11 +772,11 @@ public struct CatalogClient: Sendable {
         let address = Self.unwrapPluginProxy(choice.address)
         if address.lowercased().hasPrefix("magnet:") { throw TVError.unsupported(L10n.text("This source returned a magnet link. Torrent playback is not supported.")) }
         if Self.isPluginProxy(address), !Self.servesOwnProxy(address, catPaw: site.isCatPawOpen) {
-            // A Bili JAR spider's proxy id: Yingxia's own Bilibili source plays the same video.
-            if let id = Self.bilibiliProxyID(address), let bilibili = CloudSources.site(where: \.isBilibili) {
-                let channel = try await CatalogClient(site: bilibili, origin: CloudSources.address, http: http)
-                    .playback(Episode(id: id, name: choice.name, address: id, flag: plan.group))
-                return Channel(name: choice.name, group: plan.group, url: channel.url, headers: channel.headers, subtitles: channel.subtitles, skips: plan.skips)
+            if let id = Self.bilibiliProxyID(address), let part = BilibiliAPI.Part(address: id) {
+                let quality = Self.pluginProxyQuery(address).first { $0.name == "qn" }?.value.flatMap(Int.init)
+                let url = try await BilibiliAPI.progressivePlayback(part, quality: quality, session: http.session)
+                return Channel(name: choice.name, group: plan.group, url: url, headers: Bilibili.mediaHeaders,
+                               subtitles: plan.subtitles, skips: plan.skips)
             }
             throw TVError.unsupported(L10n.text("This source needs a playback proxy that is not supported yet."))
         }

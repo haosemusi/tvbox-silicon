@@ -159,6 +159,53 @@ private actor DanmakuTestTransport {
     #expect(await transport.count(host: "dmku.test") == 1)
 }
 
+@Test func automaticDanmakuResolvesTencentCatalogRedirectsAndFetchesNativeComments() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let http = DanmakuHTTP { request in
+        let url = try #require(request.url)
+        switch (url.host(), url.path()) {
+        case ("mesh.if.iqiyi.com", _):
+            return Data(#"{"data":{"templates":[{"albumInfo":{"title":"测试剧","qipuId":123,"year":{"value":"2025"},"videos":[{"number":"1","title":"第1集","pageUrl":"https://www.iqiyi.com/common/redirect.html?url=https%3A%2F%2Fv.qq.com%2Fx%2Fcover%2Fseries%2Fepisode1.html%3Fptag%3Diqiyi"}]}}]}}"#.utf8)
+        case ("pbaccess.video.qq.com", _):
+            return Data(#"{"ret":20607,"msg":"unknown error"}"#.utf8)
+        case ("dmku.test", _):
+            throw TVError.http(503)
+        case ("backup.test", _):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+            #expect(query?.first { $0.name == "id" }?.value == "https://v.qq.com/x/cover/series/episode1.html")
+            return Data(##"{"code":200,"danmuku":[[1,5,"#4994c4","请遵守弹幕礼仪，祝您观影愉快~","1"]]}"##.utf8)
+        case ("dm.video.qq.com", "/barrage/base/episode1"):
+            return Data(#"{"total":0,"segment_index":{"0":{"segment_name":"t/v1/0/30000"},"30000":{"segment_name":"t/v1/30000/60000"}}}"#.utf8)
+        case ("dm.video.qq.com", "/barrage/segment/episode1/t/v1/0/30000"):
+            return Data(#"{"barrage_list":[{"time_offset":"2000","content":"第一段","content_style":"{\"color\":\"ff0000\"}"}]}"#.utf8)
+        case ("dm.video.qq.com", "/barrage/segment/episode1/t/v1/30000/60000"):
+            return Data(#"{"barrage_list":[{"time_offset":32000,"content":"第二段"}]}"#.utf8)
+        default:
+            Issue.record("Unexpected request: \(url)")
+            throw TVError.invalidConfiguration
+        }
+    }
+    let context = automaticContext()
+    let notice = try #require(CatalogDanmakuComment(time: 1, mode: 5, color: 0x4994c4, text: "请遵守弹幕礼仪，祝您观影愉快~"))
+    for preference in [DanmakuProvider.automatic, .tencent, .iqiyi] {
+        let resolver = DanmakuResolver(cache: MediaCache(root: root.appending(path: preference.title)), http: http,
+            dmkuServer: URL(string: "https://dmku.test")!, backupServer: URL(string: "https://backup.test")!,
+            preferredSource: preference, dandanCredentials: nil)
+        resolver.cache(AutomaticDanmakuResult(comments: [notice], track: "测试剧 · 第1集",
+            source: "danmu.zxz.ee · tencent", state: "loaded"), for: context)
+        let result = try await resolver.resolve(context)
+        if preference == .iqiyi {
+            #expect(result.comments.isEmpty)
+        } else {
+            #expect(result.state == "loaded")
+            #expect(result.source == "dm.video.qq.com · tencent")
+            #expect(result.comments.map(\.time) == [2, 32])
+            #expect(result.comments.map(\.color) == [0xff0000, 0xffffff])
+        }
+    }
+}
+
 @Test func officialMatchingRejectsRemakesWrongSeasonsTrailersAndCredentialURLs() throws {
     let context = automaticContext()
     let anime: [String: Any] = ["title":"测试剧", "qipuId":"1", "year":["value":"2024"], "videos":[]]

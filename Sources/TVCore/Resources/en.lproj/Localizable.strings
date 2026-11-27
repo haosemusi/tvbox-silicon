@@ -286,6 +286,10 @@
 "Unavailable Sources" = "Unavailable Sources";
 
 "Done" = "Done";
+"Link" = "Link";
+"Cloud Links" = "Cloud Links";
+"Scan to open the link." = "Scan to open the link.";
+"Xunlei Drive" = "Xunlei Drive";
 
 "Retry failed sources" = "Retry failed sources";
 
@@ -502,6 +506,9 @@
 "Following" = "Following";
 "Bilibili Live could not be reached. Try again later." = "Bilibili Live could not be reached. Try again later.";
 "Quality" = "Quality";
+"Playback Mode" = "Playback Mode";
+"Couldn’t switch playback mode" = "Couldn’t switch playback mode";
+"This playback mode is no longer available." = "This playback mode is no longer available.";
 "Audio Quality" = "Audio Quality";
 "Auto" = "Auto";
 "LIVE" = "LIVE";
@@ -637,7 +644,7 @@
 "Show All Sources" = "Show All Sources";
 "Show All" = "Show All";
 "Hide All" = "Hide All";
-"Pinned Sources" = "Pinned Sources";
+"No Pinned Sources" = "No Pinned Sources";
 "Search history" = "Search history";
 "Manage history" = "Manage history";
 "Select all" = "Select all";
@@ -690,6 +697,13 @@
 "Huya Live" = "Huya Live";
 "Douyin Live" = "Douyin Live";
 "Recommended" = "Recommended";
+"Online Games" = "Online Games";
+"Single-Player Games" = "Single-Player Games";
+"Entertainment" = "Entertainment";
+"Mobile Games" = "Mobile Games";
+"All Categories" = "All Categories";
+"Favorite Live Categories" = "Favorite Live Categories";
+"This live platform is unavailable." = "This live platform is unavailable.";
 "%@ could not be reached. Try again later." = "%@ could not be reached. Try again later.";
 "Original" = "Original";
 "Super HD" = "Super HD";
@@ -1760,6 +1774,8 @@
 "Sign in to Bilibili in Settings first." = "Sign in to Bilibili in Settings first.";
 "UP主" = "UP主";
 "Watch Later" = "Watch Later";
+"Remove from Watch Later" = "Remove from Watch Later";
+"Removed from Watch Later." = "Removed from Watch Later.";
 "Watch Live" = "Watch Live";
 "Skip Intro" = "Skip Intro";
 "Skip Outro" = "Skip Outro";
@@ -1844,6 +1860,7 @@
 "Sign-In Needed" = "Sign-In Needed";
 "Source" = "Source";
 "Source Address or Key" = "Source Address or Key";
+"Copy Source Address" = "Copy Source Address";
 "The download isn't the plugin %@." = "The download isn't the plugin %@.";
 "The live stream ended." = "The live stream ended.";
 "The live stream sent no picture." = "The live stream sent no picture.";
@@ -2415,6 +2432,14 @@
 "This program can no longer be replayed." = "This program can no longer be replayed.";
 
 "Search results reached the memory limit. Try a more specific search." = "Search results reached the memory limit. Try a more specific search.";
+
+"Show in One Column" = "Show in One Column";
+"Show in Two Columns" = "Show in Two Columns";
+"Select Sources" = "Select Sources";
+"Danmaku Priority" = "Danmaku Priority";
+"Subscription First" = "Subscription First";
+"App First" = "App First";
+"If the first choice has no comments, the app tries the other." = "If the first choice has no comments, the app tries the other.";
 
 "Favorites Live Now" = "Favorites Live Now";
 "No Favorite Live Rooms Yet" = "No Favorite Live Rooms Yet";

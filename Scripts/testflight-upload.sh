@@ -32,7 +32,7 @@ case $ICLOUD$APPLE_SIGN_IN in
   10) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/iCloud.entitlements ;;
   11) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/iCloud-AppleSignIn.entitlements ;;
   01) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/AppleSignIn.entitlements ;;
-  00) ICLOUD_SETTING= ;;
+  00) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS= ;;
   *) echo "ICLOUD and APPLE_SIGN_IN must be 1 or 0: $ICLOUD $APPLE_SIGN_IN" >&2; exit 1 ;;
 esac
 APPLE_SIGN_IN_SETTING=APPLE_SIGN_IN=$([ "$APPLE_SIGN_IN" = 1 ] && echo YES || echo NO)
@@ -79,7 +79,8 @@ for platform in ${TF_PLATFORMS:-iOS tvOS}; do
       -derivedDataPath "build/testflight/DerivedData-$platform" -archivePath "$archive" \
       -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
       DEVELOPMENT_TEAM=$TEAM MARKETING_VERSION="$TESTFLIGHT_VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
-      ${ICLOUD_SETTING:+"$ICLOUD_SETTING"} "$APPLE_SIGN_IN_SETTING" \
+      PRODUCT_BUNDLE_IDENTIFIER="$bundle" ICLOUD_KVSTORE_BUNDLE_IDENTIFIER=com.jo32.yingxia.ios \
+      "$ICLOUD_SETTING" "$APPLE_SIGN_IN_SETTING" \
       'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) APPSTORE' >"$OUT/$platform-archive.log" 2>&1; then
     grep -E 'error:|BUILD FAILED|ARCHIVE FAILED' "$OUT/$platform-archive.log" | tail -20
     echo "archive failed, log: $OUT/$platform-archive.log" >&2

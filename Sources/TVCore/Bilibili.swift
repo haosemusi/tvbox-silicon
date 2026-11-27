@@ -16,6 +16,7 @@ public enum Bilibili {
 
 /// The signed-in Bilibili account. Kept outside disposable caches like `CloudDriveAccounts`.
 public struct BilibiliAccount: Codable, Equatable, Sendable {
+    public static let changed = Notification.Name("BilibiliAccountChanged")
     public var cookie = ""
     public var name = ""
     public var vip = false
@@ -52,10 +53,12 @@ public struct BilibiliAccount: Codable, Equatable, Sendable {
         #if os(tvOS)
         UserDefaults.standard.set(data, forKey: Self.defaultsKey)
         #endif
+        NotificationCenter.default.post(name: Self.changed, object: nil)
     }
     public static func signOut() {
         try? FileManager.default.removeItem(at: fileURL)
         UserDefaults.standard.removeObject(forKey: defaultsKey)
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 
     /// Refreshes the name and membership shown in Settings; false when the login has expired.

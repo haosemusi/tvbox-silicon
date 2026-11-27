@@ -215,13 +215,19 @@ struct PlayOnButton: View {
             // As the Mac player's other buttons (DesktopPlaybackView's options menu).
             Group {
                 if sending != nil { ProgressView().appControlSize(.small) }
-                else { Image(systemName: symbol).font(.system(size: 14, weight: .medium)) }
+                else {
+                    Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+                        .symbolRenderingMode(.monochrome).foregroundStyle(.white)
+                }
             }
             .frame(width: 34, height: 34).contentShape(Circle())
             #else
             Group {
                 if sending != nil { ProgressView().tint(.white) }
-                else { Image(systemName: "airplay.video").font(.airPlayGlyph) }
+                else {
+                    Image(systemName: "airplay.video").font(.airPlayGlyph)
+                        .symbolRenderingMode(.monochrome).foregroundStyle(.white)
+                }
             }
             .frame(width: 22, height: 22)
             #endif

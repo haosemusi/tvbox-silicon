@@ -7,33 +7,58 @@ import Foundation
 public enum LivePluginCatalog {
     /// The area that lists the plugin's home feed (`getHomeFeed`).
     static let homeArea = "\u{1}home"
+    private static var recommendation: LiveArea { LiveArea(id: homeArea, name: L10n.text("Recommended")) }
 
     static func areas(_ plugin: String) async throws -> [LiveArea] {
-        var areas: [LiveArea] = []
-        if await LivePluginRuntime.shared.has(plugin, "getHomeFeed") { areas.append(LiveArea(id: homeArea, name: L10n.text("Recommended"))) }
+        let groups = try await categoryGroups(plugin)
+        let home: [LiveArea] = await LivePluginRuntime.shared.has(plugin, "getHomeFeed") ? [recommendation] : []
+        return home + groups.flatMap(\.areas)
+    }
+
+    static func browse(_ platform: LivePlatform, plugin: String) async throws -> (groups: [LiveAreaGroup], feed: HomeFeed?) {
+        let groups = try await categoryGroups(plugin)
+        guard await LivePluginRuntime.shared.has(plugin, "getHomeFeed") else { return (groups, nil) }
+        do {
+            let feed = try await homeFeed(platform)
+            guard !feed.isEmpty else { return (groups, nil) }
+            return ([LiveAreaGroup(area: recommendation)] + groups, feed)
+        } catch {
+            try Task.checkCancellation()
+            guard !groups.isEmpty else { throw error }
+            Diagnostics.shared.failure("live", "\(platform.id) home feed", error)
+            return (groups, nil)
+        }
+    }
+
+    private static func categoryGroups(_ plugin: String) async throws -> [LiveAreaGroup] {
         let reply = try await LivePluginRuntime.shared.call(plugin, "getCategories")
-        for group in reply.array ?? reply.object?["categories"]?.array ?? [] {
-            guard let group = group.object else { continue }
-            let parent = text(group["id"])
+        return categoryGroups(reply)
+    }
+
+    static func categoryGroups(_ reply: JSONValue) -> [LiveAreaGroup] {
+        var seen = Set<String>()
+        return (reply.array ?? reply.object?["categories"]?.array ?? []).compactMap { group in
+            guard let group = group.object else { return nil }
             let subs = group["subList"]?.array ?? group["children"]?.array ?? []
             if subs.isEmpty {
-                if let area = area(group, parent: "") { areas.append(area) }
-            } else {
-                // "全部" alone, or beside siblings, says nothing without its group's name.
-                let groupTitle = text(group["title"]).isEmpty ? text(group["name"]) : text(group["title"])
-                areas += subs.compactMap { $0.object.flatMap { area($0, parent: parent) } }.map { sub in
-                    let all = ["全部", "all", "全部直播"].contains(sub.name.lowercased())
-                    guard !groupTitle.isEmpty, subs.count == 1 || all else { return sub }
-                    return LiveArea(id: sub.id, name: subs.count == 1 ? groupTitle : groupTitle + " · " + sub.name)
-                }
+                guard let area = area(group, parent: ""), seen.insert(area.id).inserted else { return nil }
+                return LiveAreaGroup(area: area)
             }
+            let parent = text(group["id"])
+            let areas = subs.compactMap { $0.object.flatMap { area($0, parent: parent) } }.filter { seen.insert($0.id).inserted }
+            guard let first = areas.first else { return nil }
+            let name = title(group)
+            return LiveAreaGroup(id: first.id, name: name.isEmpty ? first.name : name, areas: areas)
         }
-        var seen = Set<String>()
-        return areas.filter { seen.insert($0.id).inserted }
+    }
+
+    private static func title(_ json: [String: JSONValue]) -> String {
+        let title = text(json["title"])
+        return title.isEmpty ? text(json["name"]) : title
     }
 
     private static func area(_ json: [String: JSONValue], parent: String) -> LiveArea? {
-        let id = text(json["id"]), title = text(json["title"]).isEmpty ? text(json["name"]) : text(json["title"])
+        let id = text(json["id"]), title = title(json)
         guard !title.isEmpty else { return nil }
         let parentID = text(json["parentId"]).isEmpty ? parent : text(json["parentId"])
         return LiveArea(id: parentID.isEmpty ? id : parentID + "\u{1F}" + id, name: title)
@@ -88,6 +113,7 @@ public enum LivePluginCatalog {
         }
         public var banners: [Banner] = []
         public var sections: [Section] = []
+        var isEmpty: Bool { banners.isEmpty && sections.isEmpty }
         public init() {}
     }
 

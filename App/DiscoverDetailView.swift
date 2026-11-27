@@ -320,7 +320,8 @@ struct DiscoverDetailView: View {
         #endif
         if let sources {
             DiscoverSourceEpisodes(sources: sources, item: followItem, appColorScheme: appColorScheme, selectedSeason: $seasonNumber,
-                                   seasonControl: { number in seasons.isEmpty ? nil : AnyView(catalogSeasonMenu(number)) }) { number in
+                                   seasonCount: seasons.isEmpty ? nil : seasons.count,
+                                   seasonControl: { number in seasons.count > 1 ? AnyView(catalogSeasonMenu(number)) : nil }) { number in
                 if number == nil || number == catalogSeason {
                     catalogEpisodes(showsSeasonControl: number == nil)
                 }
@@ -374,7 +375,7 @@ struct DiscoverDetailView: View {
 
     private func episodes(showsSeasonControl: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if showsSeasonControl { catalogSeasonMenu(catalogSeason).padding(.horizontal, 20) }
+            if showsSeasonControl, seasons.count > 1 { catalogSeasonMenu(catalogSeason).padding(.horizontal, 20) }
             if loadingSeason { ProgressView().frame(maxWidth: .infinity).frame(height: 120) }
             else if seasonFailed { Button(L10n.text("Try Again")) { Task { await loadSeason() } }.padding(.horizontal, 20) }
             else if let season {
@@ -757,6 +758,7 @@ private struct DiscoverSourceEpisodes<CatalogEpisodes: View>: View {
     let item: TMDBCatalog.Item
     let appColorScheme: ColorScheme
     @Binding var selectedSeason: Int?
+    let seasonCount: Int?
     let seasonControl: (Int) -> AnyView?
     @ViewBuilder let catalogEpisodes: (Int?) -> CatalogEpisodes
     @State private var changing = false
@@ -776,7 +778,7 @@ private struct DiscoverSourceEpisodes<CatalogEpisodes: View>: View {
             if let chosen = currentMatch, let config = store.subscription {
                 let number = Self.season(of: chosen)
                 VideoDetailView(video: chosen.video, client: CatalogClient(site: chosen.site, origin: config.origin, jarURL: config.spiderURL),
-                                embed: DetailEmbed(work: item, season: number, seasonControl: seasonControl(number),
+                                embed: DetailEmbed(work: item, season: number, seasonCount: seasonCount, seasonControl: seasonControl(number),
                                                    catalogFallback: { AnyView(catalogEpisodes(number)) },
                                                    changeSource: { changing = true }, appColorScheme: appColorScheme))
                     .id(chosen.id)
@@ -1142,7 +1144,7 @@ extension DiscoverDetailView {
                         .accessibilityLabel(details?.name ?? item.name)
                 } else {
                     Text(details?.name ?? item.name).font(.system(size: 76, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
-                        .frame(maxWidth: 1000, alignment: .bottomLeading)
+                        .frame(maxWidth: .infinity, alignment: .bottomLeading)
                 }
             }.shadow(color: .black.opacity(0.4), radius: 12)
             HStack(alignment: .top, spacing: 56) {
@@ -1256,7 +1258,7 @@ extension DiscoverDetailView {
 
     private func tvEpisodes(showsSeasonControl: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            if showsSeasonControl { catalogSeasonMenu(catalogSeason).padding(.horizontal, DiscoverLayout.gutter) }
+            if showsSeasonControl, seasons.count > 1 { catalogSeasonMenu(catalogSeason).padding(.horizontal, DiscoverLayout.gutter) }
             if loadingSeason { ProgressView().frame(maxWidth: .infinity).frame(height: 300) }
             else if seasonFailed { Button(L10n.text("Try Again")) { Task { await loadSeason() } }.padding(.horizontal, DiscoverLayout.gutter) }
             else if let season {

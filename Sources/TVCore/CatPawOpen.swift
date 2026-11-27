@@ -144,7 +144,12 @@ public enum CatPawOpen {
         #endif
     }
 
-    /// The bundle's video sources, each a type 3 source on the bundle with its `/spider/…` path in `catPawOpen`.
+    /// Re-reads the running bundle's source list after its config center saves changes.
+    public static func refreshSubscription(for client: CatalogClient) async throws -> Subscription {
+        let bundle = try client.site.scriptURL(origin: client.origin)
+        return try await subscription(bundle: bundle, origin: client.origin, http: client.http)
+    }
+
     static func subscription(bundle: URL, origin: URL, http: HTTPClient) async throws -> Subscription {
         #if os(macOS) || os(iOS) || os(tvOS)
         let host = Site(key: "catpaw_config", name: "CatPawOpen", type: 3, api: bundle.absoluteString, raw: ["catPawOpen": .string("")])
@@ -153,17 +158,28 @@ public enum CatPawOpen {
         #else
         let config = try await EmbeddedNodeHost.shared.request(site: host, bundleURL: bundle, params: ["catConfig": "1"], http: http, origin: origin)
         #endif
-        let sites = (config["video"]?.object?["sites"]?.array ?? []).compactMap { entry -> JSONValue? in
+        return try subscription(config: config, bundle: bundle, origin: origin)
+        #else
+        throw TVError.unsupported(L10n.text("This device can't run CatPawOpen sources."))
+        #endif
+    }
+
+    /// The bundle's video sources, each a type 3 source on the bundle with its `/spider/…` path in `catPawOpen`.
+    static func subscription(config: [String: JSONValue], bundle: URL, origin: URL) throws -> Subscription {
+        let missing = TVError.unsupported(L10n.text("This CatPawOpen bundle lists no video sources."))
+        guard let entries = config["video"]?.object?["sites"]?.array else { throw missing }
+        // A config center can turn off every source. An explicit empty list replaces the previously saved ones.
+        if entries.isEmpty {
+            return Subscription(origin: origin, importedAt: Date(), sites: [], lives: [], raw: ["sites": .array([])])
+        }
+        let sites = entries.compactMap { entry -> JSONValue? in
             guard var fields = entry.object, fields["type"]?.int == 3, let path = fields["api"]?.string, path.hasPrefix("/spider/") else { return nil }
             fields["api"] = .string(bundle.absoluteString)
             fields["catPawOpen"] = .string(path)
             return .object(fields)
         }
-        guard !sites.isEmpty else { throw TVError.unsupported(L10n.text("This CatPawOpen bundle lists no video sources.")) }
+        guard !sites.isEmpty else { throw missing }
         return try Subscription.parse(JSONEncoder().encode(["sites": JSONValue.array(sites)]), origin: origin)
-        #else
-        throw TVError.unsupported(L10n.text("This device can't run CatPawOpen sources."))
-        #endif
     }
 }
 

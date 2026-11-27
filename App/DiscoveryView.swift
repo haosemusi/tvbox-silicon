@@ -834,33 +834,106 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
     return videos.filter { seen.insert($0.id).inserted }
 }
 
+/// The current Watch Now catalog survives navigation and changes to the tab layout.
+@MainActor @Observable final class WatchNowState {
+    enum Tab: Hashable {
+        case continueWatching, recommendations, category(String)
+    }
+
+    struct CategoryRequest: Hashable {
+        let sourceRequest: String
+        let category: String
+        let filters: [String: String]
+    }
+
+    var settled = false
+    var selection: Tab?
+    var filters: [String: String]?
+    private(set) var browser = CatalogBrowser()
+    @ObservationIgnored private var source: (client: CatalogClient, subscriptionDate: Date)?
+    @ObservationIgnored private var sourceRequestID: String?
+    @ObservationIgnored private var categoryRequest: CategoryRequest?
+    @ObservationIgnored private var sourceTask: Task<Void, Never>?
+    @ObservationIgnored private var categoryTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshing = false
+
+    func loadSource(_ client: CatalogClient?, subscriptionDate: Date, requestID: String, model: RecommendationModel) {
+        guard sourceRequestID != requestID else { return }
+        sourceRequestID = requestID
+        sourceTask?.cancel()
+
+        if source?.client.site.key != client?.site.key {
+            selection = nil
+            filters = nil
+            categoryTask?.cancel()
+            categoryRequest = nil
+            browser.cancel()
+            browser = CatalogBrowser()
+        }
+        source = client.map { ($0, subscriptionDate) }
+        guard let client else { model.reset(); return }
+
+        sourceTask = Task { await model.load(client: client, subscriptionDate: subscriptionDate) }
+    }
+
+    func loadCategory(_ request: CategoryRequest?, client: CatalogClient?, force: Bool = false) {
+        if let client, client.site.key != source?.client.site.key { return }
+        guard force || categoryRequest != request else { return }
+        categoryRequest = request
+        categoryTask?.cancel()
+        categoryTask = nil
+        guard let request, let client else { return }
+
+        let browser = browser
+        categoryTask = Task {
+            await browser.load(.list(category: request.category, query: "", page: 1, filters: request.filters), client: client)
+        }
+    }
+
+    func refresh(model: RecommendationModel) async {
+        guard let source, !model.busy, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+
+        sourceTask?.cancel()
+        let task = Task { await model.load(client: source.client, subscriptionDate: source.subscriptionDate, force: true) }
+        sourceTask = task
+        loadCategory(categoryRequest, client: source.client, force: true)
+        let categoryRefresh = categoryTask
+        await task.value
+        await categoryRefresh?.value
+    }
+
+    func cancel() {
+        sourceTask?.cancel()
+        categoryTask?.cancel()
+        browser.cancel()
+    }
+}
+
 struct RecommendationsView: View {
     @Environment(Store.self) private var store
     @Environment(\.openRoute) private var openRoute
     let config: Subscription
-    var fixedSite: Site? = nil
-    /// Apple TV's Watch Now: the picks as a row of covers, then a row for each of the source's first categories.
-    var rails = false
+    let showsContinueWatching: Bool
+    let showsRecommendations: Bool
     @AppStorage("recommendationSource") private var sourceKey = ""
-    @State private var revision = 0
-    @State private var forceRefresh = false
-    @State private var choosingSource = false
+    private enum SourcePickerMode: String, Identifiable {
+        case current, pinned
+        var id: String { rawValue }
+    }
+    @State private var sourcePicker: SourcePickerMode?
     /// A source's page opened from its long-press menu, outside a stack that takes `openRoute`.
     @State private var openedSource: Route?
+    private typealias Tab = WatchNowState.Tab
+    @State private var showsCategoryPicker = false
+    @State private var bilibiliCookie = BilibiliAccount.load().cookie
     #if os(tvOS)
-    @FocusState private var focusedSource: String?
-    /// The long-press action chosen in the source picker, run once its sheet has closed.
-    @State private var afterPicker: (() -> Void)?
+    @FocusState private var focusedTab: Tab?
     #endif
-    /// The source category shown instead of its recommendations; nil shows the recommendations.
-    @State private var category: String?
-    /// The open category's filter choices (key to value), set with `category`.
-    @State private var categoryFilters: [String: String] = [:]
-    /// The source `category` belongs to. A source change clears it inside the load task, which is the last writer.
-    @State private var categorySite: String?
-    @State private var browser = CatalogBrowser()
+    private var watchNow: WatchNowState { store.watchNow }
     private var model: RecommendationModel { store.recommendationModel }
-    private var sites: [Site] { fixedSite.map { [$0] } ?? store.recommendationSites(config) }
+    private var sites: [Site] { showsRecommendations ? store.recommendationSites(config) : [] }
     /// Until the user picks a source, default to the first in strategy order, so opening the app
     /// does not start the JVM when a standard API or script source is available. A source paused for
     /// failing (`SourceHealth.paused`) is passed over unless it is the viewer's pick.
@@ -869,231 +942,213 @@ struct RecommendationsView: View {
             ?? sites.first(where: { !SourceHealth.shared.paused($0, origin: config.origin) }) ?? sites.first
     }
     /// `model.resets`: the store resets the model when it rebuilds the subscription, which drops a load in flight.
-    private var requestID: String { "\(config.origin)|\(config.importedAt)|\(site?.key ?? "")|\(revision)|\(model.resets)" }
+    private var requestID: String {
+        let accountID = site?.isBilibili == true ? bilibiliCookie.hashValue : 0
+        return "\(config.origin)|\(config.importedAt)|\(site?.key ?? "")|\(accountID)|\(model.resets)"
+    }
+    private var loadedSite: Site? {
+        guard let site, model.site?.key == site.key else { return nil }
+        return site
+    }
+    private var history: [PlaybackHistoryEntry] {
+        showsContinueWatching ? Array(store.visibleHistory.prefix(12)) : []
+    }
+    private var categories: [TVCore.Category] {
+        guard loadedSite != nil else { return [] }
+        return model.categories.filter { !$0.isRecommendations }
+    }
+    private var hasRecommendations: Bool { loadedSite != nil && !model.items.isEmpty }
+    private var showsBilibiliRecommendations: Bool { loadedSite?.isBilibili == true && hasRecommendations }
+    private var defaultTab: Tab? {
+        if hasRecommendations { return .recommendations }
+        if let first = categories.first { return .category(first.id) }
+        if site != nil, loadedSite == nil || model.busy { return nil }
+        return showsContinueWatching ? .continueWatching : nil
+    }
+    private var currentTab: Tab? {
+        switch watchNow.selection {
+        case .continueWatching where showsContinueWatching: .continueWatching
+        case .category(let id) where categories.contains(where: { $0.id == id }): .category(id)
+        default: defaultTab
+        }
+    }
+    private var category: TVCore.Category? {
+        guard case .category(let id) = currentTab else { return nil }
+        return categories.first { $0.id == id }
+    }
+    private var filters: [String: String] {
+        watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
+    }
+    private var categoryRequest: WatchNowState.CategoryRequest? {
+        guard let category else { return nil }
+        return .init(sourceRequest: requestID, category: category.id, filters: filters)
+    }
 
-    private var recommendationControls: some View {
+    private func refreshBilibiliAccount() {
+        let cookie = BilibiliAccount.load().cookie
+        guard cookie != bilibiliCookie else { return }
+        bilibiliCookie = cookie
+        if site?.isBilibili == true {
+            watchNow.selection = nil
+            watchNow.filters = nil
+        }
+    }
+
+    private func recommendationControls(_ site: Site) -> some View {
         HStack(spacing: 12) {
-            if let site {
-                if fixedSite == nil {
-                #if os(tvOS)
-                // The name opens the source, as on the Sources page; the switch beside it chooses another.
-                Button { openSite(site) } label: {
-                    Label(site.name, systemImage: "chevron.right")
-                        .lineLimit(1)
-                }
-                .glassPill()
-                .contextMenu { sourceActions(site) }
-                .accessibilityIdentifier("recommendations.open")
-                Button {
-                    // The sheet only where nothing can be pushed.
-                    if openRoute != nil { pickSource(site) } else { choosingSource = true }
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right")
-                }
-                .glassPill()
-                .accessibilityLabel(L10n.text("Recommendation Source"))
-                .accessibilityIdentifier("recommendations.switch")
-                .sheet(isPresented: $choosingSource, onDismiss: { afterPicker?(); afterPicker = nil }) {
-                    NavigationStack {
-                        ScrollViewReader { proxy in
-                            ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 4) {
-                                    ForEach(sites) { candidate in
-                                        Button { choose(candidate); choosingSource = false } label: {
-                                            HStack {
-                                                Text(candidate.name).lineLimit(1)
-                                                Spacer()
-                                                if candidate.key == site.key { Image(systemName: "checkmark").foregroundStyle(Brand.accent) }
-                                            }
-                                            .frame(maxWidth: .infinity)
-                                        }
-                                        .glassRow()
-                                        .contextMenu { sourceActions(candidate) { afterPicker = $0; choosingSource = false } }
-                                        .focused($focusedSource, equals: candidate.key)
-                                        .id(candidate.key)
-                                    }
-                                }
-                                .glassRowInsets()
-                            }
-                            // Open on the current source rather than the top of a long list.
-                            .defaultFocus($focusedSource, site.key)
-                            .onAppear { proxy.scrollTo(site.key, anchor: .center) }
-                        }
-                        .screenTitle(L10n.text("Recommendation Source"))
-                        .screenBackdrop()
-                    }
-                    .frame(width: 1000, height: 700)
-                    .onExitCommand { choosingSource = false }
-                }
-                #endif
-                }
-                Spacer(minLength: 0)
-                #if os(tvOS)
-                Button { forceRefresh = true; revision += 1 } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .glassPill()
-                .disabled(model.busy).accessibilityLabel(L10n.text("Refresh"))
-                #else
-                Button { forceRefresh = true; revision += 1 } label: {
-                    ZStack {
-                        if model.busy {
-                            ProgressView().appControlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: SourceStrip.controlSize, height: SourceStrip.controlSize)
-                    // Liquid Glass where the system draws it, as the source and switch buttons beside it.
-                    .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.busy)
-                .accessibilityLabel(L10n.text(model.busy ? "Loading…" : "Refresh"))
-                .help(L10n.text("Refresh"))
-                #endif
-            }
-        }
-    }
-
-    /// Opens the Sources page to choose the source from, as on every platform; choosing comes back here.
-    private func pickSource(_ current: Site) {
-        let sites = sites, key = current.key
-        openRoute?(Route { AnyView(SitesView(pick: { choose($0) }, pickable: sites, picked: key)) })
-    }
-
-    #if !os(tvOS)
-    /// The chosen source as a capsule that opens it, and a switch beside it that opens the Sources page to choose another.
-    private func sourcePickerButton(_ site: Site) -> some View {
-        HStack(spacing: 8) {
             sourceNameButton(site)
-            Button { pickSource(site) } label: {
-                Image(systemName: "arrow.left.arrow.right").font(.subheadline.weight(.semibold))
-                    .frame(width: SourceStrip.controlSize, height: SourceStrip.controlSize)
-                    .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.text("Recommendation Source"))
-            .accessibilityIdentifier("recommendations.switch")
-            #if os(macOS)
-            .help(L10n.text("Recommendation Source"))
-            #endif
+            pinnedSourceButton(site)
+            Spacer(minLength: 0)
         }
+        .tvFocusSection()
     }
 
     private func sourceNameButton(_ site: Site) -> some View {
-        Button { openSite(site) } label: {
+        Button { pickSource(site) } label: {
             HStack(spacing: 6) {
                 Text(site.name).lineLimit(1)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
+            #if !os(tvOS)
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 14).frame(height: SourceStrip.controlSize)
             .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
             .contentShape(Capsule())
+            #endif
         }
+        #if os(tvOS)
+        .glassPill()
+        #else
         .buttonStyle(.plain)
+        .help(L10n.text("Recommendation Source"))
+        #endif
         .contextMenu { sourceActions(site) }
-        .accessibilityIdentifier("recommendations.open")
+        .accessibilityHint(L10n.text("Recommendation Source"))
+        .accessibilityIdentifier("recommendations.source")
     }
-    #endif
+
+    private func pinnedSourceButton(_ site: Site) -> some View {
+        Button { pickSource(site, mode: .pinned) } label: {
+            Label(L10n.text("Pinned Group"), systemImage: "pin.fill")
+                .labelStyle(.iconOnly)
+                #if !os(tvOS)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: SourceStrip.controlSize, height: SourceStrip.controlSize)
+                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Circle())
+                .contentShape(Circle())
+                #endif
+        }
+        #if os(tvOS)
+        .glassPill()
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityHint(L10n.text("Recommendation Source"))
+        .accessibilityIdentifier("recommendations.pinned")
+    }
+
+    private func pickSource(_ current: Site, mode: SourcePickerMode = .current) {
+        if let openRoute {
+            openRoute(Route { AnyView(RecommendationSourcePicker(picked: current.key, startsAtPinned: mode == .pinned, pick: choose)) })
+        } else {
+            sourcePicker = mode
+        }
+    }
 
     /// The source's own page, as choosing it on the Sources page opens.
     private func openSite(_ site: Site) {
-        let route = sitePage(site)
-        if let openRoute { openRoute(route) } else { openedSource = route }
-    }
-
-    /// The source's page, opening on the picks already shown here; it refreshes them and swaps in a different answer.
-    /// With `category`, it opens on that category instead, as a category row's heading asks (#1267).
-    private func sitePage(_ site: Site, category: TVCore.Category? = nil) -> Route {
         let config = config
-        var preview: (videos: [Video], categories: [TVCore.Category], hasRecommendations: Bool)?
+        var preview: (videos: [Video], categories: [TVCore.Category])?
         if model.site?.key == site.key, !model.busy {
             let videos = model.items.compactMap { item -> Video? in if case .detail(let video) = item.destination { video } else { nil } }
-            if category != nil { preview = ([], model.categories, !model.items.isEmpty) }
-            else if !videos.isEmpty, videos.count == model.items.count { preview = (videos, model.categories, true) }
+            if !videos.isEmpty, videos.count == model.items.count { preview = (videos, model.categories) }
         }
-        return Route { AnyView(SiteView(site: site, origin: config.origin, jarURL: config.spiderURL, preview: preview, category: category)) }
+        let route = Route { AnyView(SiteView(site: site, origin: config.origin, jarURL: config.spiderURL, preview: preview)) }
+        if let openRoute { openRoute(route) } else { openedSource = route }
     }
 
     /// Leaving this source drops its open category before the new home loads.
     private func choose(_ candidate: Site) {
-        category = nil
+        watchNow.selection = nil
+        watchNow.filters = nil
         sourceKey = candidate.key
-        revision = 0
-        forceRefresh = false
     }
 
     /// The source's picks in a grid, under its categories as chips.
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
-            #if os(tvOS)
-            recommendationControls.tvFocusSection()
-            #else
-            if fixedSite == nil, let site, sites.count > 1, openRoute != nil {
-                HStack(spacing: 10) {
-                    sourcePickerButton(site)
-                    Spacer(minLength: 0)
-                    recommendationControls.fixedSize()
-                }
-            } else if fixedSite == nil, let site, sites.count > 1 {
-                HStack(spacing: 10) {
-                    SourceStrip(items: sites.map { .init(id: $0.key, name: $0.name) }, selection: site.key) { key in
-                        // Clear before the key changes. The load task opens a category-only home after it returns;
-                        // an onChange that also clears would run after a cached load and wipe that category.
-                        if key != sourceKey { category = nil }
-                        sourceKey = key; revision = 0; forceRefresh = false
-                    } actions: { key in
-                        AnyView(sites.first(where: { $0.key == key }).map { sourceActions($0) })
-                    }
-                    recommendationControls.fixedSize()
-                }
-            } else {
-                HStack(spacing: 16) {
-                    Text(L10n.text("Recommendations")).font(.title3.weight(.bold))
-                    Spacer()
-                    recommendationControls.fixedSize()
-                }
+            if let site { recommendationControls(site) }
+            if showsContinueWatching { continueWatchingButton.tvFocusSection() }
+            if !categories.isEmpty || showsBilibiliRecommendations { categoryChips.tvFocusSection() }
+            if site != nil, let error = model.error {
+                Text(error).foregroundStyle(.secondary)
+                Button(L10n.text("Retry")) { Task { await watchNow.refresh(model: model) } }
             }
-            #endif
+            if currentTab == .continueWatching {
+                ContinueWatchingGrid(entries: history)
+            } else {
+                sourceContent
+            }
+        }
+        #if os(tvOS)
+        .defaultFocus($focusedTab, showsContinueWatching ? .continueWatching : categories.first.map { .category($0.id) })
+        #endif
+    }
+
+    private var continueWatchingButton: some View {
+        let selected = currentTab == .continueWatching
+        return Button { selectTab(.continueWatching) } label: {
+            Label(L10n.text("Continue Watching"), systemImage: AppSection.history.icon)
+        }
+        #if os(tvOS)
+        .glassPill(selected: selected)
+        .focused($focusedTab, equals: .continueWatching)
+        #else
+        .controlButton(prominent: selected)
+        #endif
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("home.continueWatching")
+    }
+
+    private func posterRemarks(_ remarks: String) -> String {
+        remarks
+            .replacingOccurrences(of: #"^\s*更新至[\s:：]*"#, with: "更新", options: .regularExpression)
+            .replacingOccurrences(of: #"^更新\s*(第?)\s*(\d+)\s*集"#, with: "更新$1$2集", options: .regularExpression)
+    }
+
+    @ViewBuilder private var sourceContent: some View {
+        if showsRecommendations {
             if model.busy, let site {
                 LoadingCard { .source(site, origin: config.origin, title: L10n.text("Loading recommendations…")) }
             }
-            if model.busy && model.items.isEmpty { PosterSkeletonGrid() }
-            if let error = model.error {
-                Text(error).foregroundStyle(.secondary)
-                Button(L10n.text("Retry")) { forceRefresh = true; revision += 1 }
-            }
-            if let loadedSite = model.site, !model.categories.isEmpty {
-                categoryChips(loadedSite).tvFocusSection()
-            }
-            if let category, let current = model.categories.first(where: { $0.id == category }), !current.filters.isEmpty {
-                CategoryFilterBar(filters: current.filters, choices: categoryFilters) { categoryFilters = $0 }.tvFocusSection()
-            }
-            if category != nil, let loadedSite = model.site {
-                categoryContent(loadedSite)
-            } else if !model.busy && model.error == nil && model.items.isEmpty {
+            if model.busy, currentTab == nil { PosterSkeletonGrid() }
+            if let category, let loadedSite {
+                if !category.filters.isEmpty {
+                    CategoryFilterBar(filters: category.filters, choices: filters) { watchNow.filters = $0 }.tvFocusSection()
+                }
+                categoryContent(loadedSite, category: category.id)
+            } else if currentTab == nil, !model.busy, site == nil || (loadedSite != nil && model.error == nil) {
                 Text(L10n.text("This source has no recommendations. Choose another source or use Global Search."))
                     .foregroundStyle(.secondary)
             }
-            if category == nil, !model.items.isEmpty, let loadedSite = model.site {
+            if currentTab == .recommendations, let loadedSite {
                 if (loadedSite.raw["indexs"]?.int ?? 0) == 1 {
                     Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
                 }
-                LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+                let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
+                let firstVideoID = model.items.first.flatMap { item -> String? in
+                    if case .detail(let video) = item.destination { return video.id }
+                    return nil
+                }
+                SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID) { landscape in
                     ForEach(model.items) { item in
                         switch item.destination {
                         case .search(let keyword):
-                            Button { store.searchVideos(keyword) } label: { PosterCard(recommendation: item) }.cardButton()
+                            Button { store.searchVideos(keyword) } label: {
+                                PosterCard(recommendation: item, remarks: posterRemarks(item.remarks))
+                            }.cardButton()
                         case .detail(let video):
-                            RouteLink {
-                                CatalogDestination(video: video, client: CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL))
-                            } label: { PosterCard(recommendation: item) }.cardButton()
+                            CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks))
                         }
                     }
                 }
@@ -1104,38 +1159,48 @@ struct RecommendationsView: View {
     }
 
     var body: some View {
-        Group {
-            #if os(tvOS)
-            if rails { tvRails } else { grid }
-            #else
-            if rails { phoneRails } else { grid }
-            #endif
+        let requestID = requestID
+        let categoryRequest = categoryRequest
+        let site = site
+        let loadedSite = loadedSite
+
+        return grid
+        .onAppear(perform: refreshBilibiliAccount)
+        .onReceive(NotificationCenter.default.publisher(for: BilibiliAccount.changed).receive(on: RunLoop.main)) { _ in
+            refreshBilibiliAccount()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: BilibiliVideoActions.watchLaterChanged)) { _ in
+            if let loadedSite, loadedSite.isBilibili, categoryRequest?.category == BilibiliAPI.watchLaterCategory {
+                watchNow.loadCategory(categoryRequest, client: CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL), force: true)
+            }
         }
         .task(id: requestID) {
             #if DEBUG && os(tvOS)
             // `-qaSourcePicker 1` opens the recommendation source picker, for screenshots.
-            if UserDefaults.standard.bool(forKey: "qaSourcePicker"), fixedSite == nil { choosingSource = true }
+            if UserDefaults.standard.bool(forKey: "qaSourcePicker"), site != nil { sourcePicker = .current }
             #endif
-            let requested = site?.key
-            guard let site else { model.reset(); return }
-            // Reset here, while this task is the last writer. A later onChange would clear the category
-            // a cached home opens below: that home has no posters, so the page would say it has none.
-            if categorySite != requested { category = nil; categorySite = requested }
-            let refresh = forceRefresh; forceRefresh = false
-            await model.load(client: CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL), subscriptionDate: config.importedAt, force: refresh)
-            guard !Task.isCancelled, site.key == requested else { return }
-            // A source whose home names only categories (list sites) opens its first one.
-            if category == nil, !model.busy, model.error == nil, model.items.isEmpty, let first = model.categories.first {
-                category = first.id; categoryFilters = CategoryFilter.initialChoices(first.filters)
+            guard showsRecommendations, !Task.isCancelled else { return }
+            let client = site.map { CatalogClient(site: $0, origin: config.origin, jarURL: config.spiderURL) }
+            watchNow.loadSource(client, subscriptionDate: config.importedAt, requestID: requestID, model: model)
+        }
+        .task(id: categoryRequest) {
+            guard !Task.isCancelled else { return }
+            let client = loadedSite.map { CatalogClient(site: $0, origin: config.origin, jarURL: config.spiderURL) }
+            watchNow.loadCategory(categoryRequest, client: client)
+        }
+        .sheet(item: $sourcePicker) { mode in
+            if let site {
+                NavigationStack { RecommendationSourcePicker(picked: site.key, startsAtPinned: mode == .pinned, pick: choose) }
+                #if os(tvOS)
+                .frame(width: 1100, height: 800)
+                #endif
             }
         }
-        .task(id: "\(requestID)|\(category ?? "")|" + categoryFilters.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")) {
-            // The rows load their own categories.
-            guard !rails, let category, let loadedSite = model.site, loadedSite.key == site?.key else { return }
-            await browser.load(.list(category: category, query: "", page: 1, filters: categoryFilters),
-                               client: CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL))
+        .sheet(isPresented: $showsCategoryPicker) {
+            RecommendationCategoryPicker(categories: categories, selection: category?.id) {
+                selectTab(.category($0))
+            }
         }
-        .onDisappear { browser.cancel() }
         .navigationDestination(item: $openedSource) { route in
             #if os(macOS)
             route.build().musicBar()
@@ -1145,187 +1210,105 @@ struct RecommendationsView: View {
         }
     }
 
-    #if os(tvOS)
-    /// The picks as a row of covers, then a row for each of the source's first four categories, each loaded when it
-    /// comes on screen. See All opens the source's page.
-    private var tvRails: some View {
-        LazyVStack(alignment: .leading, spacing: 30) {
-            HStack(spacing: 24) {
-                Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
-                recommendationControls
-            }
-            .padding(.horizontal, DiscoverLayout.gutter)
-            .tvFocusSection()
-            // Every category row starts loading with the heading, not when it scrolls on screen: a row that filled in
-            // under the remote moved the page.
-            .task(id: "\(model.site?.key ?? "")|" + model.categories.prefix(4).map(\.id).joined(separator: ",")) {
-                guard let loadedSite = model.site else { return }
-                let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
-                for item in model.categories.prefix(4) { WatchNowRows.shared.load(category: item.id, client: client) }
-            }
-            if let error = model.error {
-                HStack(spacing: 24) {
-                    Text(error).foregroundStyle(.secondary)
-                    Button(L10n.text("Retry")) { forceRefresh = true; revision += 1 }.controlButton()
-                }
-                .padding(.horizontal, DiscoverLayout.gutter)
-            }
-            if let loadedSite = model.site, !model.busy || !model.items.isEmpty {
-                let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
-                let page = sitePage(loadedSite)
-                if !model.items.isEmpty {
-                    WatchNowTVRow(seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.height, route: page)) {
-                            ForEach(model.items) { item in
-                                let cover = WatchNowTVCover(title: item.name, detail: item.remarks, poster: item.poster?.url, headers: item.poster?.headers ?? [:])
-                                switch item.destination {
-                                case .search(let keyword):
-                                    Button { store.searchVideos(keyword) } label: { cover }.cardButton()
-                                case .detail(let video):
-                                    RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.cardButton()
-                                }
-                            }
-                    }
-                } else if !model.busy, model.error == nil, model.categories.isEmpty {
-                    Text(L10n.text("This source has no recommendations. Choose another source or use Global Search."))
-                        .foregroundStyle(.secondary).padding(.horizontal, DiscoverLayout.gutter)
-                }
-                ForEach(model.categories.prefix(4)) { item in
-                    WatchNowTVCategoryRail(title: item.name, category: item.id, client: client, seeAll: sitePage(loadedSite, category: item))
-                }
-
-            } else if model.busy {
-                HStack(spacing: DiscoverLayout.spacing) {
-                    ForEach(0..<7, id: \.self) { _ in
-                        SkeletonBlock(cornerRadius: 12).frame(width: WatchNowTVCover.width, height: WatchNowTVCover.height)
-                            .frame(height: WatchNowTVCover.height + DiscoverLayout.captionHeight, alignment: .top)
-                    }
-                }
-                .padding(.horizontal, DiscoverLayout.gutter).padding(.vertical, 24)
-                .accessibilityLabel(L10n.text("Loading…"))
-            }
-        }
-    }
-    #endif
-
-    #if !os(tvOS)
-    /// Watch Now on iPhone and the Mac: the picks as a row of covers under the source, then a row for each of its first four
-    /// categories, as on Apple TV. A category's heading opens that category on the source's page.
-    private var phoneRails: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            // One line: the source and its switch stand in for the heading (#997), with Refresh at the end.
-            HStack(spacing: 8) {
-                if fixedSite == nil, let site, sites.count > 1, openRoute != nil {
-                    sourcePickerButton(site)
-                } else {
-                    Text(L10n.text("Recommendations")).font(.system(size: DiscoverLayout.heading, weight: .semibold)).lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                recommendationControls.fixedSize()
-            }
-            .padding(.horizontal, DiscoverLayout.gutter)
-            // Every category row starts loading with the heading, not when it scrolls on screen.
-            .task(id: "\(model.site?.key ?? "")|" + model.categories.prefix(4).map(\.id).joined(separator: ",")) {
-                guard let loadedSite = model.site else { return }
-                let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
-                for item in model.categories.prefix(4) { WatchNowRows.shared.load(category: item.id, client: client) }
-            }
-            if let error = model.error {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(error).font(.subheadline).foregroundStyle(.secondary)
-                    Button(L10n.text("Retry")) { forceRefresh = true; revision += 1 }.controlButton()
-                }
-                .padding(.horizontal, DiscoverLayout.gutter)
-            }
-            if let loadedSite = model.site, !model.busy || !model.items.isEmpty {
-                let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
-                let page = sitePage(loadedSite)
-                if !model.items.isEmpty {
-                    WatchNowPhoneRow {
-                        ForEach(model.items) { item in
-                            let cover = WatchNowPhoneCover(title: item.name, detail: item.remarks, poster: item.poster?.url, headers: item.poster?.headers ?? [:])
-                            switch item.destination {
-                            case .search(let keyword):
-                                Button { store.searchVideos(keyword) } label: { cover }.tmdbCardButton()
-                            case .detail(let video):
-                                RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.tmdbCardButton()
-                            }
-                        }
-                    }
-                    .padding(.top, -16)
-                } else if !model.busy, model.error == nil, model.categories.isEmpty {
-                    Text(L10n.text("This source has no recommendations. Choose another source or use Global Search."))
-                        .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, DiscoverLayout.gutter)
-                }
-                ForEach(model.categories.prefix(4)) { item in
-                    WatchNowPhoneCategoryRail(title: item.name, category: item.id, client: client, seeAll: sitePage(loadedSite, category: item))
-                }
-            } else if model.busy {
-                WatchNowPhoneSkeletonRow().padding(.top, -16)
-            }
-        }
-    }
-    #endif
-
-    /// A long press on a source (a right click on Mac): hide it, open its page to search only that source, as the
-    /// Sources page does, or go to the Sources page to manage them all. `leave` runs the two that leave Watch Now;
-    /// the tvOS picker passes one that closes its sheet first.
-    @ViewBuilder private func sourceActions(_ candidate: Site, leave: @escaping (@escaping () -> Void) -> Void = { $0() }) -> some View {
+    /// A long press on the source name opens actions for the current recommendation source.
+    @ViewBuilder private func sourceActions(_ candidate: Site) -> some View {
         HideSourceButton(site: candidate, origin: config.origin)
-        Button {
-            leave {
-                let route = Route { AnyView(SiteView(site: candidate, origin: config.origin, jarURL: config.spiderURL)) }
-                if let openRoute { openRoute(route) } else { openedSource = route }
-            }
-        } label: { Label(L10n.text("Search This Source"), systemImage: "magnifyingglass") }
+        Button { openSite(candidate) } label: { Label(L10n.text("Search This Source"), systemImage: "magnifyingglass") }
             .accessibilityIdentifier("source.search." + candidate.key)
-        Button { leave { store.section = .sites } } label: { Label(L10n.text("Manage Sources"), systemImage: AppSection.sites.icon) }
+        Button { store.section = .sites } label: { Label(L10n.text("Manage Sources"), systemImage: AppSection.sites.icon) }
     }
 
-    private func categoryChips(_ loadedSite: Site) -> some View {
-        ChipRow {
-            HStack(spacing: 8) {
-                if !model.items.isEmpty {
-                    Chip(title: L10n.text("Recommendations"), selected: category == nil) { category = nil }
-                }
-                // The source's own "推荐" category: the chip above shows the home's recommendations, so the source's
-                // copy would be a second chip with the same name (#2209). Without the home's recommendations the
-                // chip above is not there, and the source's category stays, so its content is still reachable.
-                ForEach(model.categories.filter { !($0.isRecommendations && !model.items.isEmpty) }) { item in
-                    Chip(title: item.name, selected: category == item.id) {
-                        category = item.id; categoryFilters = CategoryFilter.initialChoices(item.filters)
+    private var categoryChips: some View {
+        Group {
+            if categories.count > 5 {
+                HStack(spacing: 10) {
+                    categoryStrip
+                        #if os(tvOS)
+                        .clipped()
+                        #endif
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    let title = L10n.text("All Categories")
+                    Button { showsCategoryPicker = true } label: {
+                        Label(title, systemImage: "list.bullet").labelStyle(.iconOnly)
                     }
+                    .controlButton()
+                    .accessibilityLabel(title).help(title)
+                    .accessibilityIdentifier("recommendations.categories.open")
                 }
-            }.padding(.vertical, 4)
+            } else {
+                categoryStrip
+            }
         }
     }
 
-    @ViewBuilder private func categoryContent(_ loadedSite: Site) -> some View {
+    private var categoryStrip: some View {
+        ScrollViewReader { proxy in
+            ChipRow {
+                HStack(spacing: 8) {
+                    if showsBilibiliRecommendations {
+                        tabChip(.recommendations, title: L10n.text("Recommendations"))
+                            .accessibilityIdentifier("recommendations.category.bilibili-home")
+                            .id(Tab.recommendations)
+                    }
+                    ForEach(categories) { item in
+                        tabChip(.category(item.id), title: item.name)
+                            .accessibilityIdentifier("recommendations.category." + item.id)
+                            .id(item.id)
+                    }
+                }.padding(.vertical, 4)
+            }
+            .onChange(of: currentTab) { _, tab in
+                if case .category(let id) = tab { proxy.scrollTo(id) }
+                if tab == .recommendations && showsBilibiliRecommendations { proxy.scrollTo(Tab.recommendations) }
+            }
+        }
+    }
+
+    private func selectTab(_ tab: Tab) {
+        if tab == currentTab {
+            guard tab != defaultTab else { return }
+            watchNow.selection = nil
+        } else {
+            watchNow.selection = tab
+        }
+        watchNow.filters = nil
+    }
+
+    @ViewBuilder private func tabChip(_ tab: Tab, title: String) -> some View {
+        let chip = Chip(title: title, selected: tab == currentTab) { selectTab(tab) }
+        #if os(tvOS)
+        chip.focused($focusedTab, equals: tab)
+        #else
+        chip
+        #endif
+    }
+
+    @ViewBuilder private func categoryContent(_ loadedSite: Site, category: String) -> some View {
         let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
+        let browser = watchNow.browser
         let isIndex = (loadedSite.raw["indexs"]?.int ?? 0) == 1
-        if browser.busy && browser.videos.isEmpty { PosterSkeletonGrid() }
-        if let error = browser.error {
+        if browser.category != category || browser.filters != filters || (browser.busy && browser.videos.isEmpty) {
+            PosterSkeletonGrid()
+        } else if let error = browser.error {
             Text(error).foregroundStyle(.secondary)
             Button(L10n.text("Retry")) { Task { await browser.load(browser.request, client: client) } }
-        }
-        if !browser.videos.isEmpty {
+        } else if browser.videos.isEmpty {
+            if browser.loaded {
+                EmptyResults(symbol: "film", title: L10n.text("No Videos"), message: L10n.text("Try selecting a category or searching."))
+            }
+        } else {
             if isIndex {
                 Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+            SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id) { landscape in
                 ForEach(browser.videos) { video in
-                    Group {
-                        if isIndex {
-                            Button { store.searchVideos(video.name) } label: { PosterCard(video: video) }.cardButton()
-                        } else {
-                            RouteLink { CatalogDestination(video: video, client: client) } label: { PosterCard(video: video) }.cardButton()
+                    CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks),
+                                     listedInWatchLater: loadedSite.isBilibili && category == BilibiliAPI.watchLaterCategory)
+                        .onAppear {
+                            // The last cover appends the next page. A failed page waits for the footer's Retry.
+                            guard browser.moreError == nil, video.id == browser.videos.last?.id else { return }
+                            Task { await browser.loadMore(client: client) }
                         }
-                    }
-                    .onAppear {
-                        // The last cover coming on screen appends the next page, so scrolling never stops
-                        // at a page boundary. A failed page waits for the footer's Retry instead.
-                        guard browser.moreError == nil, video.id == browser.videos.last?.id else { return }
-                        Task { await browser.loadMore(client: client) }
-                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1354,6 +1337,66 @@ struct RecommendationsView: View {
             }
             .tvFocusSection()
         }
+    }
+}
+
+private struct RecommendationCategoryPicker: View {
+    let categories: [TVCore.Category]
+    let selection: String?
+    let choose: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focusedCategory: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(categories) { category in
+                    let selected = category.id == selection
+                    Button {
+                        choose(category.id)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(category.name)
+                            Spacer(minLength: 12)
+                            if selected {
+                                Image(systemName: "checkmark").foregroundStyle(Brand.accent)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .glassRow()
+                    .focused($focusedCategory, equals: category.id)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("recommendations.categories.option." + category.id)
+                    .id(category.id)
+                }
+                .listStyle(.plain)
+                #if !os(tvOS)
+                .scrollContentBackground(.hidden)
+                #endif
+                .defaultFocus($focusedCategory, selection ?? categories.first?.id)
+                .onAppear { if let selection { proxy.scrollTo(selection, anchor: .center) } }
+            }
+            .screenBackdrop()
+            .screenTitle(L10n.text("All Categories"))
+            #if os(tvOS)
+            .onExitCommand { dismiss() }
+            #else
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.text("Close")) { dismiss() }
+                }
+            }
+            #endif
+        }
+        #if os(tvOS)
+        .frame(width: 1100, height: 800)
+        #elseif os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 }
 

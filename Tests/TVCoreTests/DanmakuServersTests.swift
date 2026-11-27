@@ -78,6 +78,58 @@ private actor ServersTransport {
     #expect(DanmakuService.title(for: CatalogDanmakuClient.defaultServer) == L10n.text("Built-in Danmaku Services"))
 }
 
+@Test func danmakuPriorityKeepsThePreviousDefaultUntilAnExplicitChoice() throws {
+    let name = "DanmakuPriority-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(DanmakuService.priority(defaults: defaults) == .subscriptionFirst)
+    try DanmakuService.save(servers: ["https://custom.example"], defaults: defaults)
+    #expect(DanmakuService.priority(defaults: defaults) == .appFirst)
+    defaults.set(DanmakuPriority.subscriptionFirst.rawValue, forKey: DanmakuService.priorityKey)
+    #expect(DanmakuService.priority(defaults: defaults) == .subscriptionFirst)
+}
+
+@Test func danmakuPriorityUsesTheFirstTrackAndFallsBackInEitherOrder() async throws {
+    for priority in DanmakuPriority.allCases {
+        var requests: [String] = []
+        let first = priority == .appFirst ? "app" : "subscription"
+        let second = priority == .appFirst ? "subscription" : "app"
+        let found = try await priority.firstAvailable(app: {
+            requests.append("app")
+            return "app"
+        }, subscription: {
+            requests.append("subscription")
+            return "subscription"
+        })
+        #expect(found == first)
+        #expect(requests == [first])
+
+        requests = []
+        let fallback = try await priority.firstAvailable(app: {
+            requests.append("app")
+            return first == "app" ? nil : "app"
+        }, subscription: {
+            requests.append("subscription")
+            return first == "subscription" ? nil : "subscription"
+        })
+        #expect(fallback == second)
+        #expect(requests == [first, second])
+    }
+}
+
+@Test func danmakuPriorityStillRestoresAnExplicitlySelectedTrack() throws {
+    let root = temporaryRoot(); defer { try? FileManager.default.removeItem(at: root) }
+    let resolver = DanmakuResolver(cache: MediaCache(root: root))
+    let chain = DanmakuChain([resolver])
+    let context = serversContext()
+    let comment = try #require(CatalogDanmakuComment(time: 3, mode: 1, color: 0xffffff, text: "手动选择"))
+    resolver.cache(AutomaticDanmakuResult(comments: [comment], track: "测试剧", source: "Test", state: "loaded"), for: context)
+    #expect(chain.manualTrack(for: context) == nil)
+    resolver.cache(AutomaticDanmakuResult(comments: [comment], track: "测试剧", source: "Test", state: "loaded",
+                                         manuallySelected: true), for: context)
+    #expect(chain.manualTrack(for: context)?.comments == [comment])
+}
+
 @Test func aDanmakuServerIsAskedBeforeItIsAdded() async throws {
     let transport = ServersTransport()
     await transport.configure(refused: ["b.example"])

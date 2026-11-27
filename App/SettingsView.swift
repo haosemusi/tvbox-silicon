@@ -440,32 +440,6 @@ struct FormLink<Destination: View>: View {
     }
 }
 
-/// A row that opens a web page outside the app, with an arrow where other rows have a chevron.
-struct SettingsWebRow: View {
-    let symbol: String
-    var tint: Color = .gray
-    let title: String
-    var subtitle: String? = nil
-    let url: URL
-    @Environment(\.openURL) private var openURL
-    var body: some View {
-        Button { openURL(url) } label: {
-            HStack(spacing: 8) {
-                FormLabel(symbol: symbol, tint: tint, title: title, subtitle: subtitle).foregroundStyle(.primary)
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(Rectangle())
-        }
-        #if os(macOS)
-        .buttonStyle(.plain)
-        #else
-        // A button in a list draws its title in the tint; this one reads like the rows around it.
-        .tint(.primary)
-        #endif
-    }
-}
-
 extension View {
     /// A button that fills its row: tinted text on iPhone, a plain clickable row on the Mac, where a
     /// form would otherwise draw a push button around the whole label.
@@ -556,8 +530,6 @@ struct FormSettingsView: View {
     #endif
     #if os(iOS)
     @State private var addingSubscription = false
-    @State private var showsFeedback = false
-    @Environment(\.openURL) private var openURL
     @AppStorage(PhoneTabs.labelsKey) private var showsTabLabels = true
     @AppStorage(PhoneTabs.collapsesKey) private var collapsesTabBar = true
     #endif
@@ -614,40 +586,6 @@ struct FormSettingsView: View {
             ScrollViewReader { proxy in
             Form { Group {
                 heroSection
-
-            // Who is signed in: their feedback points, and Pro.
-            Section { AccountSettingsRow().settingsAnchor(.account) }
-
-            // Right under the app, so a problem or an idea is never more than one click away.
-            #if os(iOS)
-            // Two tiles side by side, so the way to the developer reads as a place, not two more rows.
-            Section {
-                HStack(spacing: 12) {
-                    Button { showsFeedback = true } label: {
-                        SettingsTile(symbol: "bubble.left.and.text.bubble.right.fill", tint: Brand.indigo, title: L10n.text("Send Feedback"),
-                                     subtitle: L10n.text("Report a problem or share an idea"))
-                    }
-                    Button { openURL(Support.telegram) } label: {
-                        SettingsTile(symbol: "paperplane.fill", tint: Brand.cyan, title: L10n.text("Telegram Group"),
-                                     subtitle: L10n.text("Chat with the developer and other users"), external: true)
-                    }
-                }
-                // Its own style per button, so each tile takes its own taps rather than the row's.
-                .buttonStyle(PressableStyle())
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-                .settingsAnchor(.feedback)
-            }
-            #else
-            Section {
-                SettingsLinkRow(symbol: "bubble.left.and.text.bubble.right.fill", tint: Brand.indigo, title: L10n.text("Send Feedback"),
-                                subtitle: L10n.text("Report a problem or share an idea")) { FeedbackView() }
-                    .settingsAnchor(.feedback)
-                SettingsWebRow(symbol: "paperplane.fill", tint: Brand.cyan, title: L10n.text("Telegram Group"),
-                               subtitle: L10n.text("Chat with the developer and other users"), url: Support.telegram)
-                    .settingsAnchor(.telegram)
-            }
-            #endif
 
             Section {
                 ForEach(store.subscriptions) { entry in
@@ -1019,8 +957,6 @@ struct FormSettingsView: View {
                 #endif
             }
 
-            if store.extrasUnlocked { ContributorsSection() }
-
             #if os(iOS)
             // As in the Settings app: one-line rows with their state on the right, and the notes under
             // each group instead of a second line and a small link inside the row.
@@ -1182,7 +1118,6 @@ struct FormSettingsView: View {
         }
         #if os(iOS)
         .sheet(isPresented: $addingSubscription) { AddSubscriptionSheet() }
-        .navigationDestination(isPresented: $showsFeedback) { FeedbackView() }
         #if DEBUG
         // `-qaAddSubscription 1` opens the sheet for screenshots.
         .onAppear { if UserDefaults.standard.bool(forKey: "qaAddSubscription") { addingSubscription = true } }
@@ -1190,7 +1125,6 @@ struct FormSettingsView: View {
         #endif
         // Refreshed whenever Settings reappears, so a sign-in on the account page shows here.
         .onAppear { bilibiliSummary = BilibiliAccount.load().summary; douyinSummary = DouyinAccount.load().summary; sourceSignIns = SourceSignIn.all.map { ($0, SourceAccount.load($0.id).summary) }; cloudSummary = CloudProvider.summary() }
-        .task(id: store.extrasUnlocked) { if store.extrasUnlocked { await ContributorList.shared.check() } }
     }
 
     @ViewBuilder private var heroSection: some View {
@@ -1290,9 +1224,6 @@ struct FormSettingsView: View {
 }
 
 private enum SettingsSearchTarget: Hashable, Sendable {
-    case account
-    case feedback
-    case telegram
     case subscription(String)
     case hiddenSources
     case hiddenLive
@@ -1351,10 +1282,6 @@ private enum SettingsSearchTarget: Hashable, Sendable {
         case .livePlugins: return "settings.livePlugins"
         case .profiles: return "settings.profiles"
         case .licenses: return "settings.end"
-        #if os(iOS)
-        // One row of two tiles on iPhone and iPad.
-        case .telegram: return Self.feedback.anchor
-        #endif
         default: return "settings.search \(self)"
         }
     }
@@ -1528,13 +1455,6 @@ private extension FormSettingsView {
         let secPicture = L10n.text("Picture")
         let secAdvanced = L10n.text("Advanced")
         let secAbout = L10n.text("About")
-
-        add(.account, title: L10n.text("Sign In"), section: secAccounts, subtitle: L10n.text("Feedback points and Pro codes"),
-            keywords: ["account", "pro", "points", "login", "账号", "登录", "积分", "会员"])
-        add(.feedback, title: L10n.text("Send Feedback"), section: secGeneral, subtitle: L10n.text("Report a problem or share an idea"),
-            keywords: ["feedback", "bug", "issue", "report", "反馈", "建议"])
-        add(.telegram, title: L10n.text("Telegram Group"), section: secGeneral, subtitle: L10n.text("Chat with the developer and other users"),
-            keywords: ["telegram", "tg", "group", "chat", "电报", "群组"])
 
         for entry in store.subscriptions {
             add(.subscription(entry.address), title: entry.title, section: secSubs, subtitle: store.subscriptionValue(entry),
@@ -1718,38 +1638,6 @@ private struct SettingsHeroGlow: View {
             RadialGradient(colors: [Brand.cyan.opacity(0.32), .clear], center: .top, startRadius: 0, endRadius: 230)
             RadialGradient(colors: [Brand.indigo.opacity(0.22), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 260)
         }
-    }
-}
-
-/// A tile at the top of Settings: a symbol on a grey disc and the way out in the corner, then the title and one line
-/// about it. Drawn in the rows' fill and corner, so it reads as part of the same form.
-private struct SettingsTile: View {
-    let symbol: String
-    let tint: Color
-    let title: String
-    let subtitle: String
-    var external = false
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(tint)
-                    .frame(width: 40, height: 40)
-                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
-                Spacer(minLength: 0)
-                Image(systemName: external ? "arrow.up.right" : "chevron.forward")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsStyle.rowFill, in: shape)
-        .contentShape(shape)
     }
 }
 
@@ -2638,12 +2526,6 @@ struct TVSettingsView: View {
             TVSettingsHero()
         } list: {
             if !updates.available.isEmpty { updateSection }
-            TVSettingsSection { AccountSettingsRow() }
-            // First in the list, beside the app: a problem or an idea is one press away.
-            TVSettingsSection {
-                TVSettingsLink(title: L10n.text("Send Feedback")) { FeedbackView() }
-                TVSettingsLink(title: L10n.text("Telegram Group")) { TelegramGroupView() }
-            }
             subscriptionSection
             // Each kind in its own section rather than mixed in with the subscriptions (#1261).
             if store.extrasUnlocked || !store.livePlugins.isEmpty {
@@ -2725,7 +2607,6 @@ struct TVSettingsView: View {
                 TVSettingsToggle(title: L10n.text("Look Up Titles on TMDB"), isOn: $looksUpTMDB)
             }
             if updates.available.isEmpty, Updates.channel != .none { updateSection }
-            if store.extrasUnlocked { ContributorsSection() }
             TVSettingsSection(title: L10n.text("About"),
                               footer: store.extrasUnlocked ? L10n.text("Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source.") : nil) {
                 TVSettingsLink(title: L10n.text("Open Source Licenses")) { LicensesView() }
@@ -2734,7 +2615,6 @@ struct TVSettingsView: View {
         .tabTitle(L10n.text("Settings"))
         // Refreshed whenever Settings reappears, so a sign-in on the account page shows here.
         .onAppear { bilibiliSummary = BilibiliAccount.load().summary; douyinSummary = DouyinAccount.load().summary; sourceSignIns = SourceSignIn.all.map { ($0, SourceAccount.load($0.id).summary) }; cloudSummary = CloudProvider.summary() }
-        .task(id: store.extrasUnlocked) { if store.extrasUnlocked { await ContributorList.shared.check() } }
     }
 
     private var playbackFooter: String {
@@ -3164,113 +3044,6 @@ private struct TVPlayURLPage: View {
                     catch { store.error = error.localizedDescription }
                 }
                 .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-    }
-}
-#endif
-
-// MARK: Contributors
-
-/// The last 30 days' contributors that Settings lists, kept between launches and asked for at most every six hours.
-@MainActor @Observable final class ContributorList {
-    static let shared = ContributorList()
-    /// At most this many rows; the list is ranked, so the rest have the fewest commits.
-    static let shown = 20
-    private(set) var people: [Contributor]
-    private var checking = false
-    private let defaults: UserDefaults
-    private static let interval: TimeInterval = 6 * 60 * 60
-    private enum Keys { static let people = "contributors.people", checked = "contributors.checked" }
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        people = defaults.data(forKey: Keys.people).flatMap { try? JSONDecoder().decode([Contributor].self, from: $0) } ?? []
-    }
-
-    /// A failed check keeps the last list and tries again the next time Settings opens.
-    func check() async {
-        guard !checking else { return }
-        if let checked = defaults.object(forKey: Keys.checked) as? Date, Date().timeIntervalSince(checked) < Self.interval { return }
-        checking = true
-        defer { checking = false }
-        // Its own task: Settings restarts its task when it unlocks, and that mustn't cancel the request halfway.
-        let fetch = Task { try await Contributors.fetch() }
-        do {
-            people = try await fetch.value.contributors
-            defaults.set(try? JSONEncoder().encode(people), forKey: Keys.people)
-            defaults.set(Date(), forKey: Keys.checked)
-        } catch {
-            Diagnostics.shared.record(.warning, "contributors", "Contributor list check failed: \(error.localizedDescription)")
-        }
-    }
-
-    static func commits(_ count: Int) -> String { count == 1 ? L10n.text("1 commit") : L10n.text("%lld commits", count) }
-}
-
-/// A contributor's GitHub picture in a circle, or their initial while it loads or when it can't.
-private struct ContributorAvatar: View {
-    let person: Contributor
-    let size: CGFloat
-    var body: some View {
-        AsyncImage(url: person.avatar(points: Int(size.rounded(.up)))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Text(person.login.prefix(1).uppercased()).font(.system(size: size * 0.45, weight: .semibold)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary)
-        }
-        .frame(width: size, height: size).clipShape(Circle())
-        .accessibilityHidden(true)
-    }
-}
-
-#if os(tvOS)
-/// Everyone with commits in the last 30 days, most first. Apple TV can't open their GitHub pages, so the rows only show them.
-struct ContributorsSection: View {
-    private var list: ContributorList { .shared }
-    var body: some View {
-        if !list.people.isEmpty {
-            TVSettingsSection(title: L10n.text("Contributors"), footer: L10n.text("Ranked by commits in the last 30 days.")) {
-                ForEach(list.people.prefix(ContributorList.shown)) { person in
-                    HStack(spacing: 18) {
-                        ContributorAvatar(person: person, size: 52)
-                        Text(person.login).font(.system(size: 29, weight: .medium)).lineLimit(1)
-                        Spacer(minLength: 32)
-                        Text(ContributorList.commits(person.commits)).font(.system(size: 27)).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    // The insets of a `glassRow()`, so these line up with the rows that can be selected.
-                    .padding(.horizontal, 28).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-}
-#else
-/// Everyone with commits in the last 30 days, most first; a row opens the person's GitHub page.
-struct ContributorsSection: View {
-    @Environment(\.openURL) private var openURL
-    private var list: ContributorList { .shared }
-    var body: some View {
-        if !list.people.isEmpty {
-            Section {
-                ForEach(list.people.prefix(ContributorList.shown)) { person in
-                    Button { if let profile = person.profile { openURL(profile) } } label: {
-                        HStack(spacing: 8) {
-                            Label { Text(person.login).lineLimit(1) } icon: { ContributorAvatar(person: person, size: FormMetrics.icon) }
-                                .foregroundStyle(.primary).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            Text(ContributorList.commits(person.commits)).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
-                    .tint(.primary)
-                    .formRowButton()
-                }
-            } header: {
-                Text(L10n.text("Contributors"))
-            } footer: {
-                Text(L10n.text("Ranked by commits in the last 30 days."))
             }
         }
     }

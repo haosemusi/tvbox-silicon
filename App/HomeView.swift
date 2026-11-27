@@ -11,13 +11,10 @@ struct HomeView: View {
     @FocusState private var primaryFocused: Bool
     #endif
     @AppStorage(HomeSection.continueWatching.key) private var showsContinueWatching = true
-    @AppStorage(HomeSection.pinnedSources.key) private var showsPinnedSources = true
     @AppStorage(HomeSection.recommendations.key) private var showsRecommendations = true
     @AppStorage(HomeSection.favorites.key) private var showsFavorites = true
-    @AppStorage(HomeSection.liveTV.key) private var showsLiveTV = true
-    @AppStorage(HomeSection.upNext.key) private var showsUpNext = true
     /// The first frame is only the section placeholders. The source row is built on the next turn, so the page can appear before that layout.
-    @State private var settled = false
+    private var settled: Bool { store.watchNow.settled }
 
     var body: some View {
         #if os(tvOS)
@@ -53,12 +50,9 @@ struct HomeView: View {
     private var shownSections: Set<HomeSection> {
         Set(HomeSection.allCases.filter { section in
             switch section {
-            case .upNext: showsUpNext
             case .continueWatching: showsContinueWatching
-            case .pinnedSources: showsPinnedSources
             case .recommendations: showsRecommendations
             case .favorites: showsFavorites
-            case .liveTV: showsLiveTV
             }
         })
     }
@@ -70,8 +64,8 @@ struct HomeView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     Group {
-                        if let config = store.subscription, !settled, showsPlaceholder(config) {
-                            placeholders(config)
+                        if store.subscription != nil, !settled, showsPlaceholder {
+                            placeholders
                         } else {
                             sections
                         }
@@ -79,6 +73,7 @@ struct HomeView: View {
                     .pageContainer()
                     .frame(width: proxy.size.width, alignment: .top)
                 }
+                .modifier(WatchNowRefresh(enabled: settled && showsRecommendations && store.subscription != nil))
                 #if DEBUG
                 .task { if let target = QALaunch.scrollTarget { try? await Task.sleep(for: .seconds(8)); reader.scrollTo(target, anchor: .bottom) } }
                 #endif
@@ -88,9 +83,10 @@ struct HomeView: View {
         .historyDetailsDestination()
         .task {
             // Yield so this navigation paints the placeholders before the source row and posters are laid out.
+            guard !settled else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            settled = true
+            store.watchNow.settled = true
         }
         #if os(tvOS)
         // The tab sidebar already names this page; a second heading just repeats it.
@@ -104,41 +100,36 @@ struct HomeView: View {
     }
 
     /// A section that will be on the page once it is built. Empty data is skipped so a placeholder does not appear and then vanish.
-    private func showsPlaceholder(_ config: Subscription) -> Bool {
-        (showsContinueWatching && !store.visibleHistory.isEmpty)
-            || (showsPinnedSources && !store.pinnedSources.isEmpty)
+    private var showsPlaceholder: Bool {
+        showsContinueWatching
             || showsRecommendations
             || (showsFavorites && !store.favorites.items.isEmpty)
-            || (showsLiveTV && !store.liveSources.isEmpty)
     }
 
     @ViewBuilder private var sections: some View {
         let history = showsContinueWatching ? store.visibleHistory : []
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-            if !history.isEmpty { continueWatching(history) }
             if let config = store.subscription {
-                if showsPinnedSources, store.orderedSites(config).contains(where: { store.pinnedSources.contains($0, origin: config.origin) }) {
-                    pinnedSources(config)
+                if showsRecommendations || showsContinueWatching {
+                    RecommendationsView(config: config, showsContinueWatching: showsContinueWatching, showsRecommendations: showsRecommendations)
                 }
-                if showsRecommendations { RecommendationsView(config: config) }
                 if showsFavorites, !store.favorites.items.isEmpty { favorites }
-                if showsLiveTV, !store.liveSources.isEmpty { playlists(config).id("live") }
-                if !(showsContinueWatching || showsPinnedSources || showsRecommendations || showsFavorites || showsLiveTV) { allHidden }
+                if shownSections.isEmpty { allHidden }
             } else {
+                if !history.isEmpty {
+                    VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+                        SectionHeader(title: L10n.text("Continue Watching"))
+                        ContinueWatchingGrid(entries: Array(history.prefix(12)))
+                    }
+                }
                 welcome
             }
         }
     }
 
-    private func placeholders(_ config: Subscription) -> some View {
+    private var placeholders: some View {
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-            if showsContinueWatching, !store.visibleHistory.isEmpty {
-                loadingSection(HomeSection.continueWatching.title, action: { openSection(.history) }) { cardRow }
-            }
-            if showsPinnedSources, !store.pinnedSources.isEmpty {
-                loadingSection(HomeSection.pinnedSources.title, action: { openSection(.sites) }) { cardRow }
-            }
-            if showsRecommendations {
+            if showsRecommendations || showsContinueWatching {
                 VStack(alignment: .leading, spacing: 16) {
                     ChipSkeletonRow()
                     PosterSkeletonGrid()
@@ -148,9 +139,6 @@ struct HomeView: View {
             }
             if showsFavorites, !store.favorites.items.isEmpty {
                 loadingSection(HomeSection.favorites.title, action: { openSection(.favorites) }) { cardRow }
-            }
-            if showsLiveTV, !store.liveSources.isEmpty {
-                loadingSection(HomeSection.liveTV.title, action: { openSection(.live) }) { ChannelSkeletonGrid(count: 3) }
             }
         }
     }
@@ -280,30 +268,6 @@ struct HomeView: View {
             .padding(.top, 20)
     }
 
-    private func pinnedSources(_ config: Subscription) -> some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            SectionHeader(title: L10n.text("Pinned Sources")) { openSection(.sites) }
-            LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
-                ForEach(store.orderedSites(config).filter { store.pinnedSources.contains($0, origin: config.origin) }) { site in
-                    RouteLink { SiteView(site: site, origin: config.origin, jarURL: config.spiderURL) } label: { SiteCard(site: site, marksPinned: false) }
-                        .tileButton().contextMenu { PinSourceButton(site: site, origin: config.origin) }
-                        .accessibilityIdentifier("home.pinned." + site.key)
-                }
-            }
-        }.accessibilityIdentifier("home.pinnedSources")
-    }
-
-    private func continueWatching(_ entries: [PlaybackHistoryEntry]) -> some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            SectionHeader(title: L10n.text("Continue Watching")) { openSection(.history) }
-            ChipRow {
-                HStack(spacing: Layout.cardSpacing) {
-                    ForEach(entries.prefix(12)) { HistoryCard(entry: $0) }
-                }.padding(.vertical, 6)
-            }
-        }
-    }
-
     private var favorites: some View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             SectionHeader(title: L10n.text("Favorites")) { openSection(.favorites) }
@@ -316,15 +280,69 @@ struct HomeView: View {
             }
         }
     }
+}
 
-    private func playlists(_ config: Subscription) -> some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            SectionHeader(title: L10n.text("Live TV")) { openSection(.live) }
-            // Every platform, then one row of playlists.
-            LiveSourceGrid(sources: store.liveSources.filter(\.isBuiltIn) + store.liveSources.filter { !$0.isBuiltIn }.prefix(3), titled: false)
+struct WatchNowRefresh: ViewModifier {
+    @Environment(Store.self) private var store
+    let enabled: Bool
+    #if os(macOS)
+    @State private var pulledPastThreshold = false
+    #endif
+
+    func body(content: Content) -> some View {
+        if enabled {
+            #if os(macOS)
+            content
+                .scrollBounceBehavior(.always, axes: .vertical)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top < -64
+                } action: { _, pulled in
+                    if pulled { pulledPastThreshold = true }
+                }
+                .onScrollPhaseChange { previous, phase, context in
+                    if phase == .interacting {
+                        let geometry = context.geometry
+                        pulledPastThreshold = geometry.contentOffset.y + geometry.contentInsets.top < -64
+                    }
+                    if previous == .interacting, pulledPastThreshold {
+                        pulledPastThreshold = false
+                        Task { await refresh() }
+                    }
+                }
+            #else
+            content
+                #if os(iOS)
+                .scrollBounceBehavior(.always, axes: .vertical)
+                #endif
+                .refreshable { await refresh() }
+            #endif
+        } else {
+            content
         }
     }
 
+    private func refresh() async {
+        await store.watchNow.refresh(model: store.recommendationModel)
+    }
+}
+
+struct ContinueWatchingGrid: View {
+    let entries: [PlaybackHistoryEntry]
+    private var openSection = SectionOpener()
+
+    var body: some View {
+        if entries.isEmpty {
+            EmptyResults(symbol: AppSection.history.icon, title: L10n.text("No Playback History Yet"),
+                         message: L10n.text("Videos you watch appear here, ready to pick up where you left off."))
+        } else {
+            LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+                ForEach(entries) { HistoryCard(entry: $0) }
+            }
+            .tvFocusSection()
+            Button(L10n.text("Playback History"), systemImage: AppSection.history.icon) { openSection(.history) }
+                .controlButton()
+        }
+    }
 }
 
 #if os(tvOS)
@@ -610,7 +628,7 @@ private enum PosterSurface {
 
 /// A section of Watch Now that Settings can hide. Each one shows until it is switched off.
 enum HomeSection: String, CaseIterable, Identifiable {
-    case upNext, continueWatching, pinnedSources, recommendations, favorites, liveTV
+    case continueWatching, recommendations, favorites
     var id: String { rawValue }
     /// The sections Watch Now has.
     static var available: [HomeSection] { allCases }
@@ -618,32 +636,23 @@ enum HomeSection: String, CaseIterable, Identifiable {
     var key: String { "homeShows." + rawValue }
     var title: String {
         switch self {
-        case .upNext: L10n.text("Up Next")
         case .continueWatching: L10n.text("Continue Watching")
-        case .pinnedSources: L10n.text("Pinned Sources")
-        case .recommendations: L10n.text("Recommendations")
+        case .recommendations: AppSection.sites.title
         case .favorites: L10n.text("Favorites")
-        case .liveTV: L10n.text("Live TV")
         }
     }
     var symbol: String {
         switch self {
-        case .upNext: "play.circle.fill"
         case .continueWatching: AppSection.history.icon
-        case .pinnedSources: "pin.fill"
         case .recommendations: "sparkles"
         case .favorites: AppSection.favorites.icon
-        case .liveTV: AppSection.live.icon
         }
     }
     var tint: Color {
         switch self {
-        case .upNext: Brand.cyan
         case .continueWatching: Brand.amber
-        case .pinnedSources: .purple
         case .recommendations: .orange
         case .favorites: Brand.rose
-        case .liveTV: .red
         }
     }
 }

@@ -37,11 +37,35 @@ public enum DanmakuProvider: String, CaseIterable, Sendable {
     }
 }
 
+public enum DanmakuPriority: String, CaseIterable, Sendable {
+    case subscriptionFirst, appFirst
+
+    public var title: String {
+        switch self {
+        case .subscriptionFirst: L10n.text("Subscription First")
+        case .appFirst: L10n.text("App First")
+        }
+    }
+
+    public func firstAvailable<Track>(app: () async throws -> Track?,
+                                      subscription: () async throws -> Track?,
+                                      isolation: isolated (any Actor)? = #isolation) async throws -> Track? {
+        let first = self == .appFirst ? try await app() : try await subscription()
+        if let first { return first }
+        try Task.checkCancellation()
+        return self == .appFirst ? try await subscription() : try await app()
+    }
+}
+
 /// Preferences shared by automatic matching and manual selection. No playback credentials belong here.
 public enum DanmakuService {
     public static let serverKey = "danmakuServer"
     public static let automaticKey = "danmakuAutoMatch"
     public static let preferredSourceKey = "danmakuPreferredSource"
+    public static let priorityKey = "danmakuPriority"
+    public static var priorityNote: String {
+        L10n.text("If the first choice has no comments, the app tries the other.")
+    }
     /// With the official server: whether iQIYI and Tencent Video episode pages are looked up and sent to dmku.
     public static let officialLookupKey = "danmakuOfficialLookup"
     public static var officialLookupNote: String {
@@ -102,6 +126,12 @@ public enum DanmakuService {
     static func canonical(_ address: String) -> String? { try? CatalogDanmakuClient(address: address).server.absoluteString }
     public static func preferredSource(defaults: UserDefaults = .standard) -> DanmakuProvider {
         DanmakuProvider(rawValue: defaults.string(forKey: preferredSourceKey) ?? "") ?? .automatic
+    }
+    public static func priority(defaults: UserDefaults = .standard) -> DanmakuPriority {
+        if let saved = defaults.string(forKey: priorityKey).flatMap(DanmakuPriority.init(rawValue:)) { return saved }
+        // Keep the previous order until the viewer picks one: an explicit server or platform used to win.
+        return isCustomServer(servers(defaults: defaults)[0]) || preferredSource(defaults: defaults) != .automatic
+            ? .appFirst : .subscriptionFirst
     }
     public static func save(server: String, preferredSource: DanmakuProvider, automatic: Bool,
                             defaults: UserDefaults = .standard) throws {

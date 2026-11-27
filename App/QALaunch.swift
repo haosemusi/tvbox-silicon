@@ -32,7 +32,7 @@ enum QALaunch {
         }
     }
     static var page: String? { UserDefaults.standard.string(forKey: "qaPage") }
-    /// `-qaScroll live` scrolls Watch Now to that section once recommendations have loaded.
+    /// `-qaScroll` scrolls Watch Now to the requested row once recommendations have loaded.
     static var scrollTarget: String? { UserDefaults.standard.string(forKey: "qaScroll") }
 
     #if os(macOS)

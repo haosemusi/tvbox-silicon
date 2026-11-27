@@ -18,7 +18,19 @@ import Observation
     public var isEmpty: Bool { keys.isEmpty }
     public func toggle(_ site: Site, origin: URL) {
         let key = key(site, origin: origin)
-        if keys.contains(key) { keys.removeAll { $0 == key } } else { keys.append(key) }
+        if keys.contains(key) { save(keys.filter { $0 != key }) } else { save(keys + [key]) }
+    }
+
+    /// Adds a selection in order, keeping any pins already saved.
+    public func pin(_ sites: [Site], origin: URL) {
+        var known = Set(keys)
+        let added = sites.map { key($0, origin: origin) }.filter { known.insert($0).inserted }
+        guard !added.isEmpty else { return }
+        save(keys + added)
+    }
+
+    private func save(_ next: [String]) {
+        keys = next
         defaults.set(keys, forKey: "pinnedSources.v1")
         revision += 1
         onChange?()
@@ -28,10 +40,7 @@ import Observation
     public func moveOrigin(from old: URL, to new: URL) {
         let next = EpisodeSkipSettings.rescope(keys, from: old, to: new)
         guard next != keys else { return }
-        keys = next
-        defaults.set(keys, forKey: "pinnedSources.v1")
-        revision += 1
-        onChange?()
+        save(next)
     }
 
     /// The saved keys, in order, as iCloud sync compares them.

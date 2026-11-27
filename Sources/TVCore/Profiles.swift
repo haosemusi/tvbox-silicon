@@ -38,11 +38,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
 
     public init(defaults: UserDefaults = .standard, root: URL? = nil, suitePrefix: String = "com.tvbox.yingxia.profile.") {
         self.defaults = defaults; self.suitePrefix = suitePrefix
-        #if os(tvOS)
-        self.root = root ?? URL.cachesDirectory.appending(path: "Profiles", directoryHint: .isDirectory)
-        #else
-        self.root = root ?? URL.applicationSupportDirectory.appending(path: "Profiles", directoryHint: .isDirectory)
-        #endif
+        self.root = root ?? AppLibraryStorage.libraryDirectory.appending(path: "Profiles", directoryHint: .isDirectory)
         let saved = defaults.data(forKey: Self.listKey).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
         var seen = Set<String>()
         let others = saved.filter { !$0.isMain && !$0.id.isEmpty && seen.insert($0.id).inserted }

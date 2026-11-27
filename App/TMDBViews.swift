@@ -759,11 +759,14 @@ struct TMDBBanner<Actions: View>: View {
     let backdrop: URL
     /// The words of the source's title outside TMDB's name, such as 第二季.
     let unmatched: String
+    var source: VideoSourceLink? = nil
     @ViewBuilder let actions: Actions
     @State private var logoAspect: CGFloat?
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
+            let inset = TMDBBannerMetrics.inset
+            let controlsWidth = width < 600 ? width : min(width * 0.62, TMDBBannerMetrics.textWidth)
             ZStack(alignment: .bottomLeading) {
                 Color(white: 0.12)
                 TMDBArtwork(url: backdrop, maxPixels: TMDBBannerMetrics.backdropPixels).frame(width: width, height: proxy.size.height).clipped()
@@ -773,16 +776,18 @@ struct TMDBBanner<Actions: View>: View {
                                startPoint: .leading, endPoint: .trailing)
                 VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                     title(width: width)
-                    let facts = [details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !facts.isEmpty { Text(facts).font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85)).lineLimit(2) }
-                    if !details.tagline.isEmpty {
-                        Text(details.tagline).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
+                        let facts = [details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · ")
+                        VideoSourceFacts(facts: facts, source: source)
+                            .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
+                        if !details.tagline.isEmpty {
+                            Text(details.tagline).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                        }
+                        actions.padding(.top, 6)
                     }
-                    actions.padding(.top, 6)
+                    .frame(maxWidth: max(0, controlsWidth - 2 * inset), alignment: .leading)
                 }
-                .padding(TMDBBannerMetrics.inset)
-                // A narrow banner (an iPad's side-by-side window) gives the title its whole width.
-                .frame(maxWidth: width < 600 ? width : min(width * 0.62, TMDBBannerMetrics.textWidth), alignment: .leading)
+                .padding(inset)
             }
         }
         .foregroundStyle(.white).environment(\.colorScheme, .dark)
@@ -793,11 +798,14 @@ struct TMDBBanner<Actions: View>: View {
         if let logo = details.logo {
             // The name until the logo is in, and instead of one that fails.
             let size = logoSize(width)
-            TMDBArtwork(url: logo, maxPixels: 1000, fill: false, aspect: $logoAspect)
-                .frame(width: logoAspect == nil ? nil : size.width, height: logoAspect == nil ? nil : size.height, alignment: .leading)
-                .overlay(alignment: .leading) { if logoAspect == nil { nameText } }
-                .shadow(color: .black.opacity(0.35), radius: 10)
-                .accessibilityLabel(details.name)
+            ZStack(alignment: .leading) {
+                TMDBArtwork(url: logo, maxPixels: 1000, fill: false, aspect: $logoAspect)
+                    .frame(width: logoAspect == nil ? 0 : size.width, height: logoAspect == nil ? 0 : size.height, alignment: .leading)
+                    .shadow(color: .black.opacity(0.35), radius: 10)
+                    .accessibilityLabel(details.name)
+                    .accessibilityHidden(logoAspect == nil)
+                if logoAspect == nil { nameText }
+            }
         } else {
             nameText
         }
@@ -812,6 +820,7 @@ struct TMDBBanner<Actions: View>: View {
 
     private var nameText: some View {
         Text(details.name).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .shadow(color: .black.opacity(0.4), radius: 8)
     }
 }
@@ -838,6 +847,7 @@ struct PosterBanner<Actions: View>: View {
     var headers: [String: String] = [:]
     let title: String
     let subtitle: String
+    var source: VideoSourceLink? = nil
     /// The cover's width over height once it loads; landscape covers are common (Bilibili, short dramas).
     @Binding var aspect: CGFloat?
     @ViewBuilder let actions: Actions
@@ -864,9 +874,8 @@ struct PosterBanner<Actions: View>: View {
                 VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                     Text(title).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
                         .shadow(color: .black.opacity(0.4), radius: 8)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
-                    }
+                    VideoSourceFacts(facts: subtitle, source: source)
+                        .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
                     actions.padding(.top, 6)
                 }
                 .padding(inset)

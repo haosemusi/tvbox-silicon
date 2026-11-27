@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parent.parent
 with tempfile.TemporaryDirectory(prefix='history-regression-') as temp:
     folder = Path(temp)
     files = []
-    for name in ['PlaybackHistory.swift', 'PlaybackHistoryPersistence.swift']:
+    for name in ['AppLibraryStorage.swift', 'PlaybackHistory.swift', 'PlaybackHistoryPersistence.swift']:
         source = root / 'Sources/TVCore' / name
         if not source.exists():
             continue

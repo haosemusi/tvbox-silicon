@@ -20,7 +20,8 @@ import UniformTypeIdentifiers
         didSet {
             guard automatic != oldValue, !synchronizingPreferences else { return }
             UserDefaults.standard.set(automatic, forKey: DanmakuService.automaticKey)
-            if automatic { resumeAutomatic() } else { cancelAutomatic() }
+            if automatic || (nativeURL != nil && comments.isEmpty && nativeComments.isEmpty) { resumeAutomatic() }
+            else { cancelAutomatic() }
         }
     }
     /// Applies to every track, Bilibili's own and live rooms included; the player's danmaku menu sets it too.
@@ -34,7 +35,8 @@ import UniformTypeIdentifiers
     private var automaticTask: Task<Void, Never>?
     private var prefetchTask: Task<Void, Never>?
     private var automaticContext: PlaybackHistoryContext?
-    private var usesSourceComments = false
+    private var nativeURL: URL?
+    private var nativeComments: [Danmaku] = []
     private var allowsAutomatic = true
     private var manuallySelected = false
     private var selectedOverridesSource = false
@@ -47,6 +49,7 @@ import UniformTypeIdentifiers
     private(set) var source = ""
     private(set) var fromCache = false
     var context: PlaybackHistoryContext? { automaticContext }
+    var commentCount: Int { comments.isEmpty ? nativeComments.count : comments.count }
     /// Native source comments remain the default; an explicit service/platform or manual track takes priority.
     var overridesSourceComments: Bool { !comments.isEmpty && (manuallySelected || selectedOverridesSource) }
 
@@ -56,13 +59,14 @@ import UniformTypeIdentifiers
         var server: String { servers[0] }
         let preferredSource: DanmakuProvider
         let automatic: Bool
+        let priority: DanmakuPriority
         let dmkuServer: String
         let officialLookup: Bool
-        var overridesSource: Bool { DanmakuService.isCustomServer(server) || preferredSource != .automatic }
         static func load() -> Self {
             let defaults = UserDefaults.standard
             return Self(servers: DanmakuService.servers(), preferredSource: DanmakuService.preferredSource(),
                         automatic: defaults.object(forKey: DanmakuService.automaticKey) == nil || defaults.bool(forKey: DanmakuService.automaticKey),
+                        priority: DanmakuService.priority(defaults: defaults),
                         dmkuServer: defaults.string(forKey: "danmakuDmkuServer") ?? "https://dmku.hls.one/",
                         officialLookup: defaults.object(forKey: DanmakuService.officialLookupKey) == nil || defaults.bool(forKey: DanmakuService.officialLookupKey))
         }
@@ -112,7 +116,8 @@ import UniformTypeIdentifiers
         synchronizingPreferences = false
         let serviceChanged = updated.servers != previous.servers || updated.preferredSource != previous.preferredSource
             || updated.dmkuServer != previous.dmkuServer || updated.officialLookup != previous.officialLookup
-        if serviceChanged || (retry && automatic) {
+        let priorityChanged = updated.priority != previous.priority
+        if serviceChanged || (retry && automatic) || (priorityChanged && !manuallySelected) {
             cancelAutomatic()
             if retry, let context = automaticContext {
                 let chain = updated.chain()
@@ -123,6 +128,7 @@ import UniformTypeIdentifiers
             // Only when one was just switched off: any other key changing (a display setting, a system write) must
             // not cancel an episode being loaded by hand while matching is off, or reset its state to idle.
             cancelAutomatic()
+            if enabled, nativeURL != nil, comments.isEmpty, nativeComments.isEmpty { resumeAutomatic() }
         } else if (!wasEnabled || !previous.automatic) && comments.isEmpty {
             resumeAutomatic()
         }
@@ -132,6 +138,7 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var rendered: [Danmaku] = []
     var renderedRevision: String { "\(revision):\(offset)" }
     var renderedComments: [Danmaku] {
+        if comments.isEmpty { return nativeComments }
         let key = renderedRevision
         if renderedKey != key {
             renderedKey = key
@@ -144,34 +151,38 @@ import UniformTypeIdentifiers
         return rendered
     }
 
-    func startAutomatic(_ context: PlaybackHistoryContext?, usesSourceComments: Bool = false, allowsAutomatic: Bool = true) {
+    func startAutomatic(_ context: PlaybackHistoryContext?, nativeURL: URL? = nil, allowsAutomatic: Bool = true) {
         cancelAutomatic()
         automaticContext = context
-        self.usesSourceComments = usesSourceComments
+        self.nativeURL = nativeURL
         self.allowsAutomatic = allowsAutomatic
         // Resolve using preferences now, including when an episode starts after Settings was changed.
         let settings = Preferences.load()
         preferences = settings
         synchronizingPreferences = true; automatic = settings.automatic; synchronizingPreferences = false
-        guard let context, enabled, allowsAutomatic, comments.isEmpty else { return }
-        // A show matched by hand keeps that match for its next episodes, with automatic matching off or over the
-        // source's own comments too; then only the pick is followed and nothing is searched. Before, only the episode
-        // picked had comments (#963).
-        let searches = automatic && (!usesSourceComments || settings.overridesSource)
-        let chain = settings.chain()
-        guard searches || chain.hasPick(for: context) else { return }
+        guard enabled, comments.isEmpty, context != nil || nativeURL != nil else { return }
         currentResolver = nil
         let active = generation
         automaticState = "searching"
         automaticTask = Task { [weak self] in
             do {
-                let result = try await chain.resolve(context, first: settings.overridesSource ? nil : CatPawDanmaku.comments, savedOnly: !searches)
+                let result = try await Self.findTrack(allowsAutomatic ? context : nil, nativeURL: nativeURL, settings: settings)
                 try Task.checkCancellation()
-                guard let self, self.generation == active, self.enabled, self.automatic || !searches, Preferences.load() == settings else { return }
-                self.comments = result.comments
-                self.track = result.track; self.source = result.source; self.fromCache = result.cached
-                self.manuallySelected = !searches; self.selectedOverridesSource = settings.overridesSource
-                self.offset = 0; self.revision = UUID(); self.automaticState = result.state
+                guard let self, self.generation == active, self.enabled, Preferences.load() == settings else { return }
+                self.nativeComments = []
+                switch result {
+                case .catalog(let result, let picked):
+                    self.comments = result.comments
+                    self.track = result.track; self.source = result.source; self.fromCache = result.cached
+                    self.manuallySelected = picked; self.selectedOverridesSource = settings.priority == .appFirst
+                    self.automaticState = result.state
+                case .native(let comments):
+                    self.nativeComments = comments
+                    self.automaticState = "loaded"
+                case nil:
+                    self.automaticState = "idle"
+                }
+                self.offset = 0; self.revision = UUID()
                 self.automaticTask = nil
             } catch {
                 guard let self, self.generation == active else { return }
@@ -182,8 +193,42 @@ import UniformTypeIdentifiers
         }
     }
 
+    private enum Track {
+        case catalog(AutomaticDanmakuResult, picked: Bool)
+        case native([Danmaku])
+    }
+
+    private static func findTrack(_ context: PlaybackHistoryContext?, nativeURL: URL?, settings: Preferences,
+                                  ticket: MediaCache.Ticket? = nil) async throws -> Track? {
+        let ticket = ticket ?? MediaCache.shared.ticket()
+        let chain = settings.chain()
+        if let context, let track = chain.manualTrack(for: context) { return .catalog(track, picked: true) }
+        // A deliberate per-show pick wins on later episodes, including with automatic matching off.
+        if let context, chain.hasPick(for: context) {
+            let picked = try await chain.resolve(context, ticket: ticket, savedOnly: true)
+            if !picked.comments.isEmpty { return .catalog(picked, picked: true) }
+        }
+        var empty: AutomaticDanmakuResult?
+        let track: Track? = try await settings.priority.firstAvailable(app: {
+            guard settings.automatic, let context else { return nil }
+            let result = try await chain.resolve(context, ticket: ticket)
+            if !result.comments.isEmpty { return .catalog(result, picked: false) }
+            empty = result
+            return nil
+        }, subscription: {
+            if let nativeURL, let comments = await DanmakuSource.comments(for: nativeURL), !comments.isEmpty {
+                return .native(comments)
+            }
+            try Task.checkCancellation()
+            guard settings.automatic, let context,
+                  let result = try await CatPawDanmaku.cachedComments(for: context, ticket: ticket) else { return nil }
+            return .catalog(result, picked: false)
+        })
+        return track ?? empty.map { .catalog($0, picked: false) }
+    }
+
     private func resumeAutomatic() {
-        startAutomatic(automaticContext, usesSourceComments: usesSourceComments, allowsAutomatic: allowsAutomatic)
+        startAutomatic(automaticContext, nativeURL: nativeURL, allowsAutomatic: allowsAutomatic)
     }
     private func cancelAutomatic() {
         generation = UUID(); automaticTask?.cancel(); automaticTask = nil; prefetchTask?.cancel(); prefetchTask = nil; automaticState = "idle"
@@ -192,22 +237,21 @@ import UniformTypeIdentifiers
     func prefetch(_ context: PlaybackHistoryContext?) {
         prefetchTask?.cancel()
         let settings = Preferences.load()
-        guard let context, settings.automatic, enabled, allowsAutomatic,
-              !usesSourceComments || settings.overridesSource else { return }
+        guard let context, settings.automatic, enabled, allowsAutomatic else { return }
         let active = generation, ticket = MediaCache.shared.ticket()
-        let automaticTask = automaticTask, chain = settings.chain()
+        let automaticTask = automaticTask
         prefetchTask = Task { [weak self] in
             await automaticTask?.value
             guard !Task.isCancelled, self?.generation == active, self?.comments.isEmpty == false else { return }
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, self?.generation == active, Preferences.load() == settings else { return }
-            _ = try? await chain.resolve(context, ticket: ticket, first: settings.overridesSource ? nil : CatPawDanmaku.comments)
+            _ = try? await Self.findTrack(context, nativeURL: nil, settings: settings, ticket: ticket)
         }
     }
 
     func retryAutomatic() {
         let chain = Preferences.load().chain()
-        if let context = automaticContext { chain.forget(context) }
+        if let context = automaticContext { chain.forget(context); CatPawDanmaku.forget(context) }
         chain.forgetUnreachableServers()
         cancelAutomatic(); resetComments(); resumeAutomatic()
     }
@@ -269,17 +313,20 @@ import UniformTypeIdentifiers
 
     func clear(keepingContext: Bool = false) {
         cancelAutomatic()
+        let native = keepingContext ? nativeComments : []
         if keepingContext, let context = automaticContext {
             // Cleared by hand: the show's next episodes no longer follow the pick either, on any server.
             let chain = Preferences.load().chain()
             chain.forget(context); chain.forgetPick(context)
+            CatPawDanmaku.forget(context)
             currentResolver?.forget(context); currentResolver?.forgetPick(context)
         }
-        if !keepingContext { automaticContext = nil; usesSourceComments = false; allowsAutomatic = true }
+        if !keepingContext { automaticContext = nil; nativeURL = nil; allowsAutomatic = true }
         resetComments()
+        nativeComments = native
     }
     private func resetComments() {
-        comments = []; track = ""; source = ""; fromCache = false; offset = 0; revision = UUID()
+        comments = []; nativeComments = []; track = ""; source = ""; fromCache = false; offset = 0; revision = UUID()
         manuallySelected = false; selectedOverridesSource = false; currentResolver = nil
     }
 
@@ -298,7 +345,7 @@ import UniformTypeIdentifiers
     }
     private func cacheCurrent(resolver: DanmakuResolver, ticket: MediaCache.Ticket? = nil) {
         guard let context = automaticContext, !comments.isEmpty else { return }
-        resolver.cache(AutomaticDanmakuResult(comments: comments, track: track, source: source, state: "loaded"),
+        resolver.cache(AutomaticDanmakuResult(comments: comments, track: track, source: source, state: "loaded", manuallySelected: true),
                        for: context, ticket: ticket ?? MediaCache.shared.ticket())
     }
 }
@@ -466,7 +513,7 @@ struct CatalogDanmakuSettingsView: View {
     private var status: String {
         switch model.automaticState {
         case "searching": L10n.text("Finding matching danmaku…")
-        case "loaded": L10n.text("Loaded %lld comments", model.comments.count)
+        case "loaded": L10n.text("Loaded %lld comments", model.commentCount)
         case "unmatched": L10n.text("No matching episode has comments.")
         case "unavailable": L10n.text("Danmaku services are temporarily unavailable. Video playback is unaffected.")
         default: L10n.text("Automatic matching is idle.")
