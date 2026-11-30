@@ -53,9 +53,10 @@ struct LivePlatformView: View {
         .liveSearchable(fixedArea == nil && searchable, text: $query, prompt: L10n.text("Search %@", platform.name))
         .screenTitle(fixedArea?.name ?? platform.name)
         .onAppear { searchable = platform.searchable }
-        #if !os(tvOS)
+        #if os(macOS)
         .toolbar { Button { reload() } label: { Image(systemName: "arrow.clockwise") }.disabled(loader != nil).accessibilityLabel(L10n.text("Refresh")) }
         #endif
+        .refreshable { await refresh() }
         .task {
             if query.isEmpty, !initialQuery.isEmpty { query = initialQuery }
             if groups.isEmpty, area == nil, !exhausted, error == nil { reload() }
@@ -240,6 +241,16 @@ struct LivePlatformView: View {
                 Diagnostics.shared.failure("live", "\(platform.id) areas", error)
                 await show(error); loader = nil
             }
+        }
+    }
+
+    /// Pulling the page down reloads everything, and keeps the spinner up until the area's first page arrives.
+    private func refresh() async {
+        reload()
+        for _ in 0..<3 {
+            guard let task = loader else { return }
+            await task.value
+            if loader == nil { return }
         }
     }
 
@@ -596,7 +607,7 @@ struct LiveSearchResults: View {
     }
 }
 
-/// A live room: its 16:9 cover with a live badge and the audience, then the title and the streamer.
+/// A live room: its 16:9 cover with the audience, then the title and the streamer.
 struct LiveRoomCard: View {
     @Environment(Store.self) private var store
     let room: LiveRoom
@@ -621,14 +632,6 @@ struct LiveRoomCard: View {
                 Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }
                     .posterClip(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .coverOverlay(alignment: .topLeading) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "dot.radiowaves.left.and.right").font(.caption2.weight(.bold))
-                            Text(L10n.text("LIVE")).font(.caption2.weight(.bold))
-                        }
-                        .foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(Brand.rose, in: Capsule()).padding(8)
-                    }
                     .coverOverlay(alignment: .bottomTrailing) {
                         if room.online > 0 {
                             Label(room.online.formatted(.number.notation(.compactName)), systemImage: "person.2.fill")

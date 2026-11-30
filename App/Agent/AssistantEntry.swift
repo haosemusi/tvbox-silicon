@@ -30,14 +30,17 @@ private struct AssistantEntry: ViewModifier {
             .onDisappear { assistant.entryPages.remove(section) }
             #if os(tvOS)
             .overlay(alignment: .top) {
-                // Discover draws its own, beside its search button.
-                if enabled, section == .home {
+                // Discover draws its own, beside its search button. Watch Now keeps its history shortcut here too.
+                if section == .home {
                     VStack {
-                        AssistantTVButton()
-                            .padding(.trailing, 50)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .focusSection()
-                            .padding(.top, 50)
+                        HStack(spacing: 24) {
+                            AssistantTVButton()
+                            WatchNowHistoryButton().glassPill()
+                        }
+                        .padding(.trailing, 50)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .focusSection()
+                        .padding(.top, 50)
                         Spacer(minLength: 0)
                     }
                     .ignoresSafeArea()

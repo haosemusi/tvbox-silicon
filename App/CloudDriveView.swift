@@ -22,7 +22,8 @@ struct CloudDriveView: View {
                 ForEach(CloudProvider.shown(store)) { provider in
                     let signedIn = provider.isSignedIn(accounts)
                     SettingsRow(symbol: provider.symbol, tint: provider.tint, title: provider.name,
-                                subtitle: L10n.text(signedIn ? "Signed In" : "Not Signed In")) {
+                                subtitle: L10n.text(signedIn ? "Signed In" : "Not Signed In"),
+                                action: signedIn ? { copy(provider) } : nil) {
                         if signedIn {
                             Button(L10n.text("Sign Out")) {
                                 provider.clear(&accounts)
@@ -79,6 +80,11 @@ struct CloudDriveView: View {
                 error = nil
             }
         }
+    }
+    private func copy(_ provider: CloudProvider) {
+        guard copyCloudCredential(provider, from: accounts) else { return }
+        notice = L10n.text("Copied to the clipboard.")
+        error = nil
     }
     private func save() {
         saving = true; notice = nil; error = nil
@@ -337,6 +343,7 @@ struct CloudDriveView: View {
     @Environment(Store.self) private var store
     @State private var accounts = CloudDriveAccounts()
     @State private var login: CloudProvider?
+    @State private var notice: String?
     @State private var error: String?
     var body: some View {
         SettingsPage(title: L10n.text("Cloud Drive Accounts"), symbol: "externaldrive") {
@@ -344,7 +351,8 @@ struct CloudDriveView: View {
                 ForEach(CloudProvider.shown(store)) { provider in
                     let signedIn = provider.isSignedIn(accounts)
                     SettingsRow(symbol: provider.symbol, tint: provider.tint, title: provider.name,
-                                subtitle: L10n.text(signedIn ? "Signed In" : "Not Signed In")) {
+                                subtitle: L10n.text(signedIn ? "Signed In" : "Not Signed In"),
+                                action: signedIn && copiesCredentials ? { copy(provider) } : nil) {
                         if signedIn {
                             Button(L10n.text("Sign Out")) { signOut(provider) }.settingsButton()
                         } else {
@@ -353,6 +361,7 @@ struct CloudDriveView: View {
                     }
                 }
             }
+            if let notice { Label(notice, systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.green) }
             if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Brand.rose) }
         }
         .task { reload() }
@@ -388,6 +397,18 @@ struct CloudDriveView: View {
         store.extrasUnlocked ? L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.")
             : L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device.")
         #endif
+    }
+    private var copiesCredentials: Bool {
+        #if os(tvOS)
+        false
+        #else
+        true
+        #endif
+    }
+    private func copy(_ provider: CloudProvider) {
+        guard copyCloudCredential(provider, from: accounts) else { return }
+        notice = L10n.text("Copied to the clipboard.")
+        error = nil
     }
     private func reload() {
         do { accounts = try CloudDriveAccounts.load(); error = nil } catch { self.error = error.localizedDescription }
@@ -477,6 +498,22 @@ enum CloudProvider: String, Identifiable, CaseIterable {
         }
         return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
+    /// The cookie or token stored for this drive, as the account page's row copies it.
+    func credential(from accounts: CloudDriveAccounts) -> String? {
+        let value: String
+        switch self {
+        case .quark: value = accounts.quarkCookie
+        case .uc: value = accounts.ucCookie
+        case .baidu: value = accounts.baiduCookie ?? ""
+        case .pan115: value = accounts.pan115Cookie ?? ""
+        case .tianyi: value = accounts.tianyiToken ?? ""
+        case .pan123: value = accounts.pan123Token ?? ""
+        case .guangya: value = accounts.guangya?.refreshToken ?? ""
+        case .aliyun: value = accounts.token
+        case .xunlei: value = accounts.xunlei?.refreshToken ?? ""
+        }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value
+    }
     func set(_ cookie: String, in accounts: inout CloudDriveAccounts) {
         switch self {
         case .quark:
@@ -503,6 +540,20 @@ enum CloudProvider: String, Identifiable, CaseIterable {
         let names = allCases.filter { $0.isSignedIn(accounts) }.map(\.name)
         return names.isEmpty ? L10n.text("Not Signed In") : L10n.text("Signed In") + " · " + names.joined(separator: ", ")
     }
+}
+
+@discardableResult
+private func copyCloudCredential(_ provider: CloudProvider, from accounts: CloudDriveAccounts) -> Bool {
+    guard let credential = provider.credential(from: accounts) else { return false }
+    #if os(macOS)
+    NSPasteboard.general.clearContents()
+    return NSPasteboard.general.setString(credential, forType: .string)
+    #elseif os(iOS)
+    UIPasteboard.general.string = credential
+    return true
+    #else
+    return false
+    #endif
 }
 
 #if os(macOS)

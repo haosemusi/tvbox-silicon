@@ -25,6 +25,18 @@ public struct CloudShareLink: Identifiable, Equatable, Sendable {
         return result
     }
 
+    /// The first share link in one address, such as the video's own ID. Separate from `links(in:)`, which also reads
+    /// every episode: a catalog can give each episode a share of its own, and one of those is not the resource.
+    public static func link(in address: String) -> CloudShareLink? {
+        guard address.range(of: "://") != nil else { return nil }
+        for match in addresses.matches(in: address, range: NSRange(address.startIndex..., in: address)) {
+            guard let range = Range(match.range, in: address), let url = URL(string: String(address[range])),
+                  let provider = provider(for: url) else { continue }
+            return CloudShareLink(url: url, provider: provider)
+        }
+        return nil
+    }
+
     private static func provider(for url: URL) -> String? {
         guard let host = url.host()?.lowercased(), url.user == nil, url.password == nil, url.port == nil else { return nil }
         let path = url.path().split(separator: "/")

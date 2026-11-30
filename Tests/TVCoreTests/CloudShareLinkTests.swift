@@ -30,3 +30,13 @@ import Testing
 
     #expect(CloudShareLink.links(in: [video]).isEmpty)
 }
+
+@Test func videoLinkReadsTheResourceWithoutItsEpisodes() throws {
+    let resource = "https://pan.quark.cn/s/resource?pwd=1234"
+    let episode = "https://pan.quark.cn/s/episode"
+    let video = Video(id: resource, name: "Series",
+                      episodes: [Episode(id: "0-0", name: "Episode 1", address: episode, flag: "Quark")])
+
+    #expect(CloudShareLink.link(in: video.id)?.url.absoluteString == resource)
+    #expect(CloudShareLink.links(in: [video]).map(\.url.absoluteString) == [resource, episode])
+}

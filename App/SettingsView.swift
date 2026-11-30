@@ -34,7 +34,14 @@ struct SettingsRow<Trailing: View>: View {
     var tint: Color = .gray
     let title: String
     var subtitle: String? = nil
+    /// Makes the row's label a button; its trailing controls stay separate.
+    var action: (() -> Void)? = nil
     @ViewBuilder var trailing: Trailing
+    #if !os(tvOS)
+    private var label: some View {
+        FormLabel(symbol: symbol, tint: tint, title: title, subtitle: subtitle)
+    }
+    #endif
     var body: some View {
         #if os(tvOS)
         HStack(spacing: 18) {
@@ -51,7 +58,19 @@ struct SettingsRow<Trailing: View>: View {
         .padding(.horizontal, 28).padding(.vertical, 12)
         .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         #else
-        LabeledContent { trailing } label: { FormLabel(symbol: symbol, tint: tint, title: title, subtitle: subtitle) }
+        if let action {
+            HStack(spacing: 12) {
+                Button(action: action) {
+                    label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(L10n.text("Copy"))
+                .help(L10n.text("Copy"))
+                trailing
+            }
+        } else {
+            LabeledContent { trailing } label: { label }
+        }
         #endif
     }
 }

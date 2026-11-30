@@ -215,19 +215,14 @@ struct PlayOnButton: View {
             // As the Mac player's other buttons (DesktopPlaybackView's options menu).
             Group {
                 if sending != nil { ProgressView().appControlSize(.small) }
-                else {
-                    Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-                        .symbolRenderingMode(.monochrome).foregroundStyle(.white)
-                }
+                else { Image(nsImage: Self.whiteMark(symbol, size: 14)).renderingMode(.original) }
             }
             .frame(width: 34, height: 34).contentShape(Circle())
             #else
             Group {
                 if sending != nil { ProgressView().tint(.white) }
-                else {
-                    Image(systemName: "airplay.video").font(.airPlayGlyph)
-                        .symbolRenderingMode(.monochrome).foregroundStyle(.white)
-                }
+                // Painted into the image itself: a menu label otherwise lets the player's glass render the symbol grey.
+                else { Image(uiImage: Self.whiteMark("airplay.video", size: 17)).renderingMode(.original) }
             }
             .frame(width: 22, height: 22)
             #endif
@@ -285,6 +280,23 @@ struct PlayOnButton: View {
     }
     #if DEBUG
     @MainActor private static var qaSent = false
+    #endif
+
+    #if os(iOS)
+    /// The player's white mark as an original image, so no tint or vibrancy dims it over the picture.
+    private static func whiteMark(_ name: String, size: CGFloat) -> UIImage {
+        let configuration = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
+        return UIImage(systemName: name, withConfiguration: configuration)?
+            .withTintColor(.white, renderingMode: .alwaysOriginal) ?? UIImage()
+    }
+    #elseif os(macOS)
+    private static func whiteMark(_ name: String, size: CGFloat) -> NSImage {
+        let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
+        image.isTemplate = false
+        return image
+    }
     #endif
 
     #if os(macOS)

@@ -2931,6 +2931,9 @@ private struct DesktopAirPlayButton: NSViewRepresentable {
         let view = AVRoutePickerView()
         view.player = player
         view.isRoutePickerButtonBordered = false
+        // macOS 26 draws parts of the picker from the control's appearance: in a light one its mark came out dark grey
+        // over the picture, whatever colours the route-picker button was given below.
+        view.appearance = NSAppearance(named: .darkAqua)
         view.setRoutePickerButtonColor(.white, for: .normal)
         view.setRoutePickerButtonColor(.white.withAlphaComponent(0.7), for: .normalHighlighted)
         view.setRoutePickerButtonColor(.white, for: .active)

@@ -731,14 +731,19 @@ private struct TVGuideCategoryStyle: ButtonStyle {
 
 struct FavoritesView: View {
     @Environment(Store.self) private var store
-    /// The kind the chips show alone, e.g. only live channels (#480); empty shows every kind.
+    /// The kind the chips show alone, e.g. only live channels (#480). Films are the default.
     @AppStorage("favoritesFilter") private var filterKind = ""
-    /// The chosen kind while there are favorites of it; else everything, so the page is never empty.
-    private var filter: FavoriteKind? {
-        FavoriteKind(rawValue: filterKind).flatMap { store.visibleKinds.contains($0) ? $0 : nil }
+    /// The chosen kind while there are favorites of it; else films, or the first kind that is present.
+    private var filter: FavoriteKind {
+        if let saved = FavoriteKind(rawValue: filterKind), store.visibleKinds.contains(saved) { return saved }
+        return store.visibleKinds.contains(.video) ? .video : store.visibleKinds.first ?? .video
+    }
+    private var filterKinds: [FavoriteKind] {
+        let remaining = FavoriteKind.allCases.filter { $0 != .video && $0 != .live }
+        return ([.video, .live] + remaining).filter { store.visibleKinds.contains($0) }
     }
     private func shows(_ kind: FavoriteKind) -> Bool {
-        (filter == nil || filter == kind) && store.favorites.kinds.contains(kind)
+        filter == kind && store.favorites.kinds.contains(kind)
     }
     var body: some View {
         Group {
@@ -752,7 +757,7 @@ struct FavoritesView: View {
                         if let error = store.favorites.persistenceError {
                             StatusNotice(text: L10n.text("Unable to save favorites: %@", error))
                         }
-                        if store.visibleKinds.count > 1 { filterBar }
+                        if filterKinds.count > 1 { filterBar }
                         if shows(.live) { liveSection }
                         if shows(.video) { filmSection }
                         if shows(.episode) { episodeSection }
@@ -765,15 +770,23 @@ struct FavoritesView: View {
         }
         .screenBackdrop()
         .tabTitle(L10n.text("Favorites"))
+        #if !os(tvOS)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button(AppSection.history.title, systemImage: AppSection.history.icon) { store.section = .history }
+                    .help(AppSection.history.title)
+                    .accessibilityIdentifier("favorites.history")
+            }
+        }
+        #endif
     }
 
-    /// One chip per kind that has favorites, with the sections' own names.
+    /// One chip per kind that has favorites, films first and live second.
     private var filterBar: some View {
         ChipRow {
             GlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
-                    Chip(title: L10n.text("All"), selected: filter == nil) { filterKind = "" }
-                    ForEach(store.visibleKinds, id: \.self) { kind in
+                    ForEach(filterKinds, id: \.self) { kind in
                         Chip(title: title(kind), selected: filter == kind) { filterKind = kind.rawValue }
                             .accessibilityIdentifier("favorites.filter.\(kind.rawValue)")
                     }
@@ -799,7 +812,7 @@ struct FavoritesView: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
                 ForEach(store.favorites.liveChannels) { channel in
                     // The other favorite channels are the ones to switch through in the player (#1010).
-                    ChannelCard(channel: channel) { store.watchFavorite($0) }
+                    ChannelCard(channel: channel, status: L10n.text("Live Now")) { store.watchFavorite($0) }
                 }
             }
         }
@@ -1133,6 +1146,8 @@ struct ChannelCard: View {
     @Environment(Store.self) private var store
     @Environment(\.stripDrag) private var drag
     let channel: Channel
+    /// A state shown beside the channel's group or current programme, such as a saved live channel being on air.
+    var status: String? = nil
     /// How the card plays its channel, when it is one of a list to switch through (#1010).
     var play: ((Channel) -> Void)? = nil
     var body: some View {
@@ -1146,8 +1161,18 @@ struct ChannelCard: View {
                     ChannelLogo(channel: channel)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(channel.name).font(.headline).foregroundStyle(.primary).lineLimit(1)
-                        // What's on now, when the playlist has a guide (#802).
-                        NowOnText(channel: channel, otherwise: channel.displayGroup).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing: 6) {
+                            if let status {
+                                Text(status)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Brand.rose, in: Capsule())
+                                    .fixedSize()
+                            }
+                            // What's on now, when the playlist has a guide (#802).
+                            NowOnText(channel: channel, otherwise: channel.displayGroup).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())

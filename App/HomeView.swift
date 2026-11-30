@@ -92,8 +92,10 @@ struct HomeView: View {
         // As Discover: no title and no toolbar band, so the toolbar's buttons float over the page.
         .navigationTitle("")
         .bandlessToolbar()
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
         #else
         .screenTitle(L10n.text("Watch Now"))
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -284,7 +286,6 @@ struct WatchNowRefresh: ViewModifier {
 
 struct ContinueWatchingGrid: View {
     let entries: [PlaybackHistoryEntry]
-    private var openSection = SectionOpener()
 
     var body: some View {
         if entries.isEmpty {
@@ -295,9 +296,21 @@ struct ContinueWatchingGrid: View {
                 ForEach(entries) { HistoryCard(entry: $0) }
             }
             .tvFocusSection()
-            Button(L10n.text("Playback History"), systemImage: AppSection.history.icon) { openSection(.history) }
-                .controlButton()
         }
+    }
+}
+
+/// The shortcut to every watched title, kept at the top trailing corner of Watch Now.
+struct WatchNowHistoryButton: View {
+    private var openSection = SectionOpener()
+
+    var body: some View {
+        Button { openSection(.history) } label: {
+            Label(L10n.text("Playback History"), systemImage: AppSection.history.icon)
+                .labelStyle(.titleAndIcon)
+        }
+        .help(L10n.text("Playback History"))
+        .accessibilityIdentifier("watchnow.history")
     }
 }
 

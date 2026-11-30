@@ -2645,6 +2645,8 @@ struct VideoDetailView: View {
     @State private var choosingDownloads = false
     @State private var showingCloudLinks = false
     @State private var detailCloudLinks: [CloudShareLink]?
+    /// Shows a checkmark after the resource link is copied, so the sheet says the tap worked.
+    @State private var copiedDriveLink = false
     @State private var sourceSeasons: [SeasonTitles.Found]?
     /// How many episodes were just queued, shown briefly under the header.
     @State private var queuedNotice: Int?
@@ -3287,6 +3289,22 @@ struct VideoDetailView: View {
         .episode(FavoriteEpisode(video: FavoriteVideo(origin: client.origin, site: client.site, video: currentVideo()), episodeFlag: episode.flag, episodeName: episode.name, episodeID: episode.id))
     }
 
+    #if !os(tvOS)
+    private func copyCloudLink(_ link: CloudShareLink) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(link.url.absoluteString, forType: .string) else { return }
+        #else
+        UIPasteboard.general.string = link.url.absoluteString
+        #endif
+        withAnimation(.smooth(duration: 0.2)) { copiedDriveLink = true }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation(.smooth(duration: 0.2)) { copiedDriveLink = false }
+        }
+    }
+    #endif
+
     @ViewBuilder private var playControl: some View {
         if let detail {
             // The episode watched last, or the next one once it is finished, so Play continues the video instead of
@@ -3409,7 +3427,6 @@ struct VideoDetailView: View {
                     MinHeightLayout(minHeight: posterWidth * 1.5) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(video.name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                            VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.subheadline).foregroundStyle(.secondary)
                             VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.subheadline).foregroundStyle(.secondary)
                             if !ratingFacts.isEmpty || !ratingValues.isEmpty {
                                 FactsLine(values: ratingValues, size: 15) {
@@ -3944,7 +3961,6 @@ struct VideoDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(currentVideo().name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                     VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.footnote).foregroundStyle(.secondary)
-                    VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.footnote).foregroundStyle(.secondary)
                     if !ratingValues.isEmpty { RatingBadgeRow(values: ratingValues, size: 14).transition(.opacity) }
                 }
                 bilibiliSourceActions
@@ -4289,6 +4305,22 @@ extension VideoDetailView {
         }
     }
 
+    /// The share address of the resource the chosen line plays from, not one of its episodes' addresses. A catalog can
+    /// give each episode a share of its own; one that repeats the resource on every episode has no other address, and
+    /// that one is copied.
+    private var activeDriveLink: CloudShareLink? {
+        guard let drive = NetdiskLine(flag: activeFlag) else { return nil }
+        for address in [video.id, currentVideo().id] where !address.isEmpty {
+            if let link = CloudShareLink.link(in: address),
+               let host = link.url.host()?.lowercased(), drive.hosts.contains(host) { return link }
+        }
+        let links = cloudLinks.filter { link in
+            link.url.host().map { drive.hosts.contains($0.lowercased()) } ?? false
+        }
+        if let first = links.first, links.allSatisfy({ $0.url == first.url }) { return first }
+        return nil
+    }
+
     private var allEpisodes: some View {
         let items = activeEpisodes
         let tile = compactTileWidth(items)
@@ -4329,6 +4361,14 @@ extension VideoDetailView {
                 #else
                 ToolbarItem(placement: .automatic) { episodeOrderButton }
                 #endif
+                if let link = activeDriveLink {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.text(copiedDriveLink ? "Copied" : "Copy Link"),
+                               systemImage: copiedDriveLink ? "checkmark" : "doc.on.doc") { copyCloudLink(link) }
+                            .accessibilityLabel(L10n.text("Copy Link"))
+                            .accessibilityIdentifier("episodes.copyLink")
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { showsAllEpisodes = false } }
             }
         }
@@ -4853,6 +4893,36 @@ enum CloudDrive {
     static func preferredFlag(_ flags: [String]) -> String? {
         let accounts = (try? CloudDriveAccounts.load()) ?? CloudDriveAccounts()
         return flags.first { canAutoPlay($0, accounts: accounts) }
+    }
+}
+
+/// A netdisk line, and the share hosts it plays from: the all-episodes sheet copies that drive's own resource link.
+enum NetdiskLine {
+    case quark, uc, baidu, aliyun, pan115, tianyi, pan123, xunlei
+    /// Lines name drives in several ways: FTY's 夸父 is Quark and 优汐 is UC, 嘟嘟 is Baidu, 阿狸 is Aliyun.
+    init?(flag: String) {
+        let text = flag.lowercased()
+        if ["夸克", "夸父", "quark"].contains(where: text.contains) { self = .quark }
+        else if text.hasPrefix("uc") || text.contains("uc网盘") || text.contains("优汐") { self = .uc }
+        else if ["百度", "度盘", "嘟嘟", "baidu"].contains(where: text.contains) { self = .baidu }
+        else if ["阿里", "阿狸", "aliyun", "alipan", "aliyundrive"].contains(where: text.contains) { self = .aliyun }
+        else if text.contains("115") { self = .pan115 }
+        else if ["天翼", "189", "tianyi"].contains(where: text.contains) { self = .tianyi }
+        else if ["123pan", "123云盘", "123684", "123865"].contains(where: text.contains) { self = .pan123 }
+        else if ["迅雷", "xunlei"].contains(where: text.contains) { self = .xunlei }
+        else { return nil }
+    }
+    var hosts: Set<String> {
+        switch self {
+        case .quark: ["pan.quark.cn"]
+        case .uc: ["drive.uc.cn"]
+        case .baidu: ["pan.baidu.com"]
+        case .aliyun: ["www.alipan.com", "alipan.com", "www.aliyundrive.com", "aliyundrive.com"]
+        case .pan115: ["115.com", "www.115.com", "115cdn.com"]
+        case .tianyi: ["cloud.189.cn"]
+        case .pan123: ["123pan.com", "www.123pan.com", "www.123684.com", "www.123865.com"]
+        case .xunlei: ["pan.xunlei.com"]
+        }
     }
 }
 

@@ -30,7 +30,18 @@ struct PlaybackHistoryView: View {
         .tabTitle(L10n.text("Playback History"))
         #if !os(tvOS)
         // The page's actions live in the bar and, while managing, on a floating bar: both are the system's Liquid Glass.
-        .toolbar { if !visibleEntries.isEmpty { barActions } }
+        .toolbar {
+            if !visibleEntries.isEmpty { barActions }
+            // Switching sections replaces the page on the More stack rather than pushing another, so Back leaves the
+            // pair at once however often the two were swapped.
+            if !managing {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(AppSection.favorites.title, systemImage: AppSection.favorites.icon) { store.section = .favorites }
+                        .help(AppSection.favorites.title)
+                        .accessibilityIdentifier("history.favorites")
+                }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { if managing { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .animation(.smooth(duration: 0.25), value: managing)
         #endif
@@ -205,10 +216,13 @@ struct HistoryCard: View {
         // The heart is a sibling of the poster button, so a click does not resume or change the selection.
         ZStack(alignment: .topLeading) {
             posterButton
-            FavoriteHeartButton(item: entry.favoriteItem(), name: entry.context.videoName, onArtwork: true, revealed: heartRevealed)
-                .fixedSize()
-                .padding(8)
-                .allowsHitTesting(drag?.active != true)
+            // The History page leaves the poster's corner free; its menu still offers the heart.
+            if !details {
+                FavoriteHeartButton(item: entry.favoriteItem(), name: entry.context.videoName, onArtwork: true, revealed: heartRevealed)
+                    .fixedSize()
+                    .padding(8)
+                    .allowsHitTesting(drag?.active != true)
+            }
         }
         #if !os(tvOS)
         // The menu lifts the whole card. Lifted from the poster alone, it left the heart drawn above

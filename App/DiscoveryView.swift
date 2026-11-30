@@ -993,6 +993,15 @@ struct RecommendationsView: View {
     private var filters: [String: String] {
         watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
     }
+    private var hasFilterChanges: Bool {
+        guard let category else { return false }
+        return category.filters.contains { filter in
+            (filters[filter.key] ?? filter.initial) != filter.initial
+        }
+    }
+    private var showsCategoryPickerButton: Bool {
+        categories.count > 5 || categories.contains { !$0.filters.isEmpty }
+    }
     private var categoryRequest: WatchNowState.CategoryRequest? {
         guard let category else { return nil }
         return .init(sourceRequest: requestID, category: category.id, filters: filters)
@@ -1123,9 +1132,6 @@ struct RecommendationsView: View {
             }
             if model.busy, currentTab == nil { PosterSkeletonGrid() }
             if let category, let loadedSite {
-                if !category.filters.isEmpty {
-                    CategoryFilterBar(filters: category.filters, choices: filters) { watchNow.filters = $0 }.tvFocusSection()
-                }
                 categoryContent(loadedSite, category: category.id)
             } else if currentTab == nil, !model.busy, site == nil || (loadedSite != nil && model.error == nil) {
                 Text(L10n.text("This source has no recommendations. Choose another source or use Global Search."))
@@ -1197,9 +1203,13 @@ struct RecommendationsView: View {
             }
         }
         .sheet(isPresented: $showsCategoryPicker) {
-            RecommendationCategoryPicker(categories: categories, selection: category?.id) {
-                selectTab(.category($0))
-            }
+            RecommendationCategoryPicker(
+                categories: categories,
+                selection: category?.id,
+                choices: filters,
+                choose: selectCategory,
+                chooseFilters: { watchNow.filters = $0 }
+            )
         }
         .navigationDestination(item: $openedSource) { route in
             #if os(macOS)
@@ -1220,7 +1230,7 @@ struct RecommendationsView: View {
 
     private var categoryChips: some View {
         Group {
-            if categories.count > 5 {
+            if showsCategoryPickerButton {
                 HStack(spacing: 10) {
                     categoryStrip
                         #if os(tvOS)
@@ -1230,9 +1240,18 @@ struct RecommendationsView: View {
                     let title = L10n.text("All Categories")
                     Button { showsCategoryPicker = true } label: {
                         Label(title, systemImage: "list.bullet").labelStyle(.iconOnly)
+                            .overlay(alignment: .bottomTrailing) {
+                                if hasFilterChanges {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 8, weight: .bold))
+                                        .offset(x: 3, y: 2)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                     }
                     .controlButton()
                     .accessibilityLabel(title).help(title)
+                    .accessibilityValue(hasFilterChanges ? L10n.text("Selected") : "")
                     .accessibilityIdentifier("recommendations.categories.open")
                 }
             } else {
@@ -1277,6 +1296,13 @@ struct RecommendationsView: View {
         } else {
             watchNow.selection = tab
         }
+        watchNow.filters = nil
+    }
+
+    private func selectCategory(_ id: String) {
+        let tab = Tab.category(id)
+        guard watchNow.selection != tab else { return }
+        watchNow.selection = tab
         watchNow.filters = nil
     }
 
@@ -1348,43 +1374,137 @@ struct RecommendationsView: View {
 
 private struct RecommendationCategoryPicker: View {
     let categories: [TVCore.Category]
-    let selection: String?
     let choose: (String) -> Void
+    let chooseFilters: ([String: String]) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var selectedCategoryID: String?
+    @State private var choices: [String: String]
     @FocusState private var focusedCategory: String?
+
+    init(categories: [TVCore.Category], selection: String?, choices: [String: String],
+         choose: @escaping (String) -> Void, chooseFilters: @escaping ([String: String]) -> Void) {
+        self.categories = categories
+        self.choose = choose
+        self.chooseFilters = chooseFilters
+        _selectedCategoryID = State(initialValue: selection)
+        _choices = State(initialValue: choices)
+    }
+
+    private var selectedCategory: TVCore.Category? {
+        categories.first { $0.id == selectedCategoryID }
+    }
+    private var filters: [CategoryFilter] { selectedCategory?.filters ?? [] }
+    private var categoryColumns: [GridItem] {
+        #if os(iOS)
+        if horizontalSizeClass == .compact {
+            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+        }
+        return [GridItem(.adaptive(minimum: 160), spacing: 10)]
+        #elseif os(tvOS)
+        return [GridItem(.adaptive(minimum: 220), spacing: 16)]
+        #else
+        return [GridItem(.adaptive(minimum: 160), spacing: 10)]
+        #endif
+    }
+    private var filterColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 180), spacing: 12)]
+        #elseif os(macOS)
+        [GridItem(.adaptive(minimum: 90), spacing: 8)]
+        #else
+        [GridItem(.adaptive(minimum: 88), spacing: 8)]
+        #endif
+    }
+
+    private func value(_ filter: CategoryFilter) -> String {
+        choices[filter.key] ?? filter.initial
+    }
+    private func changed(_ filter: CategoryFilter) -> Bool {
+        value(filter) != filter.initial
+    }
+    private var anyFilterChanged: Bool { filters.contains(where: changed) }
+
+    private func select(_ category: TVCore.Category) {
+        guard category.id != selectedCategoryID else { return }
+        selectedCategoryID = category.id
+        choices = CategoryFilter.initialChoices(category.filters)
+        choose(category.id)
+    }
+
+    private func pick(_ filter: CategoryFilter, _ option: String) {
+        guard value(filter) != option else { return }
+        var next = choices
+        next[filter.key] = option
+        choices = next
+        chooseFilters(next)
+    }
+
+    private func resetFilters() {
+        let next = CategoryFilter.initialChoices(filters)
+        choices = next
+        chooseFilters(next)
+    }
+
+    private func filterRow(_ filter: CategoryFilter) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(filter.name.isEmpty ? filter.key : filter.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: filterColumns, spacing: 8) {
+                ForEach(filter.options, id: \.value) { option in
+                    let selected = value(filter) == option.value
+                    Chip(title: option.name, selected: selected, fill: true) {
+                        pick(filter, option.value)
+                    }
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("recommendations.filter.\(filter.key).\(option.value)")
+                }
+            }
+            .tvFocusSection()
+        }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
-                List(categories) { category in
-                    let selected = category.id == selection
-                    Button {
-                        choose(category.id)
-                        dismiss()
-                    } label: {
-                        HStack {
-                            Text(category.name)
-                            Spacer(minLength: 12)
-                            if selected {
-                                Image(systemName: "checkmark").foregroundStyle(Brand.accent)
-                                    .accessibilityHidden(true)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        LazyVGrid(columns: categoryColumns, spacing: 10) {
+                            ForEach(categories) { category in
+                                let selected = category.id == selectedCategoryID
+                                Chip(title: category.name, selected: selected, fill: true) {
+                                    select(category)
+                                }
+                                .focused($focusedCategory, equals: category.id)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .accessibilityIdentifier("recommendations.categories.option." + category.id)
+                                .id(category.id)
                             }
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                        .tvFocusSection()
+
+                        if !filters.isEmpty {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 18) {
+                                ForEach(filters) { filter in
+                                    filterRow(filter)
+                                }
+                                if anyFilterChanged {
+                                    Button(action: resetFilters) {
+                                        Label(L10n.text("Reset Filters"), systemImage: "xmark")
+                                    }
+                                    .controlButton()
+                                    .accessibilityIdentifier("recommendations.filters.reset")
+                                }
+                            }
+                        }
                     }
-                    .glassRow()
-                    .focused($focusedCategory, equals: category.id)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("recommendations.categories.option." + category.id)
-                    .id(category.id)
+                    .pageContainer()
                 }
-                .listStyle(.plain)
-                #if !os(tvOS)
-                .scrollContentBackground(.hidden)
-                #endif
-                .defaultFocus($focusedCategory, selection ?? categories.first?.id)
-                .onAppear { if let selection { proxy.scrollTo(selection, anchor: .center) } }
+                .scrollIndicators(.hidden)
+                .defaultFocus($focusedCategory, selectedCategoryID ?? categories.first?.id)
+                .onAppear { if let selectedCategoryID { proxy.scrollTo(selectedCategoryID, anchor: .center) } }
             }
             .screenBackdrop()
             .screenTitle(L10n.text("All Categories"))

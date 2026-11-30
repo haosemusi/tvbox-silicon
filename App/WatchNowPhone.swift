@@ -20,6 +20,10 @@ struct WatchNowPhonePage: View {
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
         #endif
+        #if os(macOS)
+        .bandlessToolbar()
+        #endif
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
     }
 
     @ViewBuilder private var rows: some View {
