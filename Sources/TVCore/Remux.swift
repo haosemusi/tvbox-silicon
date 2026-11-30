@@ -91,6 +91,11 @@ public enum Remux {
     /// Whether `url` is an HLS stream the repackager serves (`HLSRemux`).
     public static func isSegmented(_ url: URL) -> Bool { identifier(url).flatMap(RemuxStore.shared.stream) != nil }
 
+    /// Whether the local playlist is backed by an HTTP-FLV feed.
+    public static func isLiveFLV(_ url: URL) -> Bool {
+        (identifier(url).flatMap(RemuxStore.shared.stream) as? FLVLiveSession)?.isFLV == true
+    }
+
     /// Whether the picture behind `url` is served as HDR (PQ or HLG), not converted to SDR.
     public static func isHDR(_ url: URL) -> Bool {
         if let stream = identifier(url).flatMap(RemuxStore.shared.stream) { return stream.copiesHDR }

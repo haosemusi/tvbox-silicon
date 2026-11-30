@@ -7,16 +7,12 @@ struct PlaybackArtwork: Equatable {
     var headers: [String: String] = [:]
 }
 
-/// What the waiting screen says: one calm line, and a second one only when there is something to try.
+/// The current playback status and at most one supplemental hint.
 struct PlaybackWait: Equatable {
     var message: String
     var caption: String?
     /// Points to the other lines, under the ⋯ button, drawn with that button's own symbol.
     var suggestsLines = false
-    /// The small print, once the wait has run `detailsAfter`: the download's speed and size, and the player's last steps.
-    var detail: String?
-    var steps: [String] = []
-    /// Short waits show only the spinner and the line; longer ones say how they are going.
     static let detailsAfter: TimeInterval = 3
 }
 
@@ -138,8 +134,6 @@ struct PlaybackWaitView: View {
         /// The words hang from this line when it is set; otherwise they stand `wordsBottom` above the bottom edge.
         var wordsTop: CGFloat?
         var wordsBottom: CGFloat = 0
-        /// One line: the hint joins the message, so nothing changes height when it appears.
-        var inlineCaption = false
         /// The words in the middle of the player, with nothing to hang from.
         var centred = false
     }
@@ -159,7 +153,7 @@ struct PlaybackWaitView: View {
         let wordsBottom: CGFloat = 68, wordsTop = size.height - wordsBottom - 74
         let half = max(40, min(size.height * 0.3, centre - 111, wordsTop - 10 - centre))
         let card = CGRect(x: axis - picture.width * 0.3, y: centre - half, width: picture.width * 0.6, height: half * 2)
-        return WaitLayout(card: card, axis: axis, wordsBottom: wordsBottom, inlineCaption: true)
+        return WaitLayout(card: card, axis: axis, wordsBottom: wordsBottom)
         #elseif os(macOS)
         // Nothing sits over the middle here (AVKit's bars are at the top and foot): the words take it.
         return WaitLayout(card: picture, axis: size.width / 2, centred: true)
@@ -197,27 +191,22 @@ struct PlaybackWaitView: View {
                     HStack(spacing: 10) {
                         ProgressView().appControlSize(.small).tint(.white)
                         // A new message replaces the old with a soft blur rather than two lines crossing.
-                        line(wait, inline: layout.inlineCaption).lineLimit(1)
-                            .id("\(wait.message)|\(wait.caption ?? "")|\(wait.suggestsLines)").transition(.blurReplace)
+                        Text(wait.message).lineLimit(1)
+                            .id(wait.message).transition(.blurReplace)
                     }
                     .font(Self.pillFont)
                     .foregroundStyle(.white)
                     .padding(.horizontal, Self.pillPadding * 1.6).padding(.vertical, Self.pillPadding)
                     .glassSurface(.regular, in: Capsule())
-                    if !layout.inlineCaption, let caption = caption(wait) {
+                    if let caption = caption(wait) {
                         caption.font(Self.captionFont).foregroundStyle(.white.opacity(0.66))
                             .multilineTextAlignment(.center).lineLimit(2)
                             .frame(maxWidth: Self.captionWidth)
                             .transition(.opacity)
                     }
-                    if wait.detail != nil || !wait.steps.isEmpty {
-                        WaitDetails(detail: wait.detail, steps: Array(wait.steps.suffix(layout.inlineCaption ? 1 : 2)))
-                            .frame(maxWidth: Self.captionWidth)
-                            .transition(.opacity)
-                    }
                 }
             }
-            .animation(.smooth(duration: 0.45), value: wait)
+            .animation(.smooth(duration: 0.45), value: wait?.message)
             .padding(.horizontal, 24)
             .accessibilityElement(children: .combine)
             VStack(spacing: 0) {
@@ -231,12 +220,7 @@ struct PlaybackWaitView: View {
         }
     }
 
-    private func line(_ wait: PlaybackWait, inline: Bool) -> Text {
-        guard inline, let caption = caption(wait) else { return Text(wait.message) }
-        return Text(wait.message) + Text("   ") + caption.font(Self.captionFont).foregroundStyle(.white.opacity(0.62))
-    }
-
-    /// The second line: a note on a switch the player made, or the way to another line, shown with the button's symbol.
+    /// Show the button's symbol when the hint points to another line.
     private func caption(_ wait: PlaybackWait) -> Text? {
         if let caption = wait.caption { return Text(caption) }
         guard wait.suggestsLines else { return nil }
@@ -266,23 +250,6 @@ struct PlaybackWaitView: View {
     private static let pillPadding: CGFloat = 11
     private static let captionWidth: CGFloat = 520
     #endif
-}
-
-/// A wait's small print, under its words or spinner: how the download goes, then the last steps, the newest brightest.
-struct WaitDetails: View {
-    var detail: String?
-    var steps: [String] = []
-    var body: some View {
-        VStack(spacing: 3) {
-            if let detail { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.75)) }
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                Text(step).font(.caption2).foregroundStyle(.white.opacity(index == steps.count - 1 ? 0.55 : 0.35))
-            }
-        }
-        .lineLimit(1)
-        .multilineTextAlignment(.center)
-        .shadow(color: .black.opacity(0.45), radius: 6)
-    }
 }
 
 /// A soft band of warm light that crosses the artwork every few seconds, as if the picture were developing.

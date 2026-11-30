@@ -31,6 +31,7 @@ public enum FLVLive {
         do {
             try await session.start()
             let base = try await RemuxServer.shared.base()
+            try Task.checkCancellation()
             return base.appending(path: "\(session.id)/master.m3u8")
         } catch {
             RemuxStore.shared.remove(session.id)?.close()
@@ -249,10 +250,12 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     private let url: URL
     private let headers: [String: String]
     private let device: RemuxPlan.Device
+    private let usesLargerStartupBuffer: Bool
     private let lock = NSLock()
     private var cutter: any LiveCutter
     /// What the log lines call the stream: `flv` or `ts`.
     private let kind: String
+    var isFLV: Bool { kind == "flv" }
     /// The server's certificate is accepted whatever it is (`PlaybackRescue`).
     private let trusting: Bool
     /// A fresh address once a connection ends (`FLVLive.Renew`), and how many were asked in a row without a new run.
@@ -278,13 +281,23 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     private var watchdog: Task<Void, Never>?
 
     init(url: URL, headers: [String: String], device: RemuxPlan.Device, cutter: any LiveCutter = FLVCutter(), trusting: Bool = false,
-         renew: FLVLive.Renew? = nil) {
+         usesLargerStartupBuffer: Bool = false, renew: FLVLive.Renew? = nil) {
         self.url = url; self.headers = headers; self.device = device
         self.cutter = cutter; kind = cutter.name; self.trusting = trusting; self.renew = renew
+        self.usesLargerStartupBuffer = usesLargerStartupBuffer
     }
 
     /// Connects, then waits for the first run's repackaging, which describes the master playlist.
     func start() async throws {
+        try await withTaskCancellationHandler {
+            try await connect()
+        } onCancel: {
+            close()
+        }
+    }
+
+    private func connect() async throws {
+        try Task.checkCancellation()
         began = Date()
         let queue = OperationQueue()
         queue.maxConcurrentOperationCount = 1
@@ -297,46 +310,65 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         var request = URLRequest(url: url)
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         let task = network.dataTask(with: request)
-        lock.withLock { self.network = network; self.task = task }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            lock.withLock { response = continuation }
-            task.resume()
+            let opened = lock.withLock {
+                guard !closed else { return false }
+                self.network = network; self.task = task; response = continuation
+                return true
+            }
+            if opened {
+                task.resume()
+            } else {
+                network.invalidateAndCancel()
+                continuation.resume(throwing: CancellationError())
+            }
         }
         let first = try await firstSegment()
         let output = try await first.output.value
+        try Task.checkCancellation()
         describe(output, at: first.index)
         Diagnostics.shared.record(.info, "remux", "\(kind) live open host=\(url.host() ?? "-") video=\(output.video) audio=\(output.audio ?? "-") size=\(output.width)x\(output.height) ms=\(Int(Date().timeIntervalSince(began) * 1000))")
-        watchdog = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(5))
-                guard let self else { return }
-                let idle = self.lock.withLock { Date().timeIntervalSince(self.asked) }
-                if idle > Self.idle {
-                    Diagnostics.shared.record(.info, "remux", "\(self.kind) live idle; closing")
-                    RemuxStore.shared.remove(self.id)?.close()
-                    return
+        try lock.withLock {
+            guard !closed else { throw CancellationError() }
+            watchdog = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(5))
+                    guard let self, !Task.isCancelled else { return }
+                    let idle = self.lock.withLock { Date().timeIntervalSince(self.asked) }
+                    if idle > Self.idle {
+                        Diagnostics.shared.record(.info, "remux", "\(self.kind) live idle; closing")
+                        RemuxStore.shared.remove(self.id)?.close()
+                        return
+                    }
                 }
             }
         }
     }
 
     private func firstSegment() async throws -> Segment {
-        let deadline = Date().addingTimeInterval(20)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
         while true {
-            let (segment, failure) = lock.withLock { (segments.first, ended) }
+            try Task.checkCancellation()
+            let (segment, failure, closed) = lock.withLock { (segments.first, ended, self.closed) }
+            if closed { throw CancellationError() }
             if let segment { return segment }
             if let failure { throw failure }
-            if Date() > deadline { throw TVError.unsupported(L10n.text("The live stream sent no picture.")) }
-            await wait(seconds: 1)
+            if ContinuousClock.now >= deadline { throw TVError.unsupported(L10n.text("The live stream sent no picture.")) }
+            await wait { segments.isEmpty && ended == nil && !self.closed }
         }
     }
 
-    /// Returns when a segment is added or the stream ends, or after `seconds`.
-    private func wait(seconds: Double) async {
+    /// Checks the wait condition under the same lock that registers the waiter, so a newly added segment can't be missed.
+    private func wait(while waiting: () -> Bool) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            lock.withLock { waiters.append(continuation) }
+            let registered = lock.withLock {
+                guard waiting() else { return false }
+                waiters.append(continuation)
+                return true
+            }
+            guard registered else { continuation.resume(); return }
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(seconds))
+                try? await Task.sleep(for: .seconds(1))
                 self?.wake()
             }
         }
@@ -374,6 +406,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         let runs: [FLVSegmenter.Run]
         do {
             runs = try lock.withLock { () throws -> [FLVSegmenter.Run] in
+                guard !closed else { return [] }
                 received += Int64(data.count)
                 let runs = try cutter.feed(data)
                 if !runs.isEmpty { renewals = 0 }
@@ -469,9 +502,9 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     private func add(_ run: FLVSegmenter.Run) {
         let device = device
         let file = run.file
-        let output = Task.detached(priority: .userInitiated) { try HLSRemux.repackage(file, device: device) }
         lock.withLock {
             guard !closed else { return }
+            let output = Task.detached(priority: .userInitiated) { try HLSRemux.repackage(file, device: device) }
             let index = next
             next += 1
             let runStart = run.discontinuity || segments.isEmpty ? index : (segments.last?.run ?? index)
@@ -509,12 +542,17 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         master = lines.joined(separator: "\n") + "\n"
     }
 
-    /// A track's live playlist: the newest segments. The first answer waits for three, or ten seconds' worth when
-    /// keyframes are far apart (NetEase CC's 8 s), so playback starts with room to spare instead of stalling at once.
+    /// FLV starts with two segments, so the first has a successor while AVPlayer opens it. A single
+    /// long segment is enough. Continuous IPTV transport streams keep their larger startup buffer.
     func playlist(_ track: Int) async -> String? {
         lock.withLock { asked = Date() }
-        let deadline = Date().addingTimeInterval(12)
-        while lock.withLock({ segments.count < 3 && segments.reduce(0, { $0 + $1.duration }) < 10 && !finished }), Date() < deadline { await wait(seconds: 1) }
+        let minimumSegments = usesLargerStartupBuffer ? 3 : 2
+        let minimumDuration: Double = usesLargerStartupBuffer ? 10 : 4
+        let deadline = ContinuousClock.now.advanced(by: .seconds(usesLargerStartupBuffer ? 12 : 4))
+        func needsBuffer() -> Bool {
+            segments.count < minimumSegments && segments.reduce(0, { $0 + $1.duration }) < minimumDuration && !finished && !closed
+        }
+        while lock.withLock({ needsBuffer() }), ContinuousClock.now < deadline { await wait(while: needsBuffer) }
         return lock.withLock { () -> String? in
             guard tracks.contains(track), !segments.isEmpty else { return nil }
             let shown = Array(segments.suffix(Self.listed))
@@ -550,11 +588,15 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     }
 
     func close() {
-        let (task, network, outputs) = lock.withLock { () -> (URLSessionDataTask?, URLSession?, [Task<HLSRemux.Output, Error>]) in
+        let (task, network, outputs, response, watchdog) = lock.withLock {
             closed = true
-            defer { segments = []; initializations = [:] }
-            return (self.task, self.network, segments.map(\.output))
+            defer {
+                segments = []; initializations = [:]
+                self.task = nil; self.network = nil; self.response = nil; self.watchdog = nil
+            }
+            return (self.task, self.network, segments.map(\.output), self.response, self.watchdog)
         }
+        response?.resume(throwing: CancellationError())
         watchdog?.cancel()
         task?.cancel()
         network?.invalidateAndCancel()

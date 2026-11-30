@@ -9,7 +9,8 @@ public enum TSLive {
     /// Starts reading the stream and returns the address of its HLS master playlist once its first run is repackaged.
     /// `trusting` accepts the server's certificate whatever it is, for a link AVPlayer refused over it.
     public static func open(_ url: URL, headers: [String: String], trusting: Bool = false) async throws -> URL {
-        let session = FLVLiveSession(url: url, headers: headers, device: RemuxSession.device(), cutter: TSCutter(), trusting: trusting)
+        let session = FLVLiveSession(url: url, headers: headers, device: RemuxSession.device(), cutter: TSCutter(), trusting: trusting,
+                                     usesLargerStartupBuffer: true)
         RemuxStore.shared.add(session)
         do {
             try await session.start()

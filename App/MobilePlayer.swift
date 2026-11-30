@@ -137,16 +137,12 @@ struct MobilePlayerView: View {
                     .playerBleed(!inline, edges: .horizontal)
             }
             SubtitleOverlay(cues: session.subtitles, fills: videoFill == .fill, stretches: videoFill == .stretch).playerBleed(!inline)
-            // The artwork dissolves into the first frame.
+            // The watch page owns the artwork and the initial wait above its inline player.
             if let waiting {
                 if inline {
-                    // On a watch page: the cover across the player, blurred, as before it started; the full-screen
-                    // player keeps its own wait.
-                    Group {
-                        if waiting.starting { WatchCoverBackdrop(poster: waiting.artwork.poster, headers: waiting.artwork.headers, loading: session.error == nil) }
-                        else { WaitSpinner(status: waiting.state) }
+                    if waiting.showsWords && session.showsPicture {
+                        WaitSpinner(status: waiting.state).transition(PlaybackWaitContent.transition)
                     }
-                    .transition(PlaybackWaitContent.transition)
                 } else {
                     waiting.view.playerBleed(true).transition(PlaybackWaitContent.transition)
                 }
@@ -732,18 +728,11 @@ struct MobilePlayerView: View {
             }
             .playerBleed(!inline)
             .allowsHitTesting(false)
+            controlRows
             if rotatesLivePicture {
                 GeometryReader { geometry in
-                    let rotationCenter = liveRotationCenter(in: geometry)
-                    // Leave room for the button when the picture reaches the bottom controls.
-                    let overlapsBottomControls = rotationCenter.y + 22 > geometry.size.height - 80
-                    let bottomInset = overlapsBottomControls && layoutDirection == .leftToRight
-                        ? geometry.size.width - rotationCenter.x + 14 : 0
-                    controlRows(bottomInset: bottomInset)
-                    rotationButton.position(rotationCenter)
+                    rotationButton.position(liveRotationCenter(in: geometry))
                 }
-            } else {
-                controlRows(bottomInset: 0)
             }
             if showsTransport { centerRow.opacity(scrubbingBar ? 0 : 1).animation(.easeOut(duration: 0.15), value: scrubbingBar) }
         }
@@ -751,21 +740,20 @@ struct MobilePlayerView: View {
         .environment(\.colorScheme, .dark)
     }
 
-    private func controlRows(bottomInset: CGFloat) -> some View {
+    private var controlRows: some View {
         VStack(spacing: 0) {
             topRow
             Spacer(minLength: 0)
             if showsTransport {
                 if !inline {
-                    infoRow.padding(.trailing, bottomInset)
+                    infoRow
                         .opacity(scrubbingBar ? 0 : 1).animation(.easeOut(duration: 0.15), value: scrubbingBar)
                 }
-                bottomRow.padding(.trailing, bottomInset)
+                bottomRow
             } else if !inline, channel.playbackModes != nil {
                 playbackModeButton
                     .chromeGroup()
                     .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, bottomInset)
             }
         }
         .padding(inline ? 8 : 16)
@@ -921,14 +909,19 @@ struct MobilePlayerView: View {
 
     private func liveRotationCenter(in geometry: GeometryProxy) -> CGPoint {
         let safe = geometry.safeAreaInsets
-        let left = layoutDirection == .leftToRight ? safe.leading : safe.trailing
-        // The video extends under the safe area. Keep the button inside both the picture and the safe area.
+        let isLeftToRight = layoutDirection == .leftToRight
+        let left = isLeftToRight ? safe.leading : safe.trailing
+        let lockOnRight = (LockButtonSide.side(lockSide) == .right) == isLeftToRight
+        let width = geometry.size.width
         let viewport = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
                               height: geometry.size.height + safe.top + safe.bottom)
         let picture = session.subtitles.pictureRect(in: viewport, fills: videoFill != .fit)
-        let cornerInset: CGFloat = 34
-        return CGPoint(x: max(cornerInset, min(picture.maxX - left, geometry.size.width) - cornerInset),
-                       y: max(cornerInset, min(picture.maxY - safe.top, geometry.size.height) - cornerInset))
+        let edgeInset: CGFloat = 34
+        let playButtonClearance: CGFloat = 60
+        let x = lockOnRight
+            ? min(max(picture.minX - left, 0) + edgeInset, width / 2 - playButtonClearance)
+            : max(min(picture.maxX - left, width) - edgeInset, width / 2 + playButtonClearance)
+        return CGPoint(x: x, y: geometry.size.height / 2)
     }
 
     private var optionsMenu: some View {
@@ -1152,8 +1145,7 @@ struct WatchCoverBackdrop: View {
     }
 }
 
-/// A spinner first; once the wait has run `PlaybackWait.detailsAfter`, its line and small print along the bottom,
-/// so the spinner stays where it was.
+/// A spinner first, then the status along the bottom so the spinner stays in place.
 struct WaitSpinner: View {
     var status: (@MainActor (TimeInterval) -> PlaybackWait)?
     @State private var started = Date()
@@ -1168,7 +1160,10 @@ struct WaitSpinner: View {
                         if speaks {
                             let wait = status(elapsed)
                             Text(wait.message).font(.footnote.weight(.medium)).foregroundStyle(.white).lineLimit(1)
-                            WaitDetails(detail: wait.detail, steps: Array(wait.steps.suffix(2)))
+                            if let caption = wait.caption {
+                                Text(caption).font(.caption).foregroundStyle(.white.opacity(0.72))
+                                    .multilineTextAlignment(.center).lineLimit(2)
+                            }
                         }
                     }
                     .padding(.horizontal, 24).padding(.bottom, 12)
@@ -1653,7 +1648,7 @@ private final class AirPlayMarkView: UIView {
     private let picker = AVRoutePickerView()
     private let mark = UIImageView(image: UIImage(systemName: "airplay.video",
                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))?
-        .withRenderingMode(.alwaysTemplate))
+        .withTintColor(.white, renderingMode: .alwaysOriginal))
     /// As `ChromeButtonStyle` in a button group: a faint circle while pressed.
     private let pressed = UIView()
     private weak var button: UIButton?
@@ -1661,13 +1656,12 @@ private final class AirPlayMarkView: UIView {
     init() {
         super.init(frame: .zero)
         picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
         // 0.02, not 0: a view under 0.01 takes no touches.
         picker.alpha = 0.02
         pressed.backgroundColor = UIColor.white.withAlphaComponent(0.2)
         pressed.alpha = 0
         pressed.isUserInteractionEnabled = false
-        mark.tintColor = .white
-        mark.tintAdjustmentMode = .normal
         mark.contentMode = .center
         mark.isUserInteractionEnabled = false
         for view in [pressed, picker, mark] as [UIView] {

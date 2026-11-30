@@ -277,8 +277,17 @@ public enum LiveCatalog {
         guard var url = reply["url"]?.string.flatMap({ try? WebAddress.resolve($0) }) else {
             throw TVError.unsupported(L10n.text("This live room has no stream this device can play."))
         }
-        let headers = reply["header"]?.object?.compactMapValues(\.string) ?? [:]
-        if reply["repair"]?.string == "discontinuity" { url = LiveRepair.address(url, headers: headers) }
+        var headers = reply["header"]?.object?.compactMapValues(\.string) ?? [:]
+        if FLVLive.names(url) {
+            // A room supplies a continuous FLV feed. Open it on the first request, without probing it as a file.
+            do {
+                url = try await FLVLive.open(url, headers: headers)
+                headers = [:]
+            }
+            catch is FLVLive.NotFLV { try Task.checkCancellation() }
+        } else if reply["repair"]?.string == "discontinuity" {
+            url = LiveRepair.address(url, headers: headers)
+        }
         let qualities = (reply["qualities"]?.array ?? []).compactMap(\.object).compactMap { quality -> StreamQuality? in
             guard let number = quality["id"]?.double.map({ Int($0) }), let label = quality["label"]?.string,
                   let address = URL(string: "\(platform.scheme)://room/\(id)?q=\(number)") else { return nil }

@@ -233,6 +233,7 @@ struct PlayOnButton: View {
             #endif
         }
         #if os(iOS)
+        .tint(.white)
         // The picker AirPlay opens from, and where an iPad's popover points; all but invisible, not hidden.
         .background { AirPlayPickerView(picker: airPlay).opacity(0.02).allowsHitTesting(false) }
         #endif

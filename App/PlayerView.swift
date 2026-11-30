@@ -129,6 +129,7 @@ struct PlaybackView: View {
             NativePlayerView(player: session.player, comments: session.timedDanmaku, showsDanmaku: $showsDanmaku, opacity: session.danmakuOpacity,
                              revision: session.danmakuRevision, liveDanmaku: session.liveDanmaku,
                              subtitles: session.subtitles).ignoresSafeArea()
+            if let waitContent { waitContent.view.transition(PlaybackWaitContent.transition) }
             chrome.opacity(chromeVisible ? 1 : 0).allowsHitTesting(chromeVisible)
             #endif
             status
@@ -581,20 +582,14 @@ struct PlaybackView: View {
                 .padding(30).frame(maxWidth: 480)
                 .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(30)
             #endif
-        } else if session.loading || session.buffering {
-            #if os(macOS)
-            // Top of the frame, clear of the transport bar. Seeks stall briefly; only longer waits show.
-            LoadingCard(appearAfter: session.loading ? 0 : 1.5, maxWidth: LoadingCard.compact) { session.loadingProgress }
-                .padding(.horizontal, 24).padding(.top, 48)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .allowsHitTesting(false)
-            #endif
         }
     }
 
     private var waitContent: PlaybackWaitContent? {
         #if os(tvOS)
         .make(session, channel: channel, store: store, linesHint: false)
+        #elseif os(iOS)
+        .make(session, channel: channel, store: store, linesHint: playerLayout != .inline)
         #else
         .make(session, channel: channel, store: store, linesHint: true)
         #endif
@@ -604,14 +599,15 @@ struct PlaybackView: View {
 
 extension PlaybackWaitContent {
     /// The wait drawn under a player's controls: the artwork while the episode first loads (and behind
-    /// an error), the words alone when playback stalls. `linesHint` where the player has the ⋯ menu.
+    /// an error), the words alone when playback stalls. `linesHint` where the player offers the Episodes menu.
     static func make(_ session: PlaybackSession, channel: Channel, store: Store, linesHint: Bool) -> PlaybackWaitContent? {
         let starting = session.loading || session.error != nil || !session.showsPicture
         guard starting || session.buffering else { return nil }
         let catalog = store.catalog(for: channel)
         let artwork = PlaybackArtwork(poster: catalog?.video.poster ?? channel.historyContext?.poster,
                                       headers: catalog?.video.posterHeaders ?? channel.historyContext?.posterHeaders ?? [:])
-        let resume = channel.resumePosition, hint = linesHint && catalog != nil
+        let resume = channel.resumePosition
+        let hint = linesHint && catalog.map { Set($0.video.episodes.map(\.flag)).count > 1 } == true
         // Until the first frame, the wait runs from the episode's start, so a wait view made again (the Mac's player view is
         // remade as the video gets ready) carries on where it was rather than starting over.
         let since = starting && !session.showsPicture ? session.openedAt : nil

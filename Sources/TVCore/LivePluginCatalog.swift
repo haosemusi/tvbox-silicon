@@ -249,8 +249,10 @@ public enum LivePluginCatalog {
             return parts?.url.map { StreamQuality(id: option.id, label: option.label, url: $0) }
         }
         let name = channel.name.isEmpty ? platform.name : channel.name
-        return (Channel(name: name, group: channel.group.isEmpty ? platform.name : channel.group, url: address, logo: channel.logo,
-                        headers: chosen.flv || chosen.key != nil ? [:] : chosen.headers), qualities, chosen.id)
+        var resolved = Channel(name: name, group: channel.group.isEmpty ? platform.name : channel.group, url: address, logo: channel.logo,
+                               headers: chosen.flv || chosen.key != nil ? [:] : chosen.headers)
+        resolved.isLiveHLS = chosen.isLiveHLS
+        return (resolved, qualities, chosen.id)
     }
 
     /// One quality of one line from `getPlayback`, as the quality menu lists it.
@@ -260,6 +262,7 @@ public enum LivePluginCatalog {
         var url: URL?
         var headers: [String: String]
         var flv: Bool
+        var isLiveHLS: Bool? = nil
         /// Its address comes from `refreshPlayback` (or `getPlayback` again) once picked.
         let refreshes: Bool
         var encrypted: Bool
@@ -309,7 +312,8 @@ public enum LivePluginCatalog {
         let match = again.first { text($0.quality["qn"]) == text(option.quality["qn"]) && text($0.line["cdn"]) == text(option.line["cdn"]) && $0.url != nil }
             ?? again.first { $0.id == option.id && $0.url != nil }
         guard let match else { throw TVError.unsupported(L10n.text("This live room has no stream this device can play.")) }
-        option.url = match.url; option.headers = match.headers; option.flv = match.flv; option.encrypted = match.encrypted; option.key = match.key
+        option.url = match.url; option.headers = match.headers; option.flv = match.flv; option.isLiveHLS = match.isLiveHLS
+        option.encrypted = match.encrypted; option.key = match.key
         return option
     }
 
@@ -344,17 +348,22 @@ extension LivePluginCatalog.Option {
         let agent = C.text(quality["userAgent"])
         if !agent.isEmpty, !headers.keys.contains(where: { $0.lowercased() == "user-agent" }) { headers["User-Agent"] = agent }
         self.headers = headers
-        let hinted = C.text(quality["playbackHints"]?.object?["streamFormat"])
+        let hints = quality["playbackHints"]?.object
+        let hinted = C.text(hints?["streamFormat"])
         let format = (hinted.isEmpty ? C.text(quality["liveCodeType"]) : hinted).lowercased()
         // Some label any non-HLS file "flv": the address decides when it says otherwise.
         let path = self.url?.path().lowercased() ?? ""
         let file = path.hasSuffix(".mp4") || path.hasSuffix(".m3u8") || path.contains("media-video")
             || self.url?.query()?.lowercased().contains("mime_type=video_mp4") == true
         flv = self.url.map(FLVLive.names) ?? false || (format == "flv" && !file)
+        isLiveHLS = nil
+        if case .bool(false) = hints?["isLive"] { isLiveHLS = false }
+        else if format == "hlsvod" { isLiveHLS = false }
+        else if format == "hlslive" || (path.hasSuffix(".m3u8") && hints?["isLive"] == .bool(true)) { isLiveHLS = true }
         let decryption = quality["decryption"]?.object
         encrypted = decryption != nil
         let method = C.text(decryption?["method"]).lowercased(), key = C.text(decryption?["key"]).lowercased()
         self.key = (method.isEmpty || method == "cenc") && key.count == 32 && key.allSatisfy(\.isHexDigit) ? key : nil
-        if self.key != nil { flv = false }
+        if self.key != nil { flv = false; isLiveHLS = false }
     }
 }

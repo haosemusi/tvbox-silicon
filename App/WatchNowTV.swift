@@ -2,9 +2,8 @@ import SwiftUI
 import TVCore
 
 #if os(tvOS)
-/// Watch Now on Apple TV, with rows of covers that lift under focus.
+/// Watch Now on Apple TV.
 struct WatchNowTVPage: View {
-    @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
 
@@ -20,7 +19,7 @@ struct WatchNowTVPage: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
             #if DEBUG
-            // `-qaScroll <row>` (recommendations, favorites) scrolls there, for screenshots.
+            // `-qaScroll recommendations` scrolls to the recommendations, for screenshots.
             .task { if let target = QALaunch.scrollTarget { try? await Task.sleep(for: .seconds(8)); reader.scrollTo(target, anchor: .top) } }
             #endif
         }
@@ -35,12 +34,6 @@ struct WatchNowTVPage: View {
             RecommendationsView(config: config, showsContinueWatching: sections.contains(.continueWatching),
                                 showsRecommendations: sections.contains(.recommendations))
                 .pageContainer().id("recommendations")
-        }
-        if sections.contains(.favorites), !store.favorites.items.isEmpty {
-            WatchNowTVRail(title: L10n.text("Favorites"), seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.height) { store.section = .favorites }) {
-                ForEach(Array(store.favorites.items.prefix(20))) { WatchNowTVFavorite(item: $0) }
-            }
-            .id("favorites")
         }
     }
 }
@@ -186,72 +179,6 @@ struct WatchNowTVPlateStyle: ButtonStyle {
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 18, y: 10)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: focused)
         }
-    }
-}
-
-/// A favorite in the Favorites row: videos and episodes by their cover; channels, songs and drive files on a plate
-/// with their logo, artwork or symbol, the same size. Press and hold removes it.
-private struct WatchNowTVFavorite: View {
-    @Environment(Store.self) private var store
-    let item: FavoriteItem
-
-    var body: some View {
-        switch item {
-        case .video(let video):
-            let cover = WatchNowTVCover(title: video.videoName, detail: SourceLabel(video.sourceName).text, poster: video.poster, headers: video.posterHeaders)
-            if let listing = video.listingVideo(), let client = store.catalogClient(for: video) {
-                RouteLink { VideoDetailView(video: listing, client: client) } label: { cover }
-                    .cardButton().contextMenu { FavoriteMenuButton(item: item, name: video.videoName) }
-            } else {
-                Button { store.reportMissingFavoriteSource() } label: { cover }
-                    .cardButton().contextMenu { FavoriteMenuButton(item: item, name: video.videoName) }
-            }
-        case .episode(let episode):
-            Button { store.play(episode) } label: {
-                WatchNowTVCover(title: episode.video.videoName, detail: episode.episodeName, poster: episode.video.poster, headers: episode.video.posterHeaders)
-            }
-            .cardButton().contextMenu { FavoriteMenuButton(item: item, name: episode.video.videoName) }
-        case .live(let channel):
-            plate(title: channel.name, detail: channel.displayGroup, action: { store.watchFavorite(channel) }) {
-                ChannelLogo(channel: channel).frame(width: 140, height: 140)
-            }
-        case .music(let track):
-            plate(title: track.title, detail: track.artistLine, action: { store.music.play(track) }) {
-                MusicArtwork(url: track.artwork, size: 170)
-            }
-        case .cloud(let file):
-            let cloud = CloudFile(id: file.fileID, name: file.fileName, isFolder: false, size: file.size)
-            plate(title: file.fileName, detail: CloudFiles.drive(key: file.driveKey)?.name ?? file.driveKey, action: { store.play(file) }) {
-                Image(systemName: cloud.symbol).font(.system(size: 72, weight: .medium)).foregroundStyle(cloud.tint)
-            }
-        }
-    }
-
-    private var name: String {
-        switch item {
-        case .live(let channel): channel.name
-        case .music(let track): track.title
-        case .cloud(let file): file.fileName
-        case .video(let video): video.videoName
-        case .episode(let episode): episode.video.videoName
-        }
-    }
-
-    private func plate<Art: View>(title: String, detail: String, action: @escaping () -> Void, @ViewBuilder art: () -> Art) -> some View {
-        Button(action: action) {
-            VStack(spacing: 14) {
-                art().frame(maxWidth: .infinity, maxHeight: .infinity)
-                VStack(spacing: 2) {
-                    Text(title).font(.system(size: 24, weight: .semibold))
-                    Text(detail.isEmpty ? " " : detail).font(.system(size: 20)).opacity(0.6)
-                }
-                .lineLimit(1).padding(.horizontal, 12)
-            }
-            .padding(.vertical, 22)
-            .frame(width: WatchNowTVCover.width, height: WatchNowTVCover.height)
-        }
-        .buttonStyle(WatchNowTVPlateStyle())
-        .contextMenu { FavoriteMenuButton(item: item, name: name) }
     }
 }
 

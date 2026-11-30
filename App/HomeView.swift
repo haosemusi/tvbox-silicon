@@ -3,7 +3,6 @@ import TVCore
 
 struct HomeView: View {
     @Environment(Store.self) private var store
-    private var openSection = SectionOpener()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -12,7 +11,6 @@ struct HomeView: View {
     #endif
     @AppStorage(HomeSection.continueWatching.key) private var showsContinueWatching = true
     @AppStorage(HomeSection.recommendations.key) private var showsRecommendations = true
-    @AppStorage(HomeSection.favorites.key) private var showsFavorites = true
     /// The first frame is only the section placeholders. The source row is built on the next turn, so the page can appear before that layout.
     private var settled: Bool { store.watchNow.settled }
 
@@ -52,7 +50,6 @@ struct HomeView: View {
             switch section {
             case .continueWatching: showsContinueWatching
             case .recommendations: showsRecommendations
-            case .favorites: showsFavorites
             }
         })
     }
@@ -64,7 +61,7 @@ struct HomeView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     Group {
-                        if store.subscription != nil, !settled, showsPlaceholder {
+                        if store.subscription != nil, !settled, !shownSections.isEmpty {
                             placeholders
                         } else {
                             sections
@@ -99,22 +96,15 @@ struct HomeView: View {
         #endif
     }
 
-    /// A section that will be on the page once it is built. Empty data is skipped so a placeholder does not appear and then vanish.
-    private var showsPlaceholder: Bool {
-        showsContinueWatching
-            || showsRecommendations
-            || (showsFavorites && !store.favorites.items.isEmpty)
-    }
-
     @ViewBuilder private var sections: some View {
         let history = showsContinueWatching ? store.visibleHistory : []
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
             if let config = store.subscription {
-                if showsRecommendations || showsContinueWatching {
+                if shownSections.isEmpty {
+                    allHidden
+                } else {
                     RecommendationsView(config: config, showsContinueWatching: showsContinueWatching, showsRecommendations: showsRecommendations)
                 }
-                if showsFavorites, !store.favorites.items.isEmpty { favorites }
-                if shownSections.isEmpty { allHidden }
             } else {
                 if !history.isEmpty {
                     VStack(alignment: .leading, spacing: Layout.headerSpacing) {
@@ -128,37 +118,12 @@ struct HomeView: View {
     }
 
     private var placeholders: some View {
-        VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-            if showsRecommendations || showsContinueWatching {
-                VStack(alignment: .leading, spacing: 16) {
-                    ChipSkeletonRow()
-                    PosterSkeletonGrid()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(L10n.text("Loading…"))
-            }
-            if showsFavorites, !store.favorites.items.isEmpty {
-                loadingSection(HomeSection.favorites.title, action: { openSection(.favorites) }) { cardRow }
-            }
+        VStack(alignment: .leading, spacing: 16) {
+            ChipSkeletonRow()
+            PosterSkeletonGrid()
         }
-    }
-
-    private func loadingSection<Content: View>(_ title: String, action: @escaping () -> Void, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            SectionHeader(title: title, action: action)
-            content()
-        }
-    }
-
-    private var cardRow: some View {
-        HStack(spacing: Layout.cardSpacing) {
-            ForEach(0..<4, id: \.self) { _ in
-                SkeletonBlock(cornerRadius: 16)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 92)
-            }
-        }
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.text("Loading…"))
     }
 
     // MARK: Welcome
@@ -267,19 +232,6 @@ struct HomeView: View {
                      action: L10n.text("Settings"), actionSymbol: AppSection.settings.icon) { store.section = .settings }
             .padding(.top, 20)
     }
-
-    private var favorites: some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            SectionHeader(title: L10n.text("Favorites")) { openSection(.favorites) }
-            ChipRow {
-                HStack(spacing: Layout.cardSpacing) {
-                    ForEach(Array(store.favorites.items.prefix(12))) { item in
-                        HomeFavoriteCard(item: item).frame(width: Layout.cardMin)
-                    }
-                }.padding(.vertical, 6)
-            }
-        }
-    }
 }
 
 struct WatchNowRefresh: ViewModifier {
@@ -342,182 +294,6 @@ struct ContinueWatchingGrid: View {
             Button(L10n.text("Playback History"), systemImage: AppSection.history.icon) { openSection(.history) }
                 .controlButton()
         }
-    }
-}
-
-#if os(tvOS)
-/// A favorite on Watch Now as one tile: quiet at rest, a white plate with dark text under focus. No heart: everything in
-/// the row is a favorite.
-private struct FavoriteTile<Content: View>: View {
-    @Environment(\.isFocused) private var focused
-    @ViewBuilder let content: Content
-    var body: some View {
-        content
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { TileSurface(focused: focused, radius: 16) }
-        // Primary and secondary text turn dark on the white plate.
-        .environment(\.colorScheme, focused ? .light : .dark)
-    }
-}
-#endif
-
-/// One of the 12 newest favorites on Watch Now, in the same panel as a channel card.
-private struct HomeFavoriteCard: View {
-    @Environment(Store.self) private var store
-    @Environment(\.stripDrag) private var drag
-    let item: FavoriteItem
-    #if os(tvOS)
-    private static let thumb: CGFloat = 72
-    #else
-    private static let thumb: CGFloat = 50
-    #endif
-    private static let posterWidth = thumb * 2 / 3
-
-    var body: some View {
-        #if os(tvOS)
-        tvBody
-        #else
-        cardBody
-        #endif
-    }
-
-    #if os(tvOS)
-    /// One focusable tile per favorite, lit up on focus like the source cards. A heart button beside the card's own focus
-    /// plate stuck out of it, and the remote could not press it: the tile's menu (press and hold) removes the favorite.
-    @ViewBuilder private var tvBody: some View {
-        switch item {
-        case .live(let channel):
-            tvButton(name: channel.name) { store.watchFavorite(channel) } label: {
-                media(ChannelLogo(channel: channel), title: channel.name, subtitle: channel.displayGroup)
-            }
-        case .video(let video):
-            let label = media(poster(url: video.poster, headers: video.posterHeaders), title: video.videoName, subtitle: video.sourceName)
-            if let listing = video.listingVideo(), let client = store.catalogClient(for: video) {
-                RouteLink { VideoDetailView(video: listing, client: client) } label: { FavoriteTile { label } }
-                    .tileButton()
-                    .contextMenu { FavoriteMenuButton(item: item, name: video.videoName) }
-            } else {
-                tvButton(name: video.videoName) { store.reportMissingFavoriteSource() } label: { label }
-            }
-        case .episode(let episode):
-            tvButton(name: episode.video.videoName) { store.play(episode) } label: {
-                media(poster(url: episode.video.poster, headers: episode.video.posterHeaders), title: episode.video.videoName, subtitle: episode.episodeName)
-            }
-        case .music(let track):
-            tvButton(name: track.title) { store.music.play(track) } label: {
-                media(MusicArtwork(url: track.artwork, size: Self.thumb), title: track.title, subtitle: track.artistLine)
-            }
-        case .cloud(let file):
-            let cloud = CloudFile(id: file.fileID, name: file.fileName, isFolder: false, size: file.size)
-            tvButton(name: file.fileName) { store.play(file) } label: {
-                FileRowLabel(symbol: cloud.symbol, tint: cloud.tint, title: file.fileName,
-                             subtitle: CloudFiles.drive(key: file.driveKey)?.name ?? file.driveKey)
-            }
-        }
-    }
-
-    private func tvButton<Label: View>(name: String, action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
-        Button(action: action) { FavoriteTile { label() } }
-            .tileButton()
-            .contextMenu { FavoriteMenuButton(item: item, name: name) }
-    }
-    #endif
-
-    @ViewBuilder private var cardBody: some View {
-        switch item {
-        case .live(let channel):
-            ChannelCard(channel: channel) { store.watchFavorite($0) }
-        case .video(let video):
-            videoCard(video)
-        case .episode(let episode):
-            episodeCard(episode)
-        case .music(let track):
-            musicCard(track)
-        case .cloud(let file):
-            cloudCard(file)
-        }
-    }
-
-    private func videoCard(_ video: FavoriteVideo) -> some View {
-        HStack(spacing: 10) {
-            FavoriteVideoOpener(video: video) {
-                media(poster(url: video.poster, headers: video.posterHeaders), title: video.videoName, subtitle: video.sourceName)
-            }
-            FavoriteHeartButton(item: .video(video), name: video.videoName)
-                .fixedSize()
-                .allowsHitTesting(drag?.active != true)
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel()
-    }
-
-    private func episodeCard(_ episode: FavoriteEpisode) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                if drag?.active != true { store.play(episode) }
-            } label: {
-                media(poster(url: episode.video.poster, headers: episode.video.posterHeaders), title: episode.video.videoName, subtitle: episode.episodeName)
-            }
-            .cardButton()
-            FavoriteHeartButton(item: .episode(episode), name: episode.video.videoName)
-                .fixedSize()
-                .allowsHitTesting(drag?.active != true)
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel()
-    }
-
-    private func musicCard(_ track: MusicTrack) -> some View {
-        HStack(spacing: 10) {
-            Button {
-                if drag?.active != true { store.music.play(track) }
-            } label: {
-                media(MusicArtwork(url: track.artwork, size: Self.thumb), title: track.title, subtitle: track.artistLine)
-            }
-            .cardButton()
-            FavoriteHeartButton(item: .music(track), name: track.title)
-                .fixedSize()
-                .allowsHitTesting(drag?.active != true)
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel()
-    }
-
-    private func cloudCard(_ file: FavoriteCloudFile) -> some View {
-        let cloud = CloudFile(id: file.fileID, name: file.fileName, isFolder: false, size: file.size)
-        let driveName = CloudFiles.drive(key: file.driveKey)?.name ?? file.driveKey
-        return HStack(spacing: 10) {
-            Button {
-                if drag?.active != true { store.play(file) }
-            } label: {
-                FileRowLabel(symbol: cloud.symbol, tint: cloud.tint, title: file.fileName, subtitle: driveName)
-            }
-            .rowCardButton()
-            FavoriteHeartButton(item: .cloud(file), name: file.fileName)
-                .fixedSize()
-                .allowsHitTesting(drag?.active != true)
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel()
-    }
-
-    private func poster(url: URL?, headers: [String: String]) -> some View {
-        PosterImage(url: url, headers: headers)
-            .frame(width: Self.posterWidth, height: Self.thumb)
-            .posterClip(RoundedRectangle(cornerRadius: Self.thumb * 0.28, style: .continuous))
-    }
-
-    private func media<Art: View>(_ art: Art, title: String, subtitle: String) -> some View {
-        HStack(spacing: 14) {
-            art
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(Rectangle())
     }
 }
 
@@ -628,7 +404,7 @@ private enum PosterSurface {
 
 /// A section of Watch Now that Settings can hide. Each one shows until it is switched off.
 enum HomeSection: String, CaseIterable, Identifiable {
-    case continueWatching, recommendations, favorites
+    case continueWatching, recommendations
     var id: String { rawValue }
     /// The sections Watch Now has.
     static var available: [HomeSection] { allCases }
@@ -638,21 +414,18 @@ enum HomeSection: String, CaseIterable, Identifiable {
         switch self {
         case .continueWatching: L10n.text("Continue Watching")
         case .recommendations: AppSection.sites.title
-        case .favorites: L10n.text("Favorites")
         }
     }
     var symbol: String {
         switch self {
         case .continueWatching: AppSection.history.icon
         case .recommendations: "sparkles"
-        case .favorites: AppSection.favorites.icon
         }
     }
     var tint: Color {
         switch self {
         case .continueWatching: Brand.amber
         case .recommendations: .orange
-        case .favorites: Brand.rose
         }
     }
 }

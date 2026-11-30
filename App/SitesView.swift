@@ -3524,8 +3524,7 @@ struct VideoDetailView: View {
     }
 
     @ViewBuilder private var watchPlayer: some View {
-        // One cover from opening the page to the first picture: the player's own wait stays under it, so nothing
-        // swaps or flickers on the way.
+        // Keep the same cover and loading indicator from opening the page to the first picture.
         let covered = watchChannel == nil || (!playerStarted && !fullScreen)
         ZStack {
             if let channel = watchChannel {
@@ -3540,10 +3539,11 @@ struct VideoDetailView: View {
     /// The cover's words while it waits: the source finding the episode's link, then the page's player getting it ready.
     private func coverStatus(_ elapsed: TimeInterval) -> PlaybackWait {
         if let session = playerSession, let channel = watchChannel, loadingEpisode == nil {
-            return session.wait(elapsed: elapsed, resume: channel.resumePosition, linesHint: false)
+            return session.wait(elapsed: min(elapsed, max(0, Date().timeIntervalSince(session.openedAt))),
+                                resume: channel.resumePosition, linesHint: false)
         }
         let progress = LoadingProgress.source(client.site, origin: client.origin, title: busyTitle)
-        return PlaybackWait(message: progress.title, detail: progress.detail)
+        return PlaybackWait(message: progress.title, caption: progress.fraction?.formatted(.percent.precision(.fractionLength(0))))
     }
 
     private func setFullScreen(landscape: Bool) {

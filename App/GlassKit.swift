@@ -1009,6 +1009,8 @@ struct Chip: View {
     var subtitle: String? = nil
     /// Finished, such as a comic chapter read to the end: a small checkmark, and a dimmed title unless selected.
     var read = false
+    /// Displays only this symbol in place of the title, which still names the chip for accessibility.
+    var icon: String? = nil
     let action: () -> Void
     @Environment(\.stripDrag) private var drag
     var body: some View {
@@ -1016,7 +1018,9 @@ struct Chip: View {
             HStack(spacing: 5) {
                 if mark { BilibiliGlyph(size: 22).foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(BilibiliMark.blue)) }
                 if read { Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)) }
-                if let subtitle {
+                if let icon {
+                    Label(title, systemImage: icon).labelStyle(.iconOnly)
+                } else if let subtitle {
                     VStack(spacing: 0) { Text(title).lineLimit(1); EpisodeFileDetail(text: subtitle) }
                 } else {
                     Text(title).lineLimit(1).opacity(read && !selected ? 0.6 : 1)
@@ -1469,8 +1473,6 @@ struct LoadingProgress {
     var detail: String? = nil
     var fraction: Double? = nil
     var reason: String? = nil
-    /// The last steps taken, newest last; the card shows the latest two under the detail.
-    var steps: [String] = []
 }
 
 extension LoadingProgress {
@@ -1541,9 +1543,6 @@ struct LoadingCard: View {
                     Text(state.title).font(.callout.weight(.semibold)).lineLimit(1)
                     if let detail = state.detail {
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                    }
-                    ForEach(Array(state.steps.suffix(2).enumerated()), id: \.offset) { _, step in
-                        Text(step).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 16)

@@ -369,6 +369,8 @@ public struct Channel: Identifiable, Codable, Hashable, Sendable {
     public var playbackModes: PlaybackModes? = nil
     /// The Bilibili part playing, for its chapters, subtitles and the account's watch progress. Not saved.
     public var bilibiliPart: BilibiliAPI.Part? = nil
+    /// A live plugin's HLS playback hint, used to choose the startup path. Not saved with favorites.
+    public var isLiveHLS: Bool? = nil
     /// A live channel's other addresses, after `url`: a playlist that lists the channel more than once in a group, or
     /// TVBox's `url1#url2`. The player tries the next when one doesn't play (#679). Saved with a favorite.
     public var alternates: [ChannelLine] = []

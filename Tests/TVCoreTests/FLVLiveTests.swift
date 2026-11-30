@@ -60,6 +60,18 @@ struct FLVLiveTests {
         #expect(LivePluginCatalog.options(reply).map(\.flv) == [false, true])
     }
 
+    @Test func pluginLiveHLSHintsKeepOnDemandPlaylistsOffTheFastPath() throws {
+        let reply = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        [{"qualitys":[
+          {"url":"https://example.test/live","playbackHints":{"streamFormat":"hlsLive"}},
+          {"url":"https://example.test/vod.m3u8","playbackHints":{"streamFormat":"hlsVod"}},
+          {"url":"https://example.test/replay.m3u8","playbackHints":{"isLive":false}},
+          {"url":"https://example.test/unknown.m3u8"}
+        ]}]
+        """#.utf8))
+        #expect(LivePluginCatalog.options(reply).map(\.isLiveHLS) == [true, false, false, nil])
+    }
+
     @Test func runsBeginAtKeyframesAfterTheMinimum() throws {
         var segmenter = FLVSegmenter()
         var runs: [FLVSegmenter.Run] = []
@@ -113,6 +125,42 @@ struct FLVLiveTests {
 // MARK: Going on from a fresh address
 
 extension FLVLiveTests {
+    @Test func anFLVPlaylistStartsBeforeTheThirdSegment() async throws {
+        let fixture = try #require(Bundle.module.url(forResource: "live-h264-aac", withExtension: "flv", subdirectory: "Fixtures"))
+        var reader = FLVTagReader()
+        // Four seconds plus the next keyframe completes two segments, with the connection still open.
+        let partial = Self.file(try reader.append(Data(contentsOf: fixture)).filter { $0.time <= 4050 })
+        let server = try await LiveServer.start(["/live.flv": partial], holdsOpen: true)
+        defer { server.stop() }
+        let session = FLVLiveSession(url: URL(string: "http://127.0.0.1:\(server.port)/live.flv")!, headers: [:], device: RemuxSession.device())
+        defer { session.close() }
+        try await session.start()
+        let start = ContinuousClock.now
+        let playlist = try #require(await session.playlist(0))
+        #expect(start.duration(to: .now) < .seconds(2))
+        #expect(playlist.components(separatedBy: "#EXTINF:").count == 3)
+        #expect(!playlist.contains("#EXT-X-ENDLIST"))
+        #expect(try await !session.segment(track: 0, index: 0).isEmpty)
+    }
+
+    @Test func cancelledFLVStartupStopsWaitingForTheFirstSegment() async throws {
+        let server = try await LiveServer.start(["/slow.flv": Self.file([])], holdsOpen: true)
+        defer { server.stop() }
+        let session = FLVLiveSession(url: URL(string: "http://127.0.0.1:\(server.port)/slow.flv")!, headers: ["X-Test": "1"], device: RemuxSession.device())
+        defer { session.close() }
+        let opening = Task { try await session.start() }
+        defer { opening.cancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while server.headers("/slow.flv")["x-test"] == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(server.headers("/slow.flv")["x-test"] == "1")
+        let start = ContinuousClock.now
+        opening.cancel()
+        await #expect(throws: CancellationError.self) { try await opening.value }
+        #expect(start.duration(to: .now) < .seconds(2))
+    }
+
     @Test func aResumedStreamSkipsPicturesAlreadyPlayed() throws {
         var first = FLVSegmenter()
         _ = first.add(Tag(type: 9, time: 0, body: Self.avcConfig))
@@ -191,7 +239,7 @@ private final class LiveServer: @unchecked Sendable {
         self.listener = listener; self.port = port; self.requests = requests
     }
 
-    static func start(_ bodies: [String: Data]) async throws -> LiveServer {
+    static func start(_ bodies: [String: Data], holdsOpen: Bool = false) async throws -> LiveServer {
         let listener = try NWListener(using: .tcp)
         let queue = DispatchQueue(label: "live.server")
         let requests = OSAllocatedUnfairLock<[String: [String: String]]>(initialState: [:])
@@ -213,7 +261,13 @@ private final class LiveServer: @unchecked Sendable {
                 }
                 // No length: the stream lasts until the server ends it.
                 let header = "HTTP/1.1 200 OK\r\nContent-Type: video/x-flv\r\nConnection: close\r\n\r\n"
-                connection.send(content: Data(header.utf8) + body, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+                connection.send(content: Data(header.utf8) + body, isComplete: true, completion: .contentProcessed { _ in
+                    if holdsOpen {
+                        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, _, _ in connection.cancel() }
+                    } else {
+                        connection.cancel()
+                    }
+                })
             }
         }
         let port: UInt16 = try await withCheckedThrowingContinuation { continuation in

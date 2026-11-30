@@ -1078,8 +1078,9 @@ struct RecommendationsView: View {
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let site { recommendationControls(site) }
-            if showsContinueWatching { continueWatchingButton.tvFocusSection() }
-            if !categories.isEmpty || showsBilibiliRecommendations { categoryChips.tvFocusSection() }
+            if showsContinueWatching || !categories.isEmpty || showsBilibiliRecommendations {
+                categoryChips.tvFocusSection()
+            }
             if site != nil, let error = model.error {
                 Text(error).foregroundStyle(.secondary)
                 Button(L10n.text("Retry")) { Task { await watchNow.refresh(model: model) } }
@@ -1093,21 +1094,6 @@ struct RecommendationsView: View {
         #if os(tvOS)
         .defaultFocus($focusedTab, showsContinueWatching ? .continueWatching : categories.first.map { .category($0.id) })
         #endif
-    }
-
-    private var continueWatchingButton: some View {
-        let selected = currentTab == .continueWatching
-        return Button { selectTab(.continueWatching) } label: {
-            Label(L10n.text("Continue Watching"), systemImage: AppSection.history.icon)
-        }
-        #if os(tvOS)
-        .glassPill(selected: selected)
-        .focused($focusedTab, equals: .continueWatching)
-        #else
-        .controlButton(prominent: selected)
-        #endif
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
-        .accessibilityIdentifier("home.continueWatching")
     }
 
     private func posterRemarks(_ remarks: String) -> String {
@@ -1245,6 +1231,12 @@ struct RecommendationsView: View {
         ScrollViewReader { proxy in
             ChipRow {
                 HStack(spacing: 8) {
+                    if showsContinueWatching {
+                        let title = L10n.text("Continue Watching")
+                        tabChip(.continueWatching, title: title, icon: AppSection.history.icon)
+                            .help(title)
+                            .accessibilityIdentifier("home.continueWatching")
+                    }
                     if showsBilibiliRecommendations {
                         tabChip(.recommendations, title: L10n.text("Recommendations"))
                             .accessibilityIdentifier("recommendations.category.bilibili-home")
@@ -1274,8 +1266,8 @@ struct RecommendationsView: View {
         watchNow.filters = nil
     }
 
-    @ViewBuilder private func tabChip(_ tab: Tab, title: String) -> some View {
-        let chip = Chip(title: title, selected: tab == currentTab) { selectTab(tab) }
+    @ViewBuilder private func tabChip(_ tab: Tab, title: String, icon: String? = nil) -> some View {
+        let chip = Chip(title: title, selected: tab == currentTab, icon: icon) { selectTab(tab) }
         #if os(tvOS)
         chip.focused($focusedTab, equals: tab)
         #else

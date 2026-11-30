@@ -380,23 +380,7 @@ import IOKit.pwr_mgt
         var httpStatus: Int?
     }
     private(set) var transfer = Transfer()
-    /// What the player did for this episode so far, newest last: the wait's small print.
-    private(set) var steps: [String] = []
-    /// Adds a step to the wait's small print; once the picture shows there is no wait to tell about.
-    private func note(_ step: String) {
-        guard loading || !showsPicture, steps.last != step else { return }
-        steps.append(step)
-        if steps.count > 4 { steps.removeFirst() }
-        noteKind = nil
-    }
-    /// A step that counts up: each count replaces the last one of the same `kind`.
-    private func note(_ step: String, replacing kind: String) {
-        guard loading || !showsPicture else { return }
-        if noteKind == kind, !steps.isEmpty { steps[steps.count - 1] = step; return }
-        note(step)
-        noteKind = kind
-    }
-    private var noteKind: String?
+    private var waitActivity: String?
     private var sampler: Task<Void, Never>?
     private var endObserver: NSObjectProtocol?
     private var timeObservation: NSKeyValueObservation?
@@ -457,9 +441,13 @@ import IOKit.pwr_mgt
             // A live quality is another stream address, fetched now; live has no position to keep.
             let active = generation
             Task {
-                guard let resolved = try? await LiveCatalog.resolve(Channel(name: channel.name, group: channel.group, url: url, logo: channel.logo)),
-                      self.generation == active else { return }
+                guard let resolved = try? await LiveCatalog.resolve(Channel(name: channel.name, group: channel.group, url: url, logo: channel.logo)) else { return }
+                guard self.generation == active else {
+                    Remux.stop(resolved.channel.url); CENCStreams.stop(resolved.channel.url)
+                    return
+                }
                 self.detachItem()
+                if let previous = self.automatic, previous != resolved.channel.url { Remux.stop(previous); CENCStreams.stop(previous) }
                 self.quality = resolved.current ?? quality
                 self.liveRoom = Channel(name: channel.name, group: channel.group, url: url, logo: channel.logo)
                 self.resetLiveStartup()
@@ -554,7 +542,7 @@ import IOKit.pwr_mgt
             }
             Diagnostics.shared.record(.warning, "player", "bilibili live startup switching from=\(url.host() ?? "-") to=\(next.url.host() ?? "-")")
             self.retrying(via: "live-line")
-            self.note(L10n.text("The connection dropped. Reconnecting"))
+            self.waitActivity = L10n.text("Reconnecting…")
             let replacement = Channel(name: channel.name, group: channel.group, url: next.url, logo: channel.logo, headers: next.headers)
             self.playing = replacement
             self.automatic = next.url
@@ -577,13 +565,17 @@ import IOKit.pwr_mgt
         detachItem(); observation = nil
         let active = generation
         Diagnostics.shared.record(.warning, "player", "live retry room=\(room.url.absoluteString) played=\(played.map { "\(Int($0.components.seconds))s" } ?? "-")")
-        note(L10n.text("The connection dropped. Reconnecting"))
+        waitActivity = L10n.text("Reconnecting…")
         Task {
             do {
                 let resolved = try await LiveCatalog.resolve(room)
-                guard self.generation == active else { return }
+                guard self.generation == active else {
+                    Remux.stop(resolved.channel.url); CENCStreams.stop(resolved.channel.url)
+                    return
+                }
                 self.liveRetrying = false
                 self.resetLiveStartup()
+                if let previous = self.automatic, previous != resolved.channel.url { Remux.stop(previous); CENCStreams.stop(previous) }
                 self.playing = resolved.channel
                 self.automatic = resolved.channel.url
                 self.configure(resolved.channel, url: resolved.channel.url, generation: active)
@@ -811,7 +803,7 @@ import IOKit.pwr_mgt
         reopenedAfterDrop = true; retrying(via: "drop")
         detachItem(); observation = nil; loading = true
         Diagnostics.shared.record(.warning, "player", "dropped host=\(transfer.host ?? url.host() ?? "-") at=\(Int(position))s attempt=\(dropRecovery.attempts) \(failure.map(Self.describe) ?? "-"); reopening")
-        note(L10n.text("The connection dropped. Reconnecting"))
+        waitActivity = L10n.text("Reconnecting…")
         preparation = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, self.generation == active, !Task.isCancelled else { return }
@@ -883,7 +875,6 @@ import IOKit.pwr_mgt
         retrying(via: "audio")
         detachItem(); observation = nil
         Diagnostics.shared.record(.warning, "player", "format refused; repackaging host=\(url.host() ?? "-") \(Self.describe(failure!))")
-        note(L10n.text("Repackaging the video for this device"))
         loading = true
         preparation = Task { [weak self] in
             var remuxed: URL?
@@ -933,7 +924,6 @@ import IOKit.pwr_mgt
             case .dash(let master): next = master
             case .live(let stream): next = stream
             case .repackage(let source):
-                self.note(L10n.text("Repackaging the video for this device"))
                 next = try? await Self.remux(source, channel: channel)
                 guard self.generation == active, !Task.isCancelled else { if let next { Remux.stop(next) }; return }
             case .webPage:
@@ -1353,14 +1343,13 @@ import IOKit.pwr_mgt
         if let readyAt = lineReadyAt, readyAt.duration(to: .now) > .seconds(60) { triedLines = [line] }
         guard let next = (1..<lines.count).map({ (line + $0) % lines.count }).first(where: { !triedLines.contains($0) }) else { return false }
         Diagnostics.shared.record(.warning, "player", "line \(line + 1)/\(lines.count) \(failure.map(Self.describe) ?? "not ready"); trying line \(next + 1)")
-        let failed = line
         line = next; triedLines.insert(next)
         // The same play goes on, on another line: one attempt, not one per line.
         let carried = attempt?.outcome == nil ? attempt : nil; attempt = nil
         open(lines[next])
         if let carried { attempt = carried }
         retrying(via: "line")
-        note(L10n.text("Line %@ didn't play. Trying line %@.", "\(failed + 1)", "\(next + 1)"))
+        waitActivity = L10n.text("Trying line %@…", "\(next + 1)")
         return true
     }
 
@@ -1401,7 +1390,6 @@ import IOKit.pwr_mgt
                 self.listen(chat, generation: activeGeneration)
             }
             if let room {
-                self.note(L10n.text("Finding the live stream"))
                 let requestedAt = Date()
                 do { (channel, liveQualities, liveQuality) = try await LiveCatalog.resolve(channel) }
                 catch {
@@ -1433,7 +1421,7 @@ import IOKit.pwr_mgt
             if prepared.matroska {
                 if let line = self.onUnplayableFile?() {
                     Diagnostics.shared.record(.warning, "player", "mkv original; switching to line=\(line)")
-                    self.switchNotice = L10n.text("The original file is MKV, which Apple devices can't play, so the %@ line is playing instead.", line)
+                    self.switchNotice = L10n.text("Switching to %@…", line)
                     return
                 }
                 Diagnostics.shared.record(.warning, "player", "mkv original; no transcoded line")
@@ -1494,9 +1482,6 @@ import IOKit.pwr_mgt
             Diagnostics.shared.failure("player", "audio session", error)
         }
         #endif
-        if !url.isFileURL {
-            note(L10n.text("Connecting to %@", Self.server(CloudStreams.transfer(for: url)?.host ?? Remux.transfer(for: url)?.host ?? url.host())))
-        }
         #if os(tvOS)
         // In SDR mode AVPlayer refuses a repackaged HDR stream before it loads, so before AVKit could ask for HDR.
         if let picture = Remux.hdrPicture(url), HDRDisplay.needsSwitch(to: picture) {
@@ -1526,7 +1511,14 @@ import IOKit.pwr_mgt
         if qaSpeed > 0 { player.defaultRate = qaSpeed }
         #endif
         if pendingResume != nil { seekAhead() }
-        else if !startsPaused { player.play() }
+        else if !startsPaused {
+            if (isLive && (channel.isLiveHLS ?? (url.pathExtension.lowercased() == "m3u8"))) || Remux.isLiveFLV(url) {
+                // Start as soon as the live item can play. Keep AVPlayer's stall recovery enabled afterward.
+                player.playImmediately(atRate: player.defaultRate)
+            } else {
+                player.play()
+            }
+        }
         #if DEBUG
         // `-qaSeek <seconds>` starts playback there, for screenshots.
         let qaSeek = UserDefaults.standard.double(forKey: "qaSeek")
@@ -1605,7 +1597,6 @@ import IOKit.pwr_mgt
     /// can't be repackaged, the sound plays on as before.
     private func repackage(_ item: AVPlayerItem, channel: Channel, url: URL, generation active: UUID) {
         player.pause(); loading = true; retrying(via: "repackage")
-        note(L10n.text("Repackaging the video for this device"))
         Diagnostics.shared.record(.warning, "player", "no picture; repackaging host=\(url.host() ?? "-")")
         preparation = Task { [weak self] in
             let source: RemuxSource?
@@ -1691,7 +1682,6 @@ import IOKit.pwr_mgt
     private func repackageSegments(_ item: AVPlayerItem, channel: Channel, url: URL, generation active: UUID) {
         Diagnostics.shared.record(.warning, "player", "hls plays no picture; repackaging host=\(url.host() ?? "-")")
         retrying(via: "segments")
-        note(L10n.text("Repackaging the video for this device"))
         Remux.screenCaptured = Self.screenCaptured
         preparation = Task { [weak self] in
             var remuxed: URL?
@@ -1854,12 +1844,16 @@ import IOKit.pwr_mgt
                 if paused { self.clearBoost(); self.saveHistory() }
                 // The first frame lands a beat after playback starts; keep the artwork until then, so no black flashes between.
                 // A queued episode the queue moved to plays under the picture already on screen.
-                if playing, self.showsPicture { self.countPlay(.started) }
+                if playing, self.showsPicture {
+                    self.waitActivity = nil
+                    self.countPlay(.started)
+                }
                 if playing, !self.showsPicture {
                     Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .milliseconds(350))
                         guard let self, self.generation == activeGeneration, self.player.timeControlStatus == .playing, !self.showsPicture else { return }
                         self.showsPicture = true
+                        self.waitActivity = nil
                         self.countPlay(.started)
                         // How long the viewer waited, and from where it plays: a slow resume shows up in a report (#1455).
                         let seconds = self.player.currentTime().seconds
@@ -1932,7 +1926,7 @@ import IOKit.pwr_mgt
         if let upstream {
             next.host = upstream.host ?? next.host
             next.httpStatus = upstream.status.flatMap { (400..<600).contains($0) ? $0 : nil }
-            next.failure = upstream.failure ?? upstream.status.map { "HTTP \($0)" }
+            next.failure = upstream.failure ?? next.httpStatus.map { "HTTP \($0)" }
         }
         if next.failure == nil, let error = item.errorLog()?.events.last, let date = error.date, now.timeIntervalSince(date) < 30 {
             // The loopback server behind the episode stopped listening: AVPlayer would keep trying it for 30 s.
@@ -1941,8 +1935,6 @@ import IOKit.pwr_mgt
             if (400..<600).contains(error.errorStatusCode) { next.httpStatus = error.errorStatusCode }
             next.failure = error.errorComment ?? "\(error.errorDomain) \(error.errorStatusCode)"
         }
-        if transfer.received == 0, next.received > 0 { note(L10n.text("Receiving video from %@", Self.server(next.host))) }
-        if let failure = next.failure, failure != transfer.failure { note(L10n.text("Trouble with %@ (%@), trying again", Self.server(next.host), failure)) }
         transfer = next
         #if DEBUG
         if QALaunch.page?.hasPrefix("play-source:") == true || QALaunch.page == "resume-last" || UserDefaults.standard.string(forKey: "qaPlay") != nil
@@ -2051,7 +2043,7 @@ import IOKit.pwr_mgt
         preparation?.cancel(); preparation = nil
         lineWatch?.cancel(); lineWatch = nil
         sampler?.cancel(); sampler = nil
-        transfer = Transfer(); steps = []
+        transfer = Transfer(); waitActivity = nil
         if let proxy { Task { await proxy.stop() } }; proxy = nil
         #if os(macOS)
         directLiveHLS = nil
@@ -2141,8 +2133,6 @@ import IOKit.pwr_mgt
             return
         }
         restoringPosition = true
-        let pattern: Duration.TimeFormatStyle.Pattern = target >= 3600 ? .hourMinuteSecond : .minuteSecond
-        note(L10n.text("Jumping to %@", Duration.seconds(Int(target)).formatted(.time(pattern: pattern))))
         // Up to 10 s early, at the keyframe before the saved place: the player shows it without first reading and
         // decoding the frames up to the exact second (half a second and more from a cloud drive).
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 10, preferredTimescale: 600),
@@ -2220,6 +2210,7 @@ extension PlaybackSession {
         if Remux.refusesHDR, Self.refusedMatching != HDRDisplay.matching { Remux.refusesHDR = false }
         #endif
         var address = channel.url
+        if Remux.isRemuxed(address) { return Prepared(url: address) }
         do { address = try await EmbeddedJarHost.shared.recoverProxy(address) }
         catch {
             if !Task.isCancelled { Diagnostics.shared.failure("player", "plugin proxy source=\(channel.historyContext?.sourceKey ?? "-")", error) }
@@ -2228,7 +2219,6 @@ extension PlaybackSession {
         var prepared = Prepared(url: address)
         // A file from Cloud Files streams from its drive.
         if CloudFiles.isFile(address) {
-            note(L10n.text("Getting the file from the drive"))
             do { address = try await CloudFiles.prepare(address) }
             catch {
                 if !Task.isCancelled { Diagnostics.shared.failure("player", "cloud file \(channel.historyContext?.episodeFlag ?? "-")", error) }
@@ -2273,7 +2263,6 @@ extension PlaybackSession {
         // MKV, AVI, FLV, WMV and RMVB from a drive play repackaged as HLS; AVPlayer opens none of them.
         if address.scheme == CloudStreams.scheme, await CloudStreams.needsRemux(address) {
             try Task.checkCancellation()
-            note(L10n.text("Repackaging the video for this device"))
             if let source = await CloudStreams.remuxSource(for: address), let url = try await Self.remux(source, channel: channel) {
                 prepared.url = url
                 return prepared
@@ -2284,11 +2273,13 @@ extension PlaybackSession {
         }
         // A downloaded episode plays from disk: its file, or its HLS through a loopback server.
         if address.scheme == DownloadLibrary.scheme {
-            note(L10n.text("Opening the cached video"))
+            let active = generation
             do {
                 address = try await DownloadLibrary.shared.playbackAddress(for: address) { fraction in
                     Task { @MainActor [weak self] in
-                        self?.note(L10n.text("Preparing the cached video for this device · %lld%%", Int(fraction * 100)), replacing: "rewrap")
+                        guard let self, self.generation == active, !self.showsPicture else { return }
+                        let progress = fraction.formatted(.percent.precision(.fractionLength(0)))
+                        self.waitActivity = L10n.text("Preparing download · %@", progress)
                     }
                 }
             }
@@ -2303,7 +2294,6 @@ extension PlaybackSession {
         if !prepared.pluginProxy, channel.url.scheme == "http", Remux.hidesName(address),
            let source = await Remux.sniffedSource(address, headers: channel.headers, renewal: renewal(for: channel, length: nil, name: address.lastPathComponent)) {
             if Task.isCancelled { await source.close(); throw CancellationError() }
-            note(L10n.text("Repackaging the video for this device"))
             Diagnostics.shared.record(.info, "player", "plugin server sends a file to repackage")
             if let url = try await Self.remux(source, channel: channel) {
                 prepared.url = url
@@ -2315,7 +2305,6 @@ extension PlaybackSession {
         // AVPlayer tries it as it is.
         if Remux.handles(name: address.lastPathComponent) || DiscImage.handles(name: address.lastPathComponent),
            ["http", "https", "file"].contains(address.scheme) {
-            note(L10n.text("Repackaging the video for this device"))
             let source: RemuxSource?
             if address.isFileURL { source = try? Remux.fileSource(address) }
             else {
@@ -2355,7 +2344,7 @@ extension PlaybackSession {
         }
         #if os(macOS)
         if address.pathExtension.lowercased() == "m3u8", ["http", "https"].contains(address.scheme), channel.url.scheme != DownloadLibrary.scheme {
-            if platformLive, !EmbeddedJarHost.isPluginProxy(address) {
+            if platformLive || channel.isLiveHLS == true, !EmbeddedJarHost.isPluginProxy(address) {
                 prepared.directLiveHLS = true
                 return prepared
             }
@@ -2372,7 +2361,7 @@ extension PlaybackSession {
         }
         #else
         // A video whose playlist carries spliced-in ads opens through the loader that cuts them (#567); any other plays as it is.
-        if !platformLive, prepared.url == address, address.pathExtension.lowercased() == "m3u8", ["http", "https"].contains(address.scheme),
+        if !platformLive, channel.isLiveHLS != true, prepared.url == address, address.pathExtension.lowercased() == "m3u8", ["http", "https"].contains(address.scheme),
            channel.url.scheme != DownloadLibrary.scheme,
            let routed = await AdSkip.route(address, headers: channel.headers.merging(CloudStreams.playlistHeaders(for: address) ?? [:]) { $1 }) {
             prepared.url = routed
@@ -2422,6 +2411,7 @@ extension PlaybackSession {
     /// The local HLS adapter, or repackager, of a stream that won't play after all.
     fileprivate static func stopAdapter(_ prepared: Prepared) {
         Remux.stop(prepared.url)
+        CENCStreams.stop(prepared.url)
         #if os(macOS)
         if let adapter = prepared.adapter { Task { await adapter.stop() } }
         #endif
@@ -2564,7 +2554,7 @@ extension PlaybackSession {
         player.actionAtItemEnd = .pause
         generation = UUID()
         let activeGeneration = generation
-        transfer = Transfer(); steps = []
+        transfer = Transfer(); waitActivity = nil
         catalogDanmaku.clear()
         error = nil; switchNotice = nil; quality = nil
         // A queued next episode is a point video, never live. It is a play of its own, counted here: it never opens.
@@ -2583,53 +2573,6 @@ extension PlaybackSession {
         upcomingSkippedIntro = false
         advanced = channel
         onAdvance?(channel)
-    }
-}
-
-extension PlaybackSession {
-    /// The player's wait, with download speed against what the video needs.
-    var loadingProgress: LoadingProgress {
-        let transfer = transfer
-        // AVPlayer counts the first segment only once it finishes, so zero bytes means "not yet", not "stalled".
-        let speed = transfer.received > 0 ? transfer.bytesPerSecond.map(Self.rate) : nil
-        var progress = LoadingProgress(title: L10n.text(loading ? "Connecting…" : "Buffering…"))
-        if loading || !showsPicture { progress.steps = steps }
-        if let switchNotice {
-            progress.reason = switchNotice
-            return progress
-        }
-        if let speed {
-            progress.detail = transfer.required.map { L10n.text("%@ · needs %@", speed, Self.rate($0)) }
-                ?? L10n.text("Downloading at %@", speed)
-        } else if let host = transfer.host {
-            progress.detail = L10n.text("Waiting for %@", host)
-        }
-        let server = transfer.host ?? L10n.text("The video server")
-        if let status = transfer.httpStatus {
-            progress.reason = L10n.text("%@ returned an error (%@). The link may have expired: go back and play the episode again, or choose another line.", server, "HTTP \(status)")
-        } else if let failure = transfer.failure {
-            progress.reason = L10n.text("Couldn't load video from %@ (%@). Check the connection, or choose another line.", server, failure)
-        } else if transfer.received == 0 {
-            progress.reason = L10n.text("%@ hasn't delivered the first part of the video yet. The server may be slow or down; try another line.", server)
-        } else if let bytes = transfer.bytesPerSecond, let required = transfer.required, bytes < required {
-            progress.reason = L10n.text("%@ sends %@, but this video needs about %@. Try another line, or wait without skipping.", server, Self.rate(bytes), Self.rate(required))
-        } else {
-            progress.reason = L10n.text("The player is filling its buffer before playback continues.")
-        }
-        return progress
-    }
-    /// A server's name for the wait's small print; this device's own proxies stand for the source's server.
-    static func server(_ host: String?) -> String {
-        guard let host, !host.isEmpty, !["127.0.0.1", "localhost"].contains(host) else { return L10n.text("the video server") }
-        return host
-    }
-    private static func rate(_ bytesPerSecond: Double) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowsNonnumericFormatting = false // "0 KB", not "Zero KB"
-        // Int64(_:) traps on infinity, NaN and anything past Int64.max.
-        let bytes = bytesPerSecond.isFinite ? Int64(min(max(0, bytesPerSecond), 1e15)) : 0
-        return L10n.text("%@/s", formatter.string(fromByteCount: bytes))
     }
 }
 
@@ -2704,52 +2647,41 @@ extension PlaybackSession {
 }
 
 extension PlaybackSession {
-    /// The waiting screen's words: the facts `loadingProgress` reports, said calmly. Past
-    /// `PlaybackWait.detailsAfter` the small print joins them: how the download goes, and what the player did to get here.
     func wait(elapsed: TimeInterval, resume: Double?, linesHint: Bool) -> PlaybackWait {
-        var wait = message(elapsed: elapsed, resume: resume, linesHint: linesHint)
-        if elapsed >= PlaybackWait.detailsAfter {
-            wait.detail = downloadLine
-            if loading || !showsPicture { wait.steps = steps }
+        if let switchNotice { return PlaybackWait(message: switchNotice) }
+        let starting = loading || !showsPicture
+        if !savedDownload {
+            // AVFoundation retries failed requests on its own. Give it a moment before changing the message.
+            if elapsed >= 4, transfer.httpStatus != nil || transfer.failure != nil {
+                return PlaybackWait(message: L10n.text("The stream isn't responding…"), suggestsLines: linesHint)
+            }
+            if elapsed >= LoadingCard.patience {
+                if starting, transfer.received == 0, transfer.host != nil {
+                    return PlaybackWait(message: L10n.text("Waiting for the video server…"), suggestsLines: linesHint)
+                }
+                if let bytes = transfer.bytesPerSecond, let required = transfer.required, bytes < required {
+                    return PlaybackWait(message: L10n.text("Slow connection…"), caption: linesHint ? nil : downloadLine,
+                                        suggestsLines: linesHint)
+                }
+            }
         }
-        return wait
+        if starting, let waitActivity { return PlaybackWait(message: waitActivity) }
+        let progress = elapsed >= PlaybackWait.detailsAfter && !savedDownload ? downloadLine : nil
+        let caption = (starting ? Self.resumeCaption(resume) : nil) ?? progress
+        return PlaybackWait(message: L10n.text(starting ? "Preparing playback…" : "Buffering…"), caption: caption)
     }
 
-    /// How the download goes: its speed (against what the video needs, once known) and how much has arrived;
-    /// before the first bytes, the server it waits on.
     private var downloadLine: String? {
-        guard transfer.received > 0 else { return transfer.host.map { L10n.text("Waiting for %@", Self.server($0)) } }
-        let received = L10n.text("%@ received", ByteCountFormatter.string(fromByteCount: transfer.received, countStyle: .file))
-        guard let bytes = transfer.bytesPerSecond else { return received }
-        let speed = transfer.required.map { L10n.text("%@ · needs %@", Self.rate(bytes), Self.rate($0)) } ?? Self.rate(bytes)
-        return speed + " · " + received
+        guard transfer.received > 0, let speed = transfer.bytesPerSecond, speed.isFinite, speed > 0 else { return nil }
+        let bytes = Int64(min(speed, 1e15))
+        let rate = L10n.text("%@/s", ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+        return L10n.text("Downloading at %@", rate)
     }
 
-    /// The one calm line, and a second one suggesting another line only once the wait has run long.
-    private func message(elapsed: TimeInterval, resume: Double?, linesHint: Bool) -> PlaybackWait {
-        if let switchNotice { return PlaybackWait(message: Self.preparing(resume), caption: switchNotice) }
-        // A saved download waits only on this device (making its MP4, say): no server, line or connection to blame.
-        if savedDownload { return PlaybackWait(message: loading ? Self.preparing(resume) : L10n.text("Buffering…")) }
-        // AVFoundation retries a failed request by itself; give it a moment before saying so.
-        if elapsed >= 4, transfer.httpStatus != nil || transfer.failure != nil {
-            return PlaybackWait(message: L10n.text("This line isn't answering right now."), suggestsLines: linesHint)
-        }
-        if elapsed >= LoadingCard.patience {
-            if transfer.received == 0 {
-                return PlaybackWait(message: L10n.text("The server hasn't answered yet. Still trying…"), suggestsLines: linesHint)
-            }
-            if let bytes = transfer.bytesPerSecond, let required = transfer.required, bytes < required {
-                return PlaybackWait(message: L10n.text("The connection is a little slow. Still loading…"), suggestsLines: linesHint)
-            }
-        }
-        return PlaybackWait(message: loading ? Self.preparing(resume) : L10n.text("Buffering…"))
-    }
-
-    /// "Getting it ready", with the place playback picks up from when there is one.
-    static func preparing(_ resume: Double?) -> String {
-        guard let resume, resume.isFinite, resume >= 5 else { return L10n.text("Getting it ready") }
+    private static func resumeCaption(_ resume: Double?) -> String? {
+        guard let resume, resume >= 5, resume < Double(Int.max) else { return nil }
         let pattern: Duration.TimeFormatStyle.Pattern = resume >= 3600 ? .hourMinuteSecond : .minuteSecond
-        return L10n.text("Getting it ready · from %@", Duration.seconds(Int(resume)).formatted(.time(pattern: pattern)))
+        return L10n.text("Continue from %@", Duration.seconds(Int(resume)).formatted(.time(pattern: pattern)))
     }
 }
 

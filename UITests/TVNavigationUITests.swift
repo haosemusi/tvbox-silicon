@@ -309,6 +309,7 @@ final class TVNavigationUITests: XCTestCase {
         let card = app.buttons["history.resume.1"]
         XCTAssertTrue(category.waitForExistence(timeout: 60), "The source categories did not appear")
         XCTAssertTrue(history.exists, "The Continue Watching button did not appear")
+        XCTAssertEqual(history.frame.midY, category.frame.midY, accuracy: 2, "Continue Watching is outside the category row")
         XCTAssertFalse(app.buttons["recommendations.home"].exists, "The Recommendations button appeared")
         XCTAssertFalse(history.isSelected, "The source home should open first when it has content")
         XCTAssertFalse(card.exists, "Continue Watching opened before pressing its button")
@@ -318,7 +319,7 @@ final class TVNavigationUITests: XCTestCase {
             remote.press(.right); usleep(600_000)
         }
         if source.hasFocus { remote.press(.down); usleep(600_000) }
-        if category.hasFocus { remote.press(.up); usleep(600_000) }
+        if category.hasFocus { remote.press(.left); usleep(600_000) }
         XCTAssertTrue(history.hasFocus, "Continue Watching did not take focus")
         remote.press(.select)
         XCTAssertTrue(card.waitForExistence(timeout: 10), "The Continue Watching grid did not appear")
