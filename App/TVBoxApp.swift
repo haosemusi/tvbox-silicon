@@ -10,6 +10,8 @@ import TVCore
     #endif
     @State private var updates = Updates()
     @State private var announcements = Announcements()
+    /// The assistant (App/Agent), shown on Watch Now and Discover once turned on in Settings.
+    @State private var assistant = AssistantController()
     #if os(iOS)
     /// An Apple TV's Douyin code, scanned with the Camera.
     @State private var douyinHandoff: DouyinHandoff.Link?
@@ -41,6 +43,8 @@ import TVCore
             RootView()
                 // Opening another profile starts every page again, so none of the last profile's stays on screen (#1456).
                 .id(store.profile.id)
+                // App Lock and Profile Lock (#2978, #3000): outside the id, so the lock outlasts a profile switch.
+                .appLock(store)
                 #if !os(tvOS)
                 // tvOS draws plain buttons and section links in the tint, so it keeps the neutral default.
                 .modifier(ThemeTint())
@@ -60,6 +64,8 @@ import TVCore
                     await store.restoreSubscription()
                     // After the saved subscriptions load, so the ones another device added load beside them.
                     store.cloudSync?.start()
+                    // A daily WebDAV backup that is due (#3057): checked here and on leaving the app, never on a timer.
+                    BackupCenter.shared.backUpIfDue(store)
                 }
                 .task {
                     #if DEBUG
@@ -124,6 +130,7 @@ import TVCore
                         #endif
                         Task { _ = await Diagnostics.shared.snapshot(); ErrorReports.shared.save() }
                         store.cloudSync?.flushPending()
+                        BackupCenter.shared.backUpIfDue(store)
                     }
                     if phase == .active {
                         Task { await ErrorReports.shared.sendIfDue() }
@@ -155,7 +162,7 @@ import TVCore
                 #endif
                 // Outside every modifier above, so the import and Douyin sheets get them too: on RootView alone, a
                 // yingxia://import link stopped the app ("No Observable object of type Store found", TestFlight 49-51).
-                .environment(store).environment(updates).environment(announcements)
+                .environment(store).environment(updates).environment(announcements).environment(assistant)
         }
         #if os(macOS)
         .defaultSize(width: 1240, height: 820)

@@ -97,6 +97,13 @@ public enum CloudStreams {
         return (stream.counter.value, stream.host)
     }
 
+    /// Lets go of the downloads and refresh of `url`'s stream after the player waited on it with no bytes coming
+    /// (`SilentStall`, #2109), and says what they were; nil for an address that isn't a stream.
+    public static func restart(_ url: URL) async -> String? {
+        guard let stream = CloudStreamStore.shared.stream(url) else { return nil }
+        return await stream.restart()
+    }
+
     /// Seconds of video already cached ahead of AVPlayer's reads in memory (#2175).
     public static func bufferedAhead(for url: URL) -> Double {
         CloudStreamStore.shared.stream(url)?.bufferedAhead.withLock { $0 } ?? 0
@@ -136,10 +143,12 @@ public enum CloudStreams {
     }
 
     /// HEVC that an MP4 tags `hev1` (Dolby Vision: `dvhe`) plays only its sound: AVFoundation decodes
-    /// those sample entries inside HLS alone. Tagged `hvc1` (`dvh1`) the picture plays; the decoder
-    /// settings are in the entry's configuration box either way. A sample entry is the tag after a
-    /// plausible box size, then six reserved zero bytes and data reference 1, which media data
-    /// practically never repeats. An entry split across two chunks stays as it is.
+    /// those sample entries inside HLS alone. Tagged `hvc1` (`dvh1`) the picture plays, when the entry's
+    /// configuration box holds the decoder settings. Dolby's packager leaves that box without them (they are in
+    /// the stream): tagged `hvc1`, AVPlayer fails at once with CoreMedia error -4 (#769, #1644), so such an entry
+    /// stays `hev1` and the player repackages the file, which completes the box (`Remux.showsPicture`).
+    /// A sample entry is the tag after a plausible box size, then six reserved zero bytes and data reference 1,
+    /// which media data practically never repeats. An entry split across two chunks stays as it is.
     static func playableSampleEntries(_ data: Data) -> Data {
         var result = data
         for (tag, playable) in [("hev1", "hvc1"), ("dvhe", "dvh1")] {
@@ -151,10 +160,34 @@ public enum CloudStreams {
                 let size = data[at - 4..<at].reduce(0) { $0 << 8 | Int($1) }
                 let reserved = data[found.upperBound..<found.upperBound + 6], reference = data[found.upperBound + 6..<found.upperBound + 8]
                 guard (86..<65_536).contains(size), reserved.allSatisfy({ $0 == 0 }), reference.elementsEqual([0, 1]) else { continue }
+                let end = at - 4 + size
+                if end <= data.endIndex, lacksParameterSets(data[at - 4..<end]) { continue }
                 result.replaceSubrange(at..<found.upperBound, with: Data(playable.utf8))
             }
         }
         return result
+    }
+
+    /// Whether an HEVC sample entry's hvcC box lists no SPS or no PPS. An entry without the box isn't judged.
+    static func lacksParameterSets(_ entry: Data) -> Bool {
+        guard let tag = entry.range(of: Data("hvcC".utf8)), tag.lowerBound - 4 >= entry.startIndex else { return false }
+        let bytes = [UInt8](entry[(tag.lowerBound - 4)...])
+        let size = min(bytes.count, Int(bytes[0]) << 24 | Int(bytes[1]) << 16 | Int(bytes[2]) << 8 | Int(bytes[3]))
+        guard size >= 8 + 23 else { return false }
+        func u16(_ at: Int) -> Int { Int(bytes[at]) << 8 | Int(bytes[at + 1]) }
+        var sps = 0, pps = 0, at = 8 + 23
+        for _ in 0..<Int(bytes[8 + 22]) {
+            guard at + 3 <= size else { return true }
+            let type = bytes[at] & 0x3f, count = u16(at + 1)
+            at += 3
+            for _ in 0..<count {
+                guard at + 2 <= size else { return true }
+                at += 2 + u16(at)
+                guard at <= size else { return true }
+                if type == 33 { sps += 1 } else if type == 34 { pps += 1 }
+            }
+        }
+        return sps == 0 || pps == 0
     }
 
     /// The container AVFoundation should parse, from the file's first bytes rather than its name.
@@ -169,6 +202,14 @@ public enum CloudStreams {
         if bytes.first == 0x47 { return "public.mpeg-2-transport-stream" }
         // Songs played from Cloud Files, known by their signature too.
         if let audio = audioType(bytes) { return audio }
+        // A drive CDN's verification page or JSON error body is not a video: say so instead of handing it to
+        // AVPlayer as mp4, which fails with CoreMedia error -4 (#2728). Same prefixes as PlaybackRescue.sniff.
+        var textBytes = bytes
+        if textBytes.starts(with: [0xEF, 0xBB, 0xBF]) { textBytes.removeFirst(3) }
+        let text = String(decoding: textBytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if text.hasPrefix("<!doctype") || text.hasPrefix("<html") || text.hasPrefix("<head") || text.hasPrefix("<?xml") || text.hasPrefix("{") {
+            throw TVError.unsupported(L10n.text("The link returned a web page, not a video."))
+        }
         switch (name as NSString).pathExtension.lowercased() {
         case "mov": return AVFileType.mov.rawValue
         case "m4v": return AVFileType.m4v.rawValue
@@ -307,6 +348,8 @@ actor CloudByteStream {
     /// a reader asking again at once (AVPlayer, FFmpeg) doesn't turn a dead link into a storm of requests.
     private var streak = FailureStreak(threshold: 2, base: CloudByteStream.retryBase * 2, ceiling: 15)
     private var holdUntil: Date?
+    /// When the drive last sent bytes on any connection, for `restart`'s report.
+    private var lastArrival = Date()
     /// The first wait before a dropped connection or a server's passing error (502, a timeout) is tried again.
     nonisolated(unsafe) static var retryBase = 0.5
     private var cache: [Int: Data] = [:]
@@ -592,6 +635,7 @@ actor CloudByteStream {
                     guard flowing else { continue }
                     bytes.append(data)
                     counter.add(data.count)
+                    lastArrival = Date()
                 case .done: continue
                 }
             }
@@ -688,6 +732,7 @@ actor CloudByteStream {
                             guard partial[index]?.download == id else { task.cancel(); continue }
                             partial[index]?.bytes.append(data)
                             counter.add(data.count)
+                            lastArrival = Date()
                             wake(index)
                         case .done(let error): failure = error
                         }
@@ -853,6 +898,8 @@ actor CloudByteStream {
             next = usable(await renewal())
         }
         guard let next else {
+            // Let go of by `restart`: not a failure to wait out.
+            if Task.isCancelled { return false }
             refreshFailures += 1
             lastRefresh = (Date(), false)
             // Once per doubling, so a link that stays dead is reported, not counted out request by request.
@@ -892,6 +939,23 @@ actor CloudByteStream {
         }
         let seconds = Double(bytes) / bytesPerSecond
         bufferedAhead.withLock { $0 = seconds }
+    }
+
+    /// The player waited on this stream for a while with no bytes coming (`SilentStall`, #2109). What the stream was
+    /// doing, for the log; and every download, piece and refresh under way is let go, so the reads of the item opened
+    /// again start fresh ones rather than wait on the same. The chunks already here stay.
+    func restart() -> String {
+        let now = Date()
+        let report = "inflight=\(inflight.keys.sorted()) waiting=\(waiting.keys.sorted()) readers=\(readers) pieces=\(pieceConnections) "
+            + "renewing=\(renewing != nil) held=\(holdUntil.map { max(0, Int($0.timeIntervalSince(now))) } ?? 0)s "
+            + "failures=\(streak.count) lastBytes=\(Int(now.timeIntervalSince(lastArrival)))s"
+        for task in inflight.values { task.cancel() }
+        inflight.removeAll(); partial.removeAll(); readers.removeAll()
+        // A refresh that never answered is asked again by the next refused chunk, not taken as failed for minutes.
+        renewing?.cancel(); renewing = nil; holdUntil = nil; lastRefresh = nil
+        for index in Array(arrivals.keys) { wake(index) }
+        burst = burstable && !refusedEver ? Date() : nil
+        return report
     }
 
     func clear() {

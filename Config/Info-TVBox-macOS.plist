@@ -92,5 +92,7 @@
 	<string>$(APPLE_SIGN_IN)</string>
 	<key>YingxiaCloudStoreBundleIdentifier</key>
 	<string>$(ICLOUD_KVSTORE_BUNDLE_IDENTIFIER)</string>
+	<key>YingxiaTraktClientID</key>
+	<string>$(TRAKT_CLIENT_ID)</string>
 </dict>
 </plist>

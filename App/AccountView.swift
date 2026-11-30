@@ -21,6 +21,10 @@ struct AccountView: View {
                 cardSection(account)
                 messages
                 if accounts.proAvailable, !accounts.isLifetime { redeemSection(account) }
+                #if !os(tvOS)
+                // Not on Apple TV: TestFlight invitations are opened on iPhone, iPad or Mac.
+                if accounts.proAvailable, accounts.isPro { testFlightSection }
+                #endif
                 earnSection(account)
                 // Without the tiles (a server from before points; Apple TV lists rules as rows), a row of its own.
                 #if os(tvOS)
@@ -30,6 +34,7 @@ struct AccountView: View {
                 #endif
                 feedbackSection(account)
                 contributeSection(account)
+                if accounts.proAvailable, account.supporter?.paid == true { supporterSection(account) }
                 if accounts.telegramLogin != nil { telegramSection } else { methodsSection(account) }
                 endSection
             } else {
@@ -267,6 +272,40 @@ struct AccountView: View {
         }
     }
 
+    #if !os(tvOS)
+    /// Pro members: Yingxia Pro on TestFlight by email invitation, as the Telegram bot's /pro gives it.
+    private var testFlightSection: some View {
+        SettingsGroup {
+            SettingsLinkRow(symbol: "airplane", tint: MemberCard.goldGlow, title: L10n.text("Join Yingxia Pro on TestFlight"),
+                            subtitle: L10n.text("The Pro edition, invited by email")) { ProTestFlightView() }
+        }
+    }
+    #endif
+
+    /// Paid for Pro: listed under Settings › Supporters unless they turn it off.
+    @ViewBuilder private func supporterSection(_ account: Account) -> some View {
+        let shown = Binding(get: { account.supporter?.shown ?? true }, set: { on in setSupporterShown(on) })
+        SettingsGroup(title: L10n.text("Supporters"),
+                      footer: L10n.text("Your name and Telegram picture appear in Settings › Supporters, for everyone who uses Yingxia.")) {
+            #if os(tvOS)
+            TVSettingsToggle(title: L10n.text("Show Me in Supporters"), isOn: shown)
+            #else
+            Toggle(isOn: shown) {
+                Label { Text(L10n.text("Show Me in Supporters")) } icon: { SettingsIcon(symbol: "heart.fill", tint: MemberCard.goldGlow) }
+            }
+            .disabled(accounts.busy)
+            #endif
+        }
+    }
+
+    private func setSupporterShown(_ shown: Bool) {
+        error = nil
+        notice = nil
+        Task {
+            do { try await accounts.setSupporterShown(shown) } catch { show(error) }
+        }
+    }
+
     // MARK: Points
 
     /// The way to the whole explanation, signed in or not, and whatever the server sent.
@@ -434,7 +473,9 @@ struct AccountView: View {
             StatusPill(text: "+\(points.formatted())", tint: Color(red: 0.75, green: 0.5, blue: 1))
         }
         #if os(tvOS)
-        label
+        // A page with nothing focusable strands the remote and Back leaves the app: make the row
+        // focusable, as the Licenses and How Points Work pages do (TVReadingRowStyle).
+        Button {} label: { label }.buttonStyle(TVReadingRowStyle())
         #else
         if let url = URL(string: "https://github.com/jo32/tvbox-silicon/pull/\(pull.number)") {
             Link(destination: url) { label.contentShape(Rectangle()) }.buttonStyle(.plain)
@@ -453,7 +494,9 @@ struct AccountView: View {
             StatusPill(text: statusText(issue.status), tint: statusTint(issue.status))
         }
         #if os(tvOS)
-        label
+        // A page with nothing focusable strands the remote and Back leaves the app: make the row
+        // focusable, as the Licenses and How Points Work pages do (TVReadingRowStyle).
+        Button {} label: { label }.buttonStyle(TVReadingRowStyle())
         #else
         if let url = URL(string: "https://github.com/jo32/tvbox-silicon/issues/\(issue.number)") {
             Link(destination: url) { label.contentShape(Rectangle()) }.buttonStyle(.plain)

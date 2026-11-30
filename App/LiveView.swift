@@ -422,10 +422,11 @@ struct ChannelListView: View {
                     ChannelSkeletonGrid()
                 }
                 if let error {
+                    let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Try again, or choose another source to keep watching."))
                     ErrorState(
                         title: L10n.text("Unable to Load Channels"),
-                        message: L10n.text("Try again, or choose another source to keep watching."),
-                        details: error,
+                        message: shown.message,
+                        details: shown.details,
                         retry: { Task { await load() } },
                         goBack: { dismiss() },
                         busy: loading
@@ -497,7 +498,7 @@ struct ChannelListView: View {
             // A loopback playlist says which kind it is (`LoopbackPlaylist.label`), never its address.
             let route = LoopbackPlaylist.label(source.url).map { " " + $0 } ?? ""
             Diagnostics.shared.failure("live", "playlist host=\(source.url.host() ?? "-")\(route)", error)
-            self.error = error.localizedDescription
+            self.error = ErrorPresentation.reason(for: error)
         }
     }
 }
@@ -587,9 +588,10 @@ private struct TVChannelGuide: View {
                 LoadingCard(maxWidth: LoadingCard.compact) { .server(source.url.host(), title: L10n.text("Loading channels…")) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let error {
+                let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Try again, or choose another source to keep watching."))
                 ErrorState(title: L10n.text("Unable to Load Channels"),
-                               message: L10n.text("Try again, or choose another source to keep watching."),
-                               details: error, retry: reload, goBack: { dismiss() }, busy: refreshing)
+                               message: shown.message,
+                               details: shown.details, retry: reload, goBack: { dismiss() }, busy: refreshing)
                 Spacer()
             } else if filtered.isEmpty {
                 EmptyResults(symbol: "magnifyingglass", title: L10n.text("No Matching Channels"), fills: true)
@@ -635,7 +637,7 @@ private struct TVChannelGuide: View {
                         if filtered.isEmpty { Text(L10n.text("No Matching Channels")) }
                     }.padding(48)
                 }
-                .searchable(text: $query, prompt: Text(L10n.text("Search channels")))
+                .pageSearchable(text: $query, prompt: L10n.text("Search channels"))
                 .screenBackdrop()
             }.onExitCommand { showingSearch = false }
         }
@@ -733,7 +735,7 @@ struct FavoritesView: View {
     @AppStorage("favoritesFilter") private var filterKind = ""
     /// The chosen kind while there are favorites of it; else everything, so the page is never empty.
     private var filter: FavoriteKind? {
-        FavoriteKind(rawValue: filterKind).flatMap { store.favorites.kinds.contains($0) ? $0 : nil }
+        FavoriteKind(rawValue: filterKind).flatMap { store.visibleKinds.contains($0) ? $0 : nil }
     }
     private func shows(_ kind: FavoriteKind) -> Bool {
         (filter == nil || filter == kind) && store.favorites.kinds.contains(kind)
@@ -750,7 +752,7 @@ struct FavoritesView: View {
                         if let error = store.favorites.persistenceError {
                             StatusNotice(text: L10n.text("Unable to save favorites: %@", error))
                         }
-                        if store.favorites.kinds.count > 1 { filterBar }
+                        if store.visibleKinds.count > 1 { filterBar }
                         if shows(.live) { liveSection }
                         if shows(.video) { filmSection }
                         if shows(.episode) { episodeSection }
@@ -771,7 +773,7 @@ struct FavoritesView: View {
             GlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     Chip(title: L10n.text("All"), selected: filter == nil) { filterKind = "" }
-                    ForEach(store.favorites.kinds, id: \.self) { kind in
+                    ForEach(store.visibleKinds, id: \.self) { kind in
                         Chip(title: title(kind), selected: filter == kind) { filterKind = kind.rawValue }
                             .accessibilityIdentifier("favorites.filter.\(kind.rawValue)")
                     }
@@ -808,7 +810,7 @@ struct FavoritesView: View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             SectionHeader(title: L10n.text("Films"))
             LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
-                ForEach(store.favorites.items(.video)) { item in
+                ForEach(store.visibleFavorites(.video)) { item in
                     if case .video(let video) = item { FavoriteFilmCard(video: video) }
                 }
             }
@@ -820,7 +822,7 @@ struct FavoritesView: View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             SectionHeader(title: L10n.text("Saved Episodes"))
             LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
-                ForEach(store.favorites.items(.episode)) { item in
+                ForEach(store.visibleFavorites(.episode)) { item in
                     if case .episode(let episode) = item { FavoriteEpisodeCard(episode: episode) }
                 }
             }

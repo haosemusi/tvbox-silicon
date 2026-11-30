@@ -1,6 +1,5 @@
 import SwiftUI
 import ImageIO
-import CoreImage
 import TVCore
 #if os(macOS)
 import AppKit
@@ -21,7 +20,7 @@ extension View {
             searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
         }
         #else
-        searchable(text: text, prompt: Text(prompt))
+        pageSearchable(text: text, prompt: prompt)
         #endif
     }
 }
@@ -183,6 +182,15 @@ extension View {
         }
     }
 
+    /// A page with no toolbar band, as Discover: the toolbar's buttons float over the page, which fades under them.
+    func bandlessToolbar() -> some View { heroUnderToolbar(false) }
+
+    /// Scroll views in it keep what scrolls under the window toolbar's items from showing through them: a hard edge on
+    /// macOS 26, where the pages draw no toolbar band (`bandlessToolbar`). macOS 15's toolbar keeps its band.
+    @ViewBuilder func hardToolbarEdge() -> some View {
+        if #available(macOS 26, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
+    }
+
     /// A page whose hero runs up to the window's top edge, as in the TV app: while the hero is under the toolbar the
     /// toolbar draws nothing over it, neither a backing nor the scroll edge's blur. Once the page scrolls past the hero
     /// the soft edge comes back, so rows don't run sharp under the toolbar's buttons.
@@ -239,7 +247,11 @@ extension View {
     #if !os(tvOS)
     /// `searchFocused`; before iOS 18 a search field can't be focused from code, so it keeps the viewer's focus.
     @ViewBuilder func searchFieldFocused(_ focused: FocusState<Bool>.Binding) -> some View {
+        #if os(macOS)
+        environment(\.pageSearchFocus, focused)
+        #else
         if #available(iOS 18, *) { searchFocused(focused) } else { self }
+        #endif
     }
     #endif
 
@@ -1086,12 +1098,24 @@ struct SectionHeader: View {
 enum PosterPalette {
     static func average(_ url: URL, headers: [String: String] = [:]) async -> Color? {
         guard let bitmap = try? await PosterLoader.shared.load(PosterResource(url: url, headers: headers)) else { return nil }
-        let image = CIImage(cgImage: bitmap.image)
-        guard let output = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: image.extent)])?.outputImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        CIContext(options: [.workingColorSpace: NSNull()]).render(output, toBitmap: &pixel, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                                               format: .RGBA8, colorSpace: nil)
-        return Color(red: Double(pixel[0]) / 255, green: Double(pixel[1]) / 255, blue: Double(pixel[2]) / 255)
+        // Drawn on the CPU with Core Graphics, never a Metal CIContext: MusicNowPlayingScreen runs this
+        // when the song changes in the background, where Metal GPU work terminates an iOS app (#2531).
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.interpolationQuality = .high
+            context.draw(bitmap.image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return nil }
+        var red = 0, green = 0, blue = 0
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            red += Int(pixels[index]); green += Int(pixels[index + 1]); blue += Int(pixels[index + 2])
+        }
+        let scale = Double(side * side * 255)
+        return Color(red: Double(red) / scale, green: Double(green) / scale, blue: Double(blue) / scale)
     }
 
     #if os(macOS)
@@ -1781,3 +1805,102 @@ extension Color {
         #endif
     }
 }
+
+extension View {
+    /// A page's search field. iPhone, iPad and Apple TV: the system's (`searchable`). Mac: `PageSearchField`, an item of
+    /// the page's own toolbar. The system's always goes to the window's trailing end, whatever placement it is given,
+    /// and that is over the assistant's panel when it is open.
+    @ViewBuilder func pageSearchable(text: Binding<String>, isPresented: Binding<Bool>? = nil, placement: SearchFieldPlacement = .automatic,
+                                     prompt: String) -> some View {
+        #if os(macOS)
+        toolbar {
+            ToolbarItem(placement: .primaryAction) { PageSearchField(text: text, prompt: prompt, presented: isPresented) }
+        }
+        #elseif os(tvOS)
+        // tvOS has no `isPresented` form.
+        searchable(text: text, placement: placement, prompt: Text(prompt))
+        #else
+        if let isPresented {
+            searchable(text: text, isPresented: isPresented, placement: placement, prompt: Text(prompt))
+        } else {
+            searchable(text: text, placement: placement, prompt: Text(prompt))
+        }
+        #endif
+    }
+
+    /// Return in the page's search field: `onSubmit(of: .search)`, and on the Mac `PageSearchField`'s Return.
+    func onSearchSubmit(_ action: @escaping () -> Void) -> some View {
+        onSubmit(of: .search, action).environment(\.pageSearchSubmit, action)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var pageSearchSubmit: (() -> Void)? = nil
+    #if os(macOS)
+    @Entry var pageSearchFocus: FocusState<Bool>.Binding? = nil
+    #endif
+}
+
+#if os(macOS)
+/// The Mac's search field for a page, at the trailing end of the page's part of the title bar. Return submits
+/// (`onSearchSubmit`), Escape clears it and then leaves it, ⌘F goes to it.
+private struct PageSearchField: View {
+    @Binding var text: String
+    let prompt: String
+    /// Set while the field has the keyboard, as `searchable`'s `isPresented`; setting it false leaves the field.
+    var presented: Binding<Bool>?
+    @Environment(\.pageSearchSubmit) private var submit
+    @Environment(\.pageSearchFocus) private var pageFocus
+    @FocusState private var ownFocus: Bool
+    private var focus: FocusState<Bool>.Binding { pageFocus ?? $ownFocus }
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused(focus)
+                .onSubmit { submit?() }
+                .onExitCommand { if text.isEmpty { focus.wrappedValue = false } else { text = "" } }
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .accessibilityLabel(L10n.text("Clear Search"))
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(width: 220, height: 28)
+        .modifier(PageSearchFieldPlate())
+        .background {
+            Button("") { focus.wrappedValue = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+        }
+        .onChange(of: focus.wrappedValue) { _, focused in if presented?.wrappedValue != focused { presented?.wrappedValue = focused } }
+        .onChange(of: presented?.wrappedValue) { _, shown in if let shown, shown != focus.wrappedValue { focus.wrappedValue = shown } }
+    }
+}
+
+/// macOS 26 draws the toolbar item's glass capsule around the field; before, a plain rounded plate.
+private struct PageSearchFieldPlate: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content
+        } else {
+            content.background(.quaternary, in: Capsule())
+        }
+    }
+}
+#endif
+
+#if !os(tvOS)
+extension ToolbarContent {
+    /// A toolbar item without OS 26's shared glass capsule, e.g. a title among buttons. Before OS 26 items have none.
+    @ToolbarContentBuilder func withoutGlassCapsule() -> some ToolbarContent {
+        if #available(macOS 26, iOS 26, *) {
+            sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
+}
+#endif

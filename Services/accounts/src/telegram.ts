@@ -1,13 +1,15 @@
 // Telegram: signing in through the bot (works on every device, the Apple TV too, by QR code), the bot's account
-// commands (/redeem <code>, /me), and points for /feedback sent in the Telegram group. The bot is the Yingxia group helper, @yingxia_sup_bot (repository jo32/yx-tg): it
-// keeps Telegram's webhook and passes private "/start <code>", /redeem and /me here, then sends the text we answer.
+// commands (/redeem <code>, /me, /tf and /pro for TestFlight: src/tf.ts), and points for /feedback sent in the Telegram group. The bot is the Yingxia group helper, @yingxia_sup_bot (repository jo32/yx-tg): it
+// keeps Telegram's webhook and passes private "/start <code>", /redeem, /me, /tf and /pro here, then sends the text we answer.
 // The app asks for a one-time code, opens t.me/<bot>?start=<code>; the person taps Start; the bot passes
 // "/start <code>" here, which ties their Telegram user to the code; the app, asking every few seconds, gets its session.
 
 import { earnsSentPoint, Points, points, Rules, rules } from "./points";
 import { isPro, redeem, RedeemFailure } from "./pro";
-import { addIdentity, display, Identity, User, userFor } from "./session";
-import { base64url, bytes, DAY, Env, now, same } from "./util";
+import { linkTelegram } from "./merge";
+import { display, Identity, User, userFor } from "./session";
+import { proCommand, tfCommand } from "./tf";
+import { base64url, bytes, DAY, Env, now, same, say } from "./util";
 
 export const LOGIN_SECONDS = 600;
 
@@ -30,10 +32,6 @@ export async function loginResult(env: Env, code: string): Promise<{ user: User;
   const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(row.user_id).first<User>();
   return user ? { user, install: row.install, platform: row.platform } : "expired";
 }
-
-// Chinese for people whose Telegram is in Chinese, English for everyone else.
-const zh = (from: any) => String(from?.language_code ?? "").toLowerCase().startsWith("zh");
-const say = (from: any, english: string, chinese: string) => (zh(from) ? chinese : english);
 
 const date = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10);
 
@@ -97,17 +95,24 @@ export async function webhook(request: Request, env: Env): Promise<Response> {
     if (!login || login.created < now() - LOGIN_SECONDS) {
       return answer(say(from, "This sign-in link has expired. Start again in the app.", "此登录链接已过期，请在 App 中重新开始。"));
     }
-    let user: User | null;
     if (login.link_user) {
-      user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(login.link_user).first<User>();
-      if (!user || !(await addIdentity(env, user, identity(from)))) {
+      // Adding Telegram to the account signed in in the app. An account the bot made for this Telegram user (by
+      // /redeem, /me, /tf or /pro) is merged into it (src/merge.ts); one that is a real account of its own is not.
+      const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(login.link_user).first<User>();
+      const linked = user ? await linkTelegram(env, user, identity(from)) : "refused";
+      if (!user || linked === "refused") {
         return answer(say(from,
-          "This Telegram account already belongs to another Yingxia account. Sign out in the app and sign in with Telegram instead.",
-          "此 Telegram 账号已关联另一个映匣账户。请在 App 中退出登录，再使用 Telegram 登录。"));
+          "This Telegram account already belongs to another Yingxia account. Sign out in the app and sign in with Telegram instead. To join the two accounts into one, contact an admin of the Yingxia Telegram group.",
+          "此 Telegram 账号已关联另一个映匣账户。请在 App 中退出登录，再使用 Telegram 登录。如需把两个账户合并为一个，请联系映匣 Telegram 群的管理员。"));
       }
-    } else {
-      user = await telegramUser(env, from);
+      await env.DB.prepare("UPDATE telegram_logins SET user_id = ? WHERE code = ?").bind(user.id, argument).run();
+      return answer(linked === "merged"
+        ? say(from,
+          "Telegram has been added to your Yingxia account. What this Telegram account had in Yingxia (Pro, points, a Yingxia Pro TestFlight address) was carried over. Go back to the app.",
+          "Telegram 已添加到你的映匣账户，这个 Telegram 账号原有的 Pro、积分和映匣 Pro 的 TestFlight 邮箱都已转入。请返回 App。")
+        : say(from, "Telegram has been added to your Yingxia account. Go back to the app.", "Telegram 已添加到你的映匣账户，请返回 App。"));
     }
+    const user = await telegramUser(env, from);
     await env.DB.prepare("UPDATE telegram_logins SET user_id = ? WHERE code = ?").bind(user.id, argument).run();
     return answer(say(from, "You're signed in to Yingxia. Go back to the app.", "你已登录映匣，请返回 App。"));
   }
@@ -120,9 +125,20 @@ export async function webhook(request: Request, env: Env): Promise<Response> {
     const result = await redeem(env, user, argument, "telegram");
     if (typeof result === "string") return answer(say(from, ...REDEEM_TEXT[result]));
     user.pro_until = result.proUntil;
+    const testFlight = ["\nPro includes Yingxia Pro on TestFlight: send /pro with a supported email address, for example /pro name@outlook.com, to get an invitation.",
+      "\nPro 会员可以加入映匣 Pro 的 TestFlight：发送 /pro 加上受支持的邮箱地址，例如 /pro name@outlook.com，即可获取邀请。"];
     return answer(say(from,
-      `Code redeemed. ${proLine(from, user)}.\nSign in to Yingxia with Telegram (Settings › Account) to use it in the app.`,
-      `兑换成功。${proLine(from, user)}。\n在映匣中通过 Telegram 登录（设置 › 账号）即可在 App 中使用。`));
+      `Code redeemed. ${proLine(from, user)}.\nSign in to Yingxia with Telegram (Settings › Account) to use it in the app.${testFlight[0]}`,
+      `兑换成功。${proLine(from, user)}。\n在映匣中通过 Telegram 登录（设置 › 账号）即可在 App 中使用。${testFlight[1]}`));
+  }
+
+  if (name === "/tf" || name === "/testflight" || name === "/pro") {
+    // Guesses at the emailed code are limited like redeem codes; asking for codes has its own limits (src/tf.ts).
+    if (/^\d{6}$/.test(argument.trim()) && !(await env.REDEEM_LIMITER.limit({ key: `tf:${from.id}` })).success) {
+      return answer(say(from, "Too many tries. Wait a minute.", "尝试次数过多，请稍等一分钟。"));
+    }
+    const run = name === "/pro" ? proCommand : tfCommand;
+    return answer(await run(env, from, await telegramUser(env, from), argument));
   }
 
   if (name === "/me" || name === "/status" || name === "/points") {
@@ -132,8 +148,8 @@ export async function webhook(request: Request, env: Env): Promise<Response> {
   }
 
   return answer(say(from,
-    "Yingxia account bot.\n/redeem <code> — redeem a Pro code\n/me — your points and Pro status\nTo sign in, choose Sign in with Telegram in the app's Settings › Account.",
-    "映匣账号：\n/redeem <兑换码> — 兑换 Pro\n/me — 查看积分和 Pro 状态\n登录请在 App 的 设置 › 账号 中选择“通过 Telegram 登录”。"));
+    "Yingxia account bot.\n/redeem <code> — redeem a Pro code\n/me — your points and Pro status\n/tf <email> — a Yingxia Beta invitation on TestFlight\n/pro <email> — Yingxia Pro on TestFlight, for Pro members\nTo sign in, choose Sign in with Telegram in the app's Settings › Account.",
+    "映匣账号：\n/redeem <兑换码> — 兑换 Pro\n/me — 查看积分和 Pro 状态\n/tf <邮箱> — 申请映匣 Beta 的 TestFlight 邀请\n/pro <邮箱> — Pro 会员加入映匣 Pro 的 TestFlight\n登录请在 App 的 设置 › 账号 中选择“通过 Telegram 登录”。"));
 }
 
 // POST /v1/telegram/feedback, from the bot's Worker with the shared secret: {from, issue, sent} once a /feedback in

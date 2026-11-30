@@ -458,7 +458,7 @@ struct MangaSearchView: View {
         }
         .background { Backdrop() }
         .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"))
-        .onSubmit(of: .search) { submitted = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .onSearchSubmit { submitted = query.trimmingCharacters(in: .whitespacesAndNewlines) }
         #if os(tvOS)
         // The tvOS keyboard has no return key that submits: search as the text settles.
         .task(id: query) {
@@ -531,7 +531,9 @@ struct MangaSourceResults: View {
         .screenTitle(keyword)
         .task {
             info = try? await MangaRuntime.shared.info(source)
-            if values.isEmpty, let info { values = MangaOptionRows.defaults(info.searchOptions) }
+            if values.isEmpty, let info {
+                values = MangaOptionRows.defaults(info.searchOptions.filter { $0.type != "multi-select" })
+            }
         }
     }
 }

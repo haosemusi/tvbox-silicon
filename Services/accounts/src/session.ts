@@ -21,6 +21,7 @@ export interface Identity {
 }
 
 // The person who signs in with `identity`, made the first time. A name or label only fills in what is empty or changed.
+// A changed name is refreshed too (#2569): Telegram's display name can be renamed after the first sign-in.
 export async function userFor(env: Env, identity: Identity): Promise<User> {
   const found = await env.DB.prepare(
     "SELECT u.* FROM identities i JOIN users u ON u.id = i.user_id WHERE i.provider = ? AND i.subject = ?",
@@ -33,7 +34,7 @@ export async function userFor(env: Env, identity: Identity): Promise<User> {
       updates.push(env.DB.prepare("UPDATE identities SET refresh = ?, client = ? WHERE provider = ? AND subject = ?")
         .bind(identity.refresh, identity.client ?? null, identity.provider, identity.subject));
     }
-    if (identity.name && !found.name) {
+    if (identity.name && identity.name !== found.name) {
       updates.push(env.DB.prepare("UPDATE users SET name = ? WHERE id = ?").bind(identity.name, found.id));
       found.name = identity.name;
     }
@@ -113,6 +114,7 @@ export async function erase(env: Env, userID: string) {
     env.DB.prepare("DELETE FROM active_days WHERE user_id = ?").bind(userID),
     env.DB.prepare("DELETE FROM point_adjustments WHERE user_id = ?").bind(userID),
     env.DB.prepare("DELETE FROM github_logins WHERE user_id = ?").bind(userID),
+    env.DB.prepare("DELETE FROM supporters_hidden WHERE user_id = ?").bind(userID),
     env.DB.prepare("UPDATE pull_requests SET user_id = NULL, how = '' WHERE user_id = ?").bind(userID),
     // Grants stay under a name that no longer leads to anyone: a code's uses are counted from them, and an
     // adopted issue's reward is given once, so deleting and signing in again can't reuse either.

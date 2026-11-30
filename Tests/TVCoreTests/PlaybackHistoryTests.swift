@@ -57,6 +57,54 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     #expect(context.episode(in: [otherLine, next, original])?.flag == "line")
 }
 
+@Test func aMissingSavedEpisodeSaysWhatTheSourceNoLongerHas() {
+    let context = historyContext()
+    let original = Episode(id: "9", name: "Episode 1", address: "a", flag: "line")
+    let next = Episode(id: "1", name: "Episode 2", address: "b", flag: "line")
+    let elsewhere = Episode(id: "2", name: "Episode 1", address: "c", flag: "other")
+    #expect(context.missingEpisodeReason(in: [next, original]) == nil)
+    #expect(context.missingEpisodeReason(in: []) == "empty")
+    #expect(context.missingEpisodeReason(in: [Episode(id: "3", name: "Episode 2", address: "d", flag: "other")]) == "line")
+    #expect(context.missingEpisodeReason(in: [elsewhere]) == "line-other")
+    #expect(context.missingEpisodeReason(in: [next]) == "name")
+    #expect(context.missingEpisodeReason(in: [next, elsewhere]) == "name-other")
+    #expect(context.missingEpisodeReason(in: [Episode(id: "8", name: "Episode 1", address: "e", flag: "line"), Episode(id: "10", name: "Episode 1", address: "f", flag: "line")]) == "ambiguous")
+}
+
+/// A drive aggregator numbers a drive's lines by the shares that answered: the file watched on 百度原画 is on
+/// 百度原画#02 once the page lists a second share first, and back on 百度原画 when one share fails (#2994, #2922).
+@Test func historyFindsItsFileOnARenumberedDriveLine() {
+    let name = "[4.5GB]第05集.mp4【梁静十五日/YAZHI】"
+    func context(_ flag: String) -> PlaybackHistoryContext {
+        PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, sourceKey: "nodejs_wogg", sourceName: "玩偶",
+            videoID: "v", videoName: "两京十五日", episodeID: "0-4", episodeName: name, episodeFlag: flag)
+    }
+    let other = (1...6).map { Episode(id: "0-\($0 - 1)", name: "[2.7GB]S01E0\($0).mp4【L-2京十五日/4K】", address: "a\($0)", flag: "百度原画#01") }
+    let yazhi = (1...6).map { Episode(id: "1-\($0 - 1)", name: "[4.\($0 == 5 ? 5 : 1)GB]第0\($0)集.mp4【梁静十五日/YAZHI】", address: "b\($0)", flag: "百度原画#02") }
+    let fast = yazhi.map { Episode(id: "2-" + $0.id, name: $0.name, address: $0.address, flag: "百度原画(无限)#02") }
+    let now = other + yazhi + fast
+    // Saved on the only Baidu share, or on the one numbered first then.
+    #expect(context("百度原画").episode(in: now) == yazhi[4])
+    #expect(context("百度原画#01").episode(in: now) == yazhi[4])
+    // Saved as #02, now the only share that answered.
+    let alone = yazhi.map { Episode(id: $0.id, name: $0.name, address: $0.address, flag: "百度原画") }
+    #expect(context("百度原画#02").episode(in: alone) == alone[4])
+    // Continue goes on along the line the file is on now.
+    let finished = PlaybackHistoryEntry(context: context("百度原画"), position: 100, duration: 100, updatedAt: Date())
+    #expect(finished.continuation(in: now) == yazhi[5])
+    #expect(EpisodePlaylist(now).previous(before: context("百度原画")) == yazhi[3])
+    // Never another drive's or another mode's line, nor a name two lines of the drive both have.
+    #expect(context("夸克原画#01").episode(in: now) == nil)
+    #expect(context("百度极速").episode(in: now) == nil)
+    let twice = now + yazhi.map { Episode(id: "3-" + $0.id, name: $0.name, address: $0.address, flag: "百度原画#03") }
+    #expect(context("百度原画").episode(in: twice) == nil)
+    // The saved line, when it is there, wins as before.
+    #expect(context("百度原画(无限)#02").episode(in: now) == fast[4])
+    #expect(PlaybackHistoryContext.lineFamily("百度原画#02") == "百度原画")
+    #expect(PlaybackHistoryContext.lineFamily("线路#A") == "线路#A")
+    #expect(PlaybackHistoryContext.lineFamily("#1") == "#1")
+}
+
 @Test func playerTitleShowsADuplicatedNameOnlyOnce() {
     func context(video: String, episode: String) -> PlaybackHistoryContext {
         PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, sourceKey: "source", sourceName: "Movies",
@@ -279,4 +327,43 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     let saved = try JSONDecoder().decode([PlaybackHistoryEntry].self, from: Data(contentsOf: file))
     #expect(saved.map(\.context.videoID) == ["quit"])
     #expect(saved.first?.position == 40)
+}
+
+/// #2064: the same title under two subscription addresses (one moved here, the other still synced from another
+/// device) shows once; both copies stay saved under their own ids, and removing the line removes both.
+@Test @MainActor func playbackHistoryShowsATitleWatchedUnderTwoAddressesOnce() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let history = PlaybackHistory(file: file)
+    let none = HiddenSources(defaults: try #require(UserDefaults(suiteName: "history-\(UUID().uuidString)")))
+    func context(_ origin: String, video: String = "v", name: String = "T", source: String = "s") -> PlaybackHistoryContext {
+        PlaybackHistoryContext(origin: URL(string: origin)!, sourceKey: source, sourceName: "S", videoID: video, videoName: name,
+                               episodeID: "e", episodeName: "E", episodeFlag: "f")
+    }
+    let old = context("http://192.168.31.6/sub.json"), moved = context("https://example.com/sub.json")
+    #expect(old.id != moved.id && old.titleKey == moved.titleKey)
+    // Another source, another video, or another name under the same ID is another title.
+    #expect(old.titleKey != context("http://192.168.31.6/sub.json", source: "t").titleKey)
+    #expect(old.titleKey != context("http://192.168.31.6/sub.json", video: "w").titleKey)
+    #expect(old.titleKey != context("http://192.168.31.6/sub.json", name: "U").titleKey)
+    // Cloud Files titles are told apart by drive.
+    let driveA = context("tvbox-files://a", source: CloudFiles.sourceKey), driveB = context("tvbox-files://b", source: CloudFiles.sourceKey)
+    #expect(driveA.titleKey != driveB.titleKey)
+
+    history.adopt([
+        PlaybackHistoryEntry(context: old, position: 115, duration: 600, updatedAt: Date(timeIntervalSince1970: 20)),
+        PlaybackHistoryEntry(context: moved, position: 115, duration: 600, updatedAt: Date(timeIntervalSince1970: 20)),
+        PlaybackHistoryEntry(context: context("https://example.com/sub.json", video: "w", name: "U"), position: 5, duration: 600,
+                             updatedAt: Date(timeIntervalSince1970: 10)),
+    ])
+    #expect(history.entries.count == 3)
+    let shown = history.visibleEntries(hiding: none)
+    #expect(shown.map(\.context.videoID) == ["v", "w"])
+    // The copy whose address this device has wins, even when it is not the newest.
+    let here = history.visibleEntries(hiding: none) { $0.origin.host == "example.com" }
+    #expect(here.first?.id == moved.id)
+    let there = history.visibleEntries(hiding: none) { $0.origin.host == "192.168.31.6" }
+    #expect(there.first?.id == old.id)
+    history.remove(moved.id)
+    #expect(history.entries.map(\.context.videoID) == ["w"])
 }

@@ -24,6 +24,15 @@ public struct PlaybackHistoryContext: Codable, Hashable, Sendable {
     public var officialPage: URL?
     public var posterHeaders: [String: String]?
     public var id: String { EpisodeSkipSettings.scope(origin: origin, source: sourceKey, video: videoID) }
+    /// The title as the viewer sees it (#2064): the source's key and the video's ID and name, whatever subscription
+    /// address it was watched under. A subscription whose address changed here (`moveOrigin`), or that another device
+    /// reaches at another address, keeps its titles under the old address there, and iCloud brings both lines back.
+    /// Cloud Files keys its titles by drive, so there the address stays part of it. Only what the history shows is
+    /// folded by it; `id` stays what sync, resume and the caches key on.
+    public var titleKey: String {
+        let place = sourceKey == CloudFiles.sourceKey ? origin.absoluteString : ""
+        return [place, sourceKey, videoID, videoName].joined(separator: "\u{1F}")
+    }
 
     /// The title the player shows: the video and its episode, except when the two
     /// are the same and would read twice ("第1集 · 第1集", #2363).
@@ -67,7 +76,35 @@ public struct PlaybackHistoryContext: Codable, Hashable, Sendable {
     public func episode(in episodes: [Episode]) -> Episode? {
         let matches = episodes.filter { $0.flag == episodeFlag && $0.name == episodeName }
         if let exact = matches.first(where: { $0.id == episodeID }) { return exact }
-        return matches.count == 1 ? matches.first : nil
+        if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
+        // Drive aggregators (CatPaw 玩偶, 花卷, 观影...) number a drive's lines by the shares that answered this time:
+        // 百度原画 with one share, 百度原画#01 and #02 once the page lists another, or once one share fails on this
+        // device or this time. The same file then sits on a line of another number (#2994, #2922). Its name, with the
+        // file's size and folder, is still unique there.
+        let line = Self.lineFamily(episodeFlag)
+        let renumbered = episodes.filter { $0.flag != episodeFlag && Self.lineFamily($0.flag) == line && $0.name == episodeName }
+        return renumbered.count == 1 ? renumbered.first : nil
+    }
+
+    /// A line's name without the share number a drive aggregator adds when a drive has more than one share
+    /// ("百度原画#02" → "百度原画", "夸克极速#1" → "夸克极速"). Other names stay as they are.
+    static func lineFamily(_ flag: String) -> Substring {
+        guard let mark = flag.lastIndex(of: "#"), mark > flag.startIndex else { return flag[...] }
+        let number = flag[flag.index(after: mark)...]
+        return !number.isEmpty && number.allSatisfy({ $0.isASCII && $0.isNumber }) ? flag[..<mark] : flag[...]
+    }
+
+    /// Why `episode(in:)` finds nothing, for the resume failure report. It names no episode or line, only what went
+    /// missing: "empty" (no episodes at all), "line" (the saved line is gone), "name" (the line is there without the
+    /// episode), either with "-other" when another line still has an episode of that name, or "ambiguous" (the line
+    /// has that name more than once, none with the saved id). Nil when it is found.
+    public func missingEpisodeReason(in episodes: [Episode]) -> String? {
+        guard episode(in: episodes) == nil else { return nil }
+        guard !episodes.isEmpty else { return "empty" }
+        let line = episodes.filter { $0.flag == episodeFlag }
+        if line.filter({ $0.name == episodeName }).count > 1 { return "ambiguous" }
+        let elsewhere = episodes.contains { $0.flag != episodeFlag && $0.name == episodeName }
+        return (line.isEmpty ? "line" : "name") + (elsewhere ? "-other" : "")
     }
 }
 
@@ -150,6 +187,8 @@ extension PlaybackHistoryEntry {
     private let defaults: UserDefaults
     /// Called after the history changes here (not after `adopt`), for iCloud sync.
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
+    /// While it is on, playing records nothing: no entry, no resume position, nothing for sync (#3021).
+    @ObservationIgnored public var incognito = Incognito.shared
 
     public init(file: URL? = nil, cache: MediaCache = .shared, defaults: UserDefaults = .standard) {
         self.cache = cache; self.defaults = defaults
@@ -167,6 +206,7 @@ extension PlaybackHistoryEntry {
     }
 
     public func record(_ context: PlaybackHistoryContext, position: Double, duration: Double, now: Date = Date()) {
+        guard incognito.remembers else { return }
         refreshPendingEntries()
         guard position.isFinite, position >= 1, duration.isFinite, duration >= 0 else { return }
         // A real local playback change follows the history already seen, even when this device's clock is behind.
@@ -213,17 +253,37 @@ extension PlaybackHistoryEntry {
     }
 
     public func remove(_ id: String) { remove(Set([id])) }
+    /// Removing a line removes the title's copies under other addresses too, which the line stood for (#2064).
     public func remove(_ ids: Set<String>) {
         refreshPendingEntries()
-        for entry in entries where ids.contains(entry.id) { clean(entry) }
-        entries.removeAll { ids.contains($0.id) }; persist(); onChange?()
+        let titles = Set(entries.filter { ids.contains($0.id) }.map(\.context.titleKey))
+        let removed = { (entry: PlaybackHistoryEntry) in ids.contains(entry.id) || titles.contains(entry.context.titleKey) }
+        for entry in entries where removed(entry) { clean(entry) }
+        entries.removeAll(where: removed); persist(); onChange?()
     }
     public func clear() { refreshPendingEntries(); for entry in entries { clean(entry) }; entries.removeAll(); persist(); onChange?() }
 
-    /// Watched titles whose source is not hidden.
-    public func visibleEntries(hiding hidden: HiddenSources) -> [PlaybackHistoryEntry] {
-        guard !hidden.isEmpty else { return entries }
-        return entries.filter { !hidden.contains($0.context) }
+    /// Watched titles whose source is not hidden, one line per title (#2064). When a title sits under two subscription
+    /// addresses, the newest line shows, unless only an older one `opens` (its source is on this device): then that one.
+    public func visibleEntries(hiding hidden: HiddenSources, opens: ((PlaybackHistoryContext) -> Bool)? = nil) -> [PlaybackHistoryEntry] {
+        Self.oneLinePerTitle(hidden.isEmpty ? entries : entries.filter { !hidden.contains($0.context) }, opens: opens)
+    }
+
+    /// `entries` (newest first) with each title once, in the place of its newest line.
+    static func oneLinePerTitle(_ entries: [PlaybackHistoryEntry], opens: ((PlaybackHistoryContext) -> Bool)?) -> [PlaybackHistoryEntry] {
+        var copies: [String: [PlaybackHistoryEntry]] = [:]
+        var titles: [String] = []
+        for entry in entries {
+            let title = entry.context.titleKey
+            if copies[title] == nil { titles.append(title) }
+            copies[title, default: []].append(entry)
+        }
+        guard titles.count < entries.count else { return entries }
+        return titles.compactMap { title in
+            guard let lines = copies[title], let newest = lines.first else { return nil }
+            guard lines.count > 1, let opens, !opens(newest.context) else { return newest }
+            return lines.first { opens($0.context) } ?? newest
+        }
     }
     private func prioritizeCaches() {
         persistence.prioritize(entries, cache: cache)
