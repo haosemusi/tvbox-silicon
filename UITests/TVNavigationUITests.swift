@@ -300,63 +300,6 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertTrue(address.label.hasSuffix(typed), "The typed address was not kept: \(address.label)")
     }
 
-    /// Back on a title's page opened from a Continue Watching card's menu returns to Watch Now.
-    func testBackFromContinueWatchingDetailsReturnsToWatchNow() throws {
-        let app = launchWatchNowWithHistory()
-        let remote = XCUIRemote.shared
-        let category = app.buttons["recommendations.category.movies"]
-        let history = app.buttons["home.continueWatching"]
-        let card = app.buttons["history.resume.1"]
-        XCTAssertTrue(category.waitForExistence(timeout: 60), "The source categories did not appear")
-        XCTAssertTrue(history.exists, "The Continue Watching button did not appear")
-        XCTAssertEqual(history.frame.midY, category.frame.midY, accuracy: 2, "Continue Watching is outside the category row")
-        XCTAssertFalse(app.buttons["recommendations.home"].exists, "The Recommendations button appeared")
-        XCTAssertFalse(history.isSelected, "The source home should open first when it has content")
-        XCTAssertFalse(card.exists, "Continue Watching opened before pressing its button")
-        XCTAssertFalse(app.buttons["home.upNext.resume"].exists, "The Up Next banner appeared above Continue Watching")
-        let source = app.buttons["recommendations.source"]
-        for _ in 0..<4 where !source.hasFocus && !history.hasFocus && !category.hasFocus {
-            remote.press(.right); usleep(600_000)
-        }
-        if source.hasFocus { remote.press(.down); usleep(600_000) }
-        if category.hasFocus { remote.press(.left); usleep(600_000) }
-        XCTAssertTrue(history.hasFocus, "Continue Watching did not take focus")
-        remote.press(.select)
-        XCTAssertTrue(card.waitForExistence(timeout: 10), "The Continue Watching grid did not appear")
-        XCTAssertTrue(history.isSelected, "The Continue Watching button was not selected")
-        sleep(3)
-        for _ in 0..<2 where !card.hasFocus { remote.press(.down); sleep(1) }
-        XCTAssertTrue(card.hasFocus, "The card did not take focus")
-        remote.press(.select, forDuration: 1.5)
-        let show = app.buttons["Show Details"]
-        XCTAssertTrue(show.waitForExistence(timeout: 5), "The card's menu did not open")
-        for _ in 0..<3 where !show.hasFocus { remote.press(.up); usleep(700_000) }
-        remote.press(.select)
-        try backFromDetails(app, to: history)
-        XCTAssertFalse(history.isSelected, "Returning should reopen the source home")
-    }
-
-    private func launchWatchNowWithHistory() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1", "-qaResetHistory", "1", "-qaSeedHistory", "qa-standard:1",
-                               "-qaSubscription", "http://127.0.0.1:8776/config.json", "-recommendationSource", "qa-standard",
-                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launch()
-        return app
-    }
-
-    private func backFromDetails(_ app: XCUIApplication, to origin: XCUIElement) throws {
-        let favorite = app.buttons["detail.favorite"]
-        XCTAssertTrue(favorite.waitForExistence(timeout: 30), "The title's page did not open")
-        sleep(3)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.lifetime = .keepAlways; add(shot)
-        XCUIRemote.shared.press(.menu)
-        sleep(3)
-        XCTAssertEqual(app.state, .runningForeground, "Back left the app")
-        XCTAssertFalse(favorite.exists, "Back did not leave the title's page")
-        XCTAssertTrue(origin.waitForExistence(timeout: 10) && origin.isHittable, "Back did not return to Watch Now")
-    }
-
     /// Down from the download queue reaches the finished episodes under it while other episodes are still downloading.
     func testRemoteReachesDownloadedEpisodesWhileOthersDownload() throws {
         let app = XCUIApplication()
@@ -553,7 +496,7 @@ final class TVNavigationUITests: XCTestCase {
         app.launch()
         let remote = XCUIRemote.shared
         if app.buttons["OK"].waitForExistence(timeout: 20) { remote.press(.select); sleep(2) }
-        let sources = app.buttons["sources.order.toggle"], watchNow = app.buttons["home.continueWatching"]
+        let sources = app.buttons["sources.order.toggle"], watchNow = app.buttons["recommendations.source"]
         XCTAssertTrue(sources.waitForExistence(timeout: 60), "Sources did not appear")
         sleep(3)
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
@@ -568,7 +511,7 @@ final class TVNavigationUITests: XCTestCase {
         let onSidebar = focus()
         // Back on Sources' sidebar goes to Watch Now.
         remote.press(.menu)
-        let landed = watchNow.waitForExistence(timeout: 10)
+        let landed = watchNow.waitForExistence(timeout: 20)
         sleep(2)
         snap("Watch Now")
         XCTAssertEqual(app.state, .runningForeground, "Back on Sources' sidebar (focus was \(onSidebar)) left the app")

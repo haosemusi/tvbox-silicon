@@ -9,7 +9,6 @@ struct HomeView: View {
     #if os(tvOS)
     @FocusState private var primaryFocused: Bool
     #endif
-    @AppStorage(HomeSection.continueWatching.key) private var showsContinueWatching = true
     @AppStorage(HomeSection.recommendations.key) private var showsRecommendations = true
     /// The first frame is only the section placeholders. The source row is built on the next turn, so the page can appear before that layout.
     private var settled: Bool { store.watchNow.settled }
@@ -46,12 +45,7 @@ struct HomeView: View {
     }
 
     private var shownSections: Set<HomeSection> {
-        Set(HomeSection.allCases.filter { section in
-            switch section {
-            case .continueWatching: showsContinueWatching
-            case .recommendations: showsRecommendations
-            }
-        })
+        showsRecommendations ? [.recommendations] : []
     }
 
     private var classic: some View {
@@ -103,13 +97,13 @@ struct HomeView: View {
     }
 
     @ViewBuilder private var sections: some View {
-        let history = showsContinueWatching ? store.visibleHistory : []
+        let history = store.visibleHistory
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
             if let config = store.subscription {
                 if shownSections.isEmpty {
                     allHidden
                 } else {
-                    RecommendationsView(config: config, showsContinueWatching: showsContinueWatching, showsRecommendations: showsRecommendations)
+                    RecommendationsView(config: config, showsRecommendations: showsRecommendations)
                 }
             } else {
                 if !history.isEmpty {
@@ -421,29 +415,20 @@ private enum PosterSurface {
 
 /// A section of Watch Now that Settings can hide. Each one shows until it is switched off.
 enum HomeSection: String, CaseIterable, Identifiable {
-    case continueWatching, recommendations
+    case recommendations
     var id: String { rawValue }
     /// The sections Watch Now has.
     static var available: [HomeSection] { allCases }
     /// The switch's key in the user defaults.
     var key: String { "homeShows." + rawValue }
     var title: String {
-        switch self {
-        case .continueWatching: L10n.text("Continue Watching")
-        case .recommendations: AppSection.sites.title
-        }
+        AppSection.sites.title
     }
     var symbol: String {
-        switch self {
-        case .continueWatching: AppSection.history.icon
-        case .recommendations: "sparkles"
-        }
+        "sparkles"
     }
     var tint: Color {
-        switch self {
-        case .continueWatching: Brand.amber
-        case .recommendations: .orange
-        }
+        .orange
     }
 }
 

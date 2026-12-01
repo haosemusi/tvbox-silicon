@@ -50,7 +50,14 @@ public struct CategoryFilter: Identifiable, Hashable, Sendable {
         }
         guard options.count > 1 else { return nil }
         let name = json["name"]?.string.map(HTMLText.name) ?? key
-        let initial = json["init"]?.string
+        let initial = json["init"]?.string.map { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if options.contains(where: { $0.value == raw }) { return raw }
+            // Some sources name their opening choice instead of giving its value ("全部" where the option's
+            // value is empty), which left every choice in the row unmarked.
+            if let match = options.first(where: { $0.value == trimmed || $0.name == trimmed }) { return match.value }
+            return options.first?.value ?? raw
+        }
         // Some sources (CatPaw's 玩偶) list only real values and let the filter's own name (全部剧情, 全部地区) stand for
         // "all". Opening on the first value then narrowed every page to 喜剧 + 中国大陆 + 2026 + A and showed nothing. As
         // in other TVBox clients, a filter without `init` sends nothing until the viewer picks; the empty choice is

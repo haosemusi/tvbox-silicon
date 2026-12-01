@@ -229,7 +229,7 @@ import TVCore
         for section in HomeSection.available {
             list.append(AgentSetting(
                 id: "watch_now_" + section.rawValue.snakeCased, key: section.key, title: { section.title },
-                titleKey: ["upNext": "Up Next", "continueWatching": "Continue Watching", "pinnedSources": "Pinned Sources",
+                titleKey: ["upNext": "Up Next", "pinnedSources": "Pinned Sources",
                            "recommendations": "Recommendations", "favorites": "Favorites", "liveTV": "Live TV"][section.rawValue], page: watchNow,
                 kind: .bool, keywords: ["watch now", "home", "首页"], anchor: "watchNow",
                 read: { _ in .bool(UserDefaults.standard.object(forKey: section.key) as? Bool ?? true) },

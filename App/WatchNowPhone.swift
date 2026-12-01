@@ -27,9 +27,8 @@ struct WatchNowPhonePage: View {
     }
 
     @ViewBuilder private var rows: some View {
-        if sections.contains(.recommendations) || sections.contains(.continueWatching) {
-            RecommendationsView(config: config, showsContinueWatching: sections.contains(.continueWatching),
-                                showsRecommendations: sections.contains(.recommendations))
+        if sections.contains(.recommendations) {
+            RecommendationsView(config: config, showsRecommendations: sections.contains(.recommendations))
                 .pageContainer()
         }
     }

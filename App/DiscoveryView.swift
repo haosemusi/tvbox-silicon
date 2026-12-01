@@ -851,7 +851,7 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
 /// The current Watch Now catalog survives navigation and changes to the tab layout.
 @MainActor @Observable final class WatchNowState {
     enum Tab: Hashable {
-        case continueWatching, recommendations, category(String)
+        case recommendations, category(String)
     }
 
     struct CategoryRequest: Hashable {
@@ -929,7 +929,6 @@ struct RecommendationsView: View {
     @Environment(Store.self) private var store
     @Environment(\.openRoute) private var openRoute
     let config: Subscription
-    let showsContinueWatching: Bool
     let showsRecommendations: Bool
     @AppStorage("recommendationSource") private var sourceKey = ""
     private enum SourcePickerMode: String, Identifiable {
@@ -941,6 +940,7 @@ struct RecommendationsView: View {
     @State private var openedSource: Route?
     private typealias Tab = WatchNowState.Tab
     @State private var showsCategoryPicker = false
+    @State private var showsFilters = false
     @State private var bilibiliCookie = BilibiliAccount.load().cookie
     #if os(tvOS)
     @FocusState private var focusedTab: Tab?
@@ -964,9 +964,6 @@ struct RecommendationsView: View {
         guard let site, model.site?.key == site.key else { return nil }
         return site
     }
-    private var history: [PlaybackHistoryEntry] {
-        showsContinueWatching ? Array(store.visibleHistory.prefix(12)) : []
-    }
     private var categories: [TVCore.Category] {
         guard loadedSite != nil else { return [] }
         return model.categories.filter { !$0.isRecommendations }
@@ -976,12 +973,10 @@ struct RecommendationsView: View {
     private var defaultTab: Tab? {
         if hasRecommendations { return .recommendations }
         if let first = categories.first { return .category(first.id) }
-        if site != nil, loadedSite == nil || model.busy { return nil }
-        return showsContinueWatching ? .continueWatching : nil
+        return nil
     }
     private var currentTab: Tab? {
         switch watchNow.selection {
-        case .continueWatching where showsContinueWatching: .continueWatching
         case .category(let id) where categories.contains(where: { $0.id == id }): .category(id)
         default: defaultTab
         }
@@ -992,12 +987,6 @@ struct RecommendationsView: View {
     }
     private var filters: [String: String] {
         watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
-    }
-    private var hasFilterChanges: Bool {
-        guard let category else { return false }
-        return category.filters.contains { filter in
-            (filters[filter.key] ?? filter.initial) != filter.initial
-        }
     }
     private var showsCategoryPickerButton: Bool {
         categories.count > 5 || categories.contains { !$0.filters.isEmpty }
@@ -1012,6 +1001,7 @@ struct RecommendationsView: View {
         guard cookie != bilibiliCookie else { return }
         bilibiliCookie = cookie
         if site?.isBilibili == true {
+            showsFilters = false
             watchNow.selection = nil
             watchNow.filters = nil
         }
@@ -1092,6 +1082,7 @@ struct RecommendationsView: View {
 
     /// Leaving this source drops its open category before the new home loads.
     private func choose(_ candidate: Site) {
+        showsFilters = false
         watchNow.selection = nil
         watchNow.filters = nil
         sourceKey = candidate.key
@@ -1101,21 +1092,21 @@ struct RecommendationsView: View {
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let site { recommendationControls(site) }
-            if showsContinueWatching || !categories.isEmpty || showsBilibiliRecommendations {
+            if !categories.isEmpty || showsBilibiliRecommendations {
                 categoryChips.tvFocusSection()
+            }
+            if showsFilters, let category, !category.filters.isEmpty {
+                categoryFilterRows(category)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if site != nil, let error = model.error {
                 Text(error).foregroundStyle(.secondary)
                 Button(L10n.text("Retry")) { Task { await watchNow.refresh(model: model) } }
             }
-            if currentTab == .continueWatching {
-                ContinueWatchingGrid(entries: history)
-            } else {
-                sourceContent
-            }
+            sourceContent
         }
         #if os(tvOS)
-        .defaultFocus($focusedTab, showsContinueWatching ? .continueWatching : categories.first.map { .category($0.id) })
+        .defaultFocus($focusedTab, categories.first.map { .category($0.id) })
         #endif
     }
 
@@ -1172,6 +1163,7 @@ struct RecommendationsView: View {
 
         return grid
         .onAppear(perform: refreshBilibiliAccount)
+        .onChange(of: category?.id) { _, _ in showsFilters = false }
         .onReceive(NotificationCenter.default.publisher(for: BilibiliAccount.changed).receive(on: RunLoop.main)) { _ in
             refreshBilibiliAccount()
         }
@@ -1206,9 +1198,7 @@ struct RecommendationsView: View {
             RecommendationCategoryPicker(
                 categories: categories,
                 selection: category?.id,
-                choices: filters,
-                choose: selectCategory,
-                chooseFilters: { watchNow.filters = $0 }
+                choose: selectCategory
             )
         }
         .navigationDestination(item: $openedSource) { route in
@@ -1240,18 +1230,9 @@ struct RecommendationsView: View {
                     let title = L10n.text("All Categories")
                     Button { showsCategoryPicker = true } label: {
                         Label(title, systemImage: "list.bullet").labelStyle(.iconOnly)
-                            .overlay(alignment: .bottomTrailing) {
-                                if hasFilterChanges {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 8, weight: .bold))
-                                        .offset(x: 3, y: 2)
-                                        .accessibilityHidden(true)
-                                }
-                            }
                     }
                     .controlButton()
                     .accessibilityLabel(title).help(title)
-                    .accessibilityValue(hasFilterChanges ? L10n.text("Selected") : "")
                     .accessibilityIdentifier("recommendations.categories.open")
                 }
             } else {
@@ -1264,12 +1245,6 @@ struct RecommendationsView: View {
         ScrollViewReader { proxy in
             ChipRow {
                 HStack(spacing: 8) {
-                    if showsContinueWatching {
-                        let title = L10n.text("Continue Watching")
-                        tabChip(.continueWatching, title: title, icon: AppSection.history.icon)
-                            .help(title)
-                            .accessibilityIdentifier("home.continueWatching")
-                    }
                     if showsBilibiliRecommendations {
                         tabChip(.recommendations, title: L10n.text("Recommendations"))
                             .accessibilityIdentifier("recommendations.category.bilibili-home")
@@ -1289,17 +1264,50 @@ struct RecommendationsView: View {
         }
     }
 
+    private func categoryFilterRows(_ category: TVCore.Category) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(category.filters) { filter in
+                let current = filters[filter.key] ?? filter.initial
+                ChipRow {
+                    HStack(spacing: 8) {
+                        ForEach(filter.options, id: \.value) { option in
+                            let selected = option.value == current
+                            Chip(title: option.name, selected: selected) {
+                                guard !selected else { return }
+                                var next = filters
+                                next[filter.key] = option.value
+                                watchNow.filters = next
+                            }
+                            .accessibilityLabel("\(filter.name)：\(option.name)")
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("recommendations.filter.\(filter.key).\(option.value)")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+        .tvFocusSection()
+    }
+
     private func selectTab(_ tab: Tab) {
         if tab == currentTab {
+            if case .category = tab, let category, !category.filters.isEmpty {
+                withAnimation(.smooth(duration: 0.2)) { showsFilters.toggle() }
+                return
+            }
             guard tab != defaultTab else { return }
+            showsFilters = false
             watchNow.selection = nil
         } else {
+            showsFilters = false
             watchNow.selection = tab
         }
         watchNow.filters = nil
     }
 
     private func selectCategory(_ id: String) {
+        showsFilters = false
         let tab = Tab.category(id)
         guard watchNow.selection != tab else { return }
         watchNow.selection = tab
@@ -1375,26 +1383,17 @@ struct RecommendationsView: View {
 private struct RecommendationCategoryPicker: View {
     let categories: [TVCore.Category]
     let choose: (String) -> Void
-    let chooseFilters: ([String: String]) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedCategoryID: String?
-    @State private var choices: [String: String]
     @FocusState private var focusedCategory: String?
 
-    init(categories: [TVCore.Category], selection: String?, choices: [String: String],
-         choose: @escaping (String) -> Void, chooseFilters: @escaping ([String: String]) -> Void) {
+    init(categories: [TVCore.Category], selection: String?, choose: @escaping (String) -> Void) {
         self.categories = categories
         self.choose = choose
-        self.chooseFilters = chooseFilters
         _selectedCategoryID = State(initialValue: selection)
-        _choices = State(initialValue: choices)
     }
 
-    private var selectedCategory: TVCore.Category? {
-        categories.first { $0.id == selectedCategoryID }
-    }
-    private var filters: [CategoryFilter] { selectedCategory?.filters ?? [] }
     private var categoryColumns: [GridItem] {
         #if os(iOS)
         if horizontalSizeClass == .compact {
@@ -1407,62 +1406,11 @@ private struct RecommendationCategoryPicker: View {
         return [GridItem(.adaptive(minimum: 160), spacing: 10)]
         #endif
     }
-    private var filterColumns: [GridItem] {
-        #if os(tvOS)
-        [GridItem(.adaptive(minimum: 180), spacing: 12)]
-        #elseif os(macOS)
-        [GridItem(.adaptive(minimum: 90), spacing: 8)]
-        #else
-        [GridItem(.adaptive(minimum: 88), spacing: 8)]
-        #endif
-    }
-
-    private func value(_ filter: CategoryFilter) -> String {
-        choices[filter.key] ?? filter.initial
-    }
-    private func changed(_ filter: CategoryFilter) -> Bool {
-        value(filter) != filter.initial
-    }
-    private var anyFilterChanged: Bool { filters.contains(where: changed) }
 
     private func select(_ category: TVCore.Category) {
         guard category.id != selectedCategoryID else { return }
         selectedCategoryID = category.id
-        choices = CategoryFilter.initialChoices(category.filters)
         choose(category.id)
-    }
-
-    private func pick(_ filter: CategoryFilter, _ option: String) {
-        guard value(filter) != option else { return }
-        var next = choices
-        next[filter.key] = option
-        choices = next
-        chooseFilters(next)
-    }
-
-    private func resetFilters() {
-        let next = CategoryFilter.initialChoices(filters)
-        choices = next
-        chooseFilters(next)
-    }
-
-    private func filterRow(_ filter: CategoryFilter) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(filter.name.isEmpty ? filter.key : filter.name)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            LazyVGrid(columns: filterColumns, spacing: 8) {
-                ForEach(filter.options, id: \.value) { option in
-                    let selected = value(filter) == option.value
-                    Chip(title: option.name, selected: selected, fill: true) {
-                        pick(filter, option.value)
-                    }
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("recommendations.filter.\(filter.key).\(option.value)")
-                }
-            }
-            .tvFocusSection()
-        }
     }
 
     var body: some View {
@@ -1483,22 +1431,6 @@ private struct RecommendationCategoryPicker: View {
                             }
                         }
                         .tvFocusSection()
-
-                        if !filters.isEmpty {
-                            Divider()
-                            VStack(alignment: .leading, spacing: 18) {
-                                ForEach(filters) { filter in
-                                    filterRow(filter)
-                                }
-                                if anyFilterChanged {
-                                    Button(action: resetFilters) {
-                                        Label(L10n.text("Reset Filters"), systemImage: "xmark")
-                                    }
-                                    .controlButton()
-                                    .accessibilityIdentifier("recommendations.filters.reset")
-                                }
-                            }
-                        }
                     }
                     .pageContainer()
                 }

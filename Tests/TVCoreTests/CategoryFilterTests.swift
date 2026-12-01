@@ -43,6 +43,21 @@ import Testing
     #expect(CatalogClient.filterParameters(choices, siteType: 3) == ["filters": #"{"sort":"4hits"}"#])
 }
 
+/// Some sources name the opening choice in `init` instead of giving its value, so the row showed no selected chip.
+@Test func anInitNamedLikeAChoiceResolvesToItsValue() throws {
+    let json = try JSONDecoder().decode([String: JSONValue].self, from: Data(#"""
+    {"class": [{"type_id": "1", "type_name": "动漫"}],
+     "filters": {"1": [
+        {"key": "class", "name": "类型", "init": "全部", "value": [{"n": "全部", "v": ""}, {"n": "情感", "v": "情感"}]},
+        {"key": "sort", "name": "排序", "init": "人气", "value": [{"n": "时间", "v": "time"}, {"n": "人气", "v": "hits"}]}
+     ]}}
+    """#.utf8))
+    let filters = try #require(CatalogPage(json: json, origin: URL(string: "https://example.com")!).categories.first?.filters)
+    #expect(filters[0].initial == "")
+    #expect(filters[1].initial == "hits")
+    #expect(CategoryFilter.initialChoices(filters) == ["class": "", "sort": "hits"])
+}
+
 @Test func homeFiltersSentAsTextAreRead() {
     let filters = #"{"5": [{"key": "area", "name": "地区", "value": [{"n": "全部", "v": ""}, {"n": "美国", "v": "美国"}]}]}"#
     let page = CatalogPage(json: ["class": .array([.object(["type_id": .string("5"), "type_name": .string("综艺")])]), "filters": .string(filters)],
