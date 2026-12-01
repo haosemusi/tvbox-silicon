@@ -96,6 +96,7 @@
 "This media cannot be played. Try another channel or source." = "媒体无法播放，请尝试其他频道或线路。";
 "Playback was interrupted." = "播放中断。";
 "The connection dropped. Reconnecting" = "连接已中断，正在重新连接";
+"Asking the platform for a fresh live address" = "正在向平台获取新的直播地址";
 "Close" = "关闭";
 "Connecting…" = "正在连接…";
 "Enter a valid HTTP or HTTPS URL." = "请输入有效的 HTTP 或 HTTPS 地址。";
@@ -646,6 +647,7 @@
 "Hidden Sources" = "已隐藏的源";
 "Hidden" = "已隐藏";
 "Hide or Show Sources" = "隐藏或显示源";
+"Appearance & Tab Bar" = "外观与标签栏";
 "%lld hidden" = "已隐藏 %lld 个";
 "Choose many sources at once, or a whole subscription." = "一次选择多个源，或整个订阅。";
 "Ticked sources are shown. Hidden sources stay out of Watch Now and search." = "勾选的源会显示。已隐藏的源不会出现在“现在观看”和搜索中。";
@@ -2407,6 +2409,10 @@
 "Baidu couldn't save this share to your drive: %@" = "百度网盘无法将此分享转存到你的网盘：%@";
 "try again later" = "请稍后重试";
 "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line." = "请先在「网盘账号」中登录百度网盘，再播放这条线路。";
+"%@ didn't open this share. The link may have expired." = "%@无法打开此分享，链接可能已失效。";
+"This %@ share has no video Yingxia can play." = "此%@分享中没有映匣可以播放的视频。";
+"%@ couldn't save this share to your drive. Try again." = "%@无法将此分享转存到你的网盘，请重试。";
+"Sign in to %@ under Cloud Drive Accounts to play this line." = "请先在「网盘账号」中登录%@，再播放这条线路。";
 "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview." = "这个 Telegram 频道的公开预览是空的。只有公开频道能添加，而且有些公开频道不在网页预览中显示帖子。";
 "Only public Telegram channels can be added. Invite links and private channels have no public preview." = "只能添加公开的 Telegram 频道。邀请链接和私密频道没有公开预览。";
 "Telegram post" = "Telegram 帖子";
@@ -2923,3 +2929,25 @@
 "Removes it from My Shows." = "从追剧日历移除。";
 "Adds it to Favorites." = "加入收藏。";
 "Removes it from Favorites." = "取消收藏。";
+"Searches %@." = "在 %@ 中搜索。";
+"Current Source" = "当前书源";
+"Search Other Sources" = "在其他来源中搜索";
+"Switch Source" = "换源";
+"No match for %@ in %@" = "在 %2$@ 中没有找到 %1$@";
+"A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider. Pick a JSON together with the scripts it names, so they sit beside it." = "TVBox JSON 订阅、M3U / TXT 直播列表，或单个 Python（.py）或 JavaScript（.js）爬虫。选择 JSON 时，请同时选上它用到的脚本，让它们放在一起。";
+"Controls Hide After" = "控件自动隐藏";
+"%g s" = "%g 秒";
+"Back to Top" = "回到顶部";
+"Search By" = "搜索方式";
+"Author" = "作者";
+"Not Available" = "不可用";
+"This build has no Trakt key, so Trakt sign-in is unavailable." = "此版本没有 Trakt 密钥，无法登录 Trakt。";
+"Update on Launch" = "启动时更新";
+"Hide Promo Posts" = "隐藏推广帖";
+"Show Promo Posts" = "显示推广帖";
+
+// Native Telegram account and playback.
+
+"No more videos" = "没有更多视频了";
+"Search the chosen source only" = "只搜索选中的源";
+"Search every source" = "搜索全部源";

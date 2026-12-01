@@ -117,19 +117,49 @@ struct SettingsLinkRow<Destination: View>: View {
     }
 }
 
-/// A row that does something in place, such as clearing the cache: the whole row is the button.
+/// A row that does something in place, such as clearing the cache: the whole row is the button, led by its icon like
+/// every other row.
 struct SettingsActionRow: View {
+    let symbol: String
+    var tint: Color = .blue
     let title: String
     var destructive = false
+    var busy = false
     let action: () -> Void
     var body: some View {
         #if os(tvOS)
-        TVSettingsAction(title: title, destructive: destructive, action: action)
+        TVSettingsAction(title: title, busy: busy, destructive: destructive, action: action)
         #else
-        Button(title, role: destructive ? .destructive : nil, action: action).formRowButton()
+        Button(role: destructive ? .destructive : nil, action: action) {
+            FormActionLabel(symbol: symbol, tint: destructive ? .red : tint, title: title, destructive: destructive, busy: busy)
+        }
+        .formRowButton()
         #endif
     }
 }
+
+#if !os(tvOS)
+/// The label of a button row: its icon, then its title in the button's colour (red when it removes something), and a
+/// spinner while it works. On the Mac the row is a plain button, which doesn't colour its title by role.
+struct FormActionLabel: View {
+    let symbol: String
+    var tint: Color = .blue
+    let title: String
+    var destructive = false
+    var busy = false
+    var body: some View {
+        HStack(spacing: 8) {
+            FormLabel(symbol: symbol, tint: tint, title: title)
+            Spacer(minLength: 0)
+            if busy { ProgressView().appControlSize(.small) }
+        }
+        #if os(macOS)
+        .foregroundStyle(destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(.primary))
+        #endif
+        .contentShape(Rectangle())
+    }
+}
+#endif
 
 extension View {
     /// Buttons inside settings rows: the TV's control style, and the system's bordered buttons in
@@ -404,22 +434,19 @@ struct LXSourcePage: View {
             }
             if let origin = current.origin {
                 Section {
-                    LabeledContent(L10n.text("Address")) {
+                    LabeledContent {
                         Text(origin.absoluteString).lineLimit(3).multilineTextAlignment(.trailing).textSelection(.enabled)
+                    } label: {
+                        FormLabel(symbol: "link", tint: .blue, title: L10n.text("Address"))
                     }
-                    Button { updateSource() } label: {
-                        HStack {
-                            Text(L10n.text("Update Source"))
-                            if updating { Spacer(); ProgressView().controlSize(.small) }
-                        }
-                    }
-                    .disabled(updating)
+                    SettingsActionRow(symbol: "arrow.clockwise", title: L10n.text("Update Source"), busy: updating) { updateSource() }
+                        .disabled(updating)
                 } footer: {
                     if let updateStatus { Text(updateStatus) }
                 }
             }
             Section {
-                Button(L10n.text("Remove Source"), role: .destructive) { confirmsRemoval = true }
+                SettingsActionRow(symbol: "trash", title: L10n.text("Remove Source"), destructive: true) { confirmsRemoval = true }
             } footer: {
                 Text(MusicLXSourcesModel.note)
             }
@@ -603,9 +630,12 @@ struct FormSettingsView: View {
     @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
     @AppStorage(ErrorReports.key) private var sendsErrorReports = true
     @AppStorage(TMDBMatch.key) private var looksUpTMDB = true
+    // The Mac picks it here (the iOS picker lives on the Appearance & Tab Bar page now).
     @AppStorage("app.appearance") private var appearance = "system"
     @AppStorage(CloudSync.enabledKey) private var syncsWithICloud = true
     @AppStorage(AgentSettings.enabledKey) private var assistantOn = false
+    /// Settings › Subscriptions › Update on Launch (read by the store when the app opens).
+    @AppStorage(Store.autoUpdateKey) private var autoUpdateSubscriptions = false
     #if os(macOS)
     @State private var choosesFile = false
     #endif
@@ -613,8 +643,6 @@ struct FormSettingsView: View {
     @State private var addingSubscription = false
     @Environment(\.openRoute) private var openRoute
     @Environment(\.openURL) private var openURL
-    @AppStorage(PhoneTabs.labelsKey) private var showsTabLabels = true
-    @AppStorage(PhoneTabs.collapsesKey) private var collapsesTabBar = true
     #endif
     #if os(macOS)
     @AppStorage(BilibiliCastController.key) private var receivesCasts = true
@@ -711,6 +739,14 @@ struct FormSettingsView: View {
                             .tint(.red)
                     }
                     .settingsAnchor(.subscription(entry.address))
+                }
+                // Refreshes every enabled subscription when the app opens; off by default.
+                if !store.subscriptions.isEmpty {
+                    Toggle(isOn: $autoUpdateSubscriptions) {
+                        FormLabel(symbol: "arrow.clockwise", tint: .blue, title: L10n.text("Update on Launch"))
+                    }
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.autoUpdateSubscriptions")
                 }
                 // Right under the list it removes from, with the other subscription actions (#2563).
                 if store.subscriptions.count + SubscriptionExtra.all(store).count > 1 {
@@ -846,6 +882,14 @@ struct FormSettingsView: View {
                 }
             }
 
+            #if os(iOS)
+            // The accounts live on a page of their own, so this form stays a page of places. The row shows
+            // the cloud summary, the page's rows keep their own values, and a search result opens the page
+            // and scrolls to the row, as it does on the Playback page (#3098).
+            Section(L10n.text("Accounts")) {
+                FormLink(symbol: "person.crop.circle", tint: .teal, title: L10n.text("Accounts"), value: cloudSummary) { AccountsSettingsView() }
+            }
+            #else
             Section(L10n.text("Accounts")) {
                 if store.extrasUnlocked {
                     FormLink(symbol: "play.tv.fill", tint: .pink, title: L10n.text("Bilibili"), value: bilibiliSummary) { BilibiliAccountView() }
@@ -860,6 +904,7 @@ struct FormSettingsView: View {
                 FormLink(symbol: "externaldrive.fill.badge.person.crop", tint: .brown, title: L10n.text("Cloud Drive Accounts"), value: cloudSummary) { CloudDriveView() }
                     .settingsAnchor(.cloudDrive)
             }
+            #endif
 
             Section {
                 FormLink(symbol: "person.2.fill", tint: .teal, title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }
@@ -887,14 +932,20 @@ struct FormSettingsView: View {
                 } footer: {
                     Text(SettingsNote.iCloud)
                 }
-                // Next to the other sync: what's watched, checked in on Trakt (#2957). Only in builds with a Trakt app ID.
-                if Trakt.isAvailable {
-                    Section {
-                        FormLink(symbol: "list.and.film", tint: .red, title: L10n.text("Trakt")) { TraktAccountView() }
-                            .settingsAnchor(.trakt)
-                            .accessibilityIdentifier("settings.trakt")
-                    }
+                // Next to the other sync: what's watched, checked in on Trakt (#2957). Builds without a Trakt app ID
+                // used to hide the entry entirely; it now shows greyed out with why, instead of vanishing (#3116).
+                // Hiding it may have been deliberate — a keyless entry does nothing — but a missing entry reads as a bug.
+                #if os(macOS)
+                Section {
+                    FormLink(symbol: "list.and.film", tint: .red, title: L10n.text("Trakt"),
+                             value: Trakt.isAvailable ? nil : L10n.text("Not Available")) { TraktAccountView() }
+                        .disabled(!Trakt.isAvailable)
+                        .settingsAnchor(.trakt)
+                        .accessibilityIdentifier("settings.trakt")
+                } footer: {
+                    if !Trakt.isAvailable { Text(L10n.text("This build has no Trakt key, so Trakt sign-in is unavailable.")) }
                 }
+                #endif
             }
 
             #if os(iOS)
@@ -908,50 +959,13 @@ struct FormSettingsView: View {
                 }
                 .accessibilityIdentifier("settings.assistant")
                 .settingsAnchor(.assistant)
-                if AppIcons.isAvailable {
-                    FormLink(symbol: "paintpalette.fill", tint: .pink, title: L10n.text("App Icon"), value: AppIcons.shared.title) { AppIconSettingsView() }
-                        .accessibilityIdentifier("settings.appIcon")
-                        .settingsAnchor(.appIcon)
-                }
-                FormLink(symbol: "swatchpalette.fill", tint: .purple, title: L10n.text("Color Theme"), value: ColorThemes.shared.current.title) {
-                    ColorThemeSettingsView()
-                }
-                .accessibilityIdentifier("settings.colorTheme")
-                .settingsAnchor(.colorTheme)
-                Picker(selection: $appearance) {
-                    Text(L10n.text("System")).tag("system")
-                    Text(L10n.text("Light")).tag("light")
-                    Text(L10n.text("Dark")).tag("dark")
-                } label: {
-                    FormLabel(symbol: "circle.lefthalf.filled", tint: .gray, title: L10n.text("Appearance"))
-                }
-                .accessibilityIdentifier("settings.appearance")
-                .settingsAnchor(.appearance)
                 FormLink(symbol: "slider.horizontal.below.rectangle", tint: .orange, title: L10n.text("Playback")) { PlaybackSettingsView() }
                     .settingsAnchor(.playback)
                 FormLink(symbol: "play.fill", tint: Brand.indigo, title: L10n.text("Play a URL")) { PlayURLView() }
                     .settingsAnchor(.playURL)
-                EditTabBarRow().settingsAnchor(.editTabBar)
-                Toggle(isOn: $showsTabLabels) {
-                    FormLabel(symbol: "dock.rectangle", tint: .gray, title: L10n.text("Tab Bar Labels"))
-                }
-                .settingsSwitch()
-                .settingsAnchor(.tabBarLabels)
-                if #available(iOS 26, *) {
-                    Toggle(isOn: $collapsesTabBar) {
-                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .gray, title: L10n.text("Collapse Tab Bar When Scrolling"))
-                    }
-                    .settingsSwitch()
-                    .accessibilityIdentifier("settings.collapseTabBar")
-                    .settingsAnchor(.collapseTabBar)
-                }
-                Picker(selection: Binding(get: { store.launchSection ?? .home }, set: { store.launchSection = $0 })) {
-                    ForEach(AppSection.launchChoices.filter { !store.hiddenSections.contains($0) }) { Text($0.title).tag($0) }
-                } label: {
-                    FormLabel(symbol: "house.fill", tint: .gray, title: L10n.text("Launch Page"))
-                }
-                .accessibilityIdentifier("settings.launchPage")
-                .settingsAnchor(.launchPage)
+                // The app's look and its tabs, on a page of their own, so this list stays short. A search
+                // result opens the page and scrolls to the row, as it does on the Playback page (#3098).
+                FormLink(symbol: "paintpalette.fill", tint: .purple, title: L10n.text("Appearance & Tab Bar")) { AppearanceSettingsView() }
             }
             #else
             Section {
@@ -1214,6 +1228,7 @@ struct FormSettingsView: View {
                 if store.extrasUnlocked { Text(supportNote) }
             }
             #endif
+
         }.settingsRows() }
         .environment(\.settingsHighlight, highlightedTarget)
         .environment(\.settingsJumpRequest, jumpRequest)
@@ -1387,12 +1402,12 @@ struct FormSettingsView: View {
             Spacer()
             if store.importing { ProgressView().appControlSize(.small); ElapsedTime() }
             Button(L10n.text("Add from File…")) { choosesFile = true }.disabled(store.importing)
-                .help(L10n.text("A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider."))
+                .help(L10n.text("A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider. Pick a JSON together with the scripts it names, so they sit beside it."))
             Button(store.importing ? L10n.text("Importing…") : L10n.text("Add Subscription")) { add() }
                 .prominentButton().disabled(!canAdd)
         }
-        .fileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types) { result in
-            if case .success(let file) = result { Task { await store.importSubscriptionFile(file) } }
+        .fileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
+            if case .success(let files) = result { Task { await store.importSubscriptionFiles(files) } }
         }
     }
     #endif
@@ -1482,10 +1497,14 @@ private enum SettingsSearchTarget: Hashable, Sendable {
 /// The subpage a search result must open before its row can be scrolled to (#3098).
 private enum SettingsSubpage {
     case playback
+    case appearanceTabs
+    case accounts
 
     @ViewBuilder var page: some View {
         switch self {
         case .playback: PlaybackSettingsView()
+        case .appearanceTabs: AppearanceSettingsView()
+        case .accounts: AccountsSettingsView()
         }
     }
 }
@@ -1494,7 +1513,11 @@ private extension SettingsSearchTarget {
     /// Non-nil when the result's row is on a pushed page rather than the main Settings form.
     var subpage: SettingsSubpage? {
         if case .playbackRow = self { return .playback }
-        return nil
+        switch self {
+        case .appIcon, .colorTheme, .appearance, .launchPage, .editTabBar, .tabBarLabels, .collapseTabBar: return .appearanceTabs
+        case .bilibili, .douyin, .sourceSignIn, .cloudDrive, .trakt: return .accounts
+        default: return nil
+        }
     }
 }
 #endif
@@ -1961,6 +1984,7 @@ struct PlaybackSettingsView: View {
     @AppStorage(PlaybackTags.key) private var showsTags = true
     @AppStorage(PictureInPicturePreference.key) private var allowsPictureInPicture = true
     @AppStorage(PlayerControlsVisibility.key) private var keepsControlsVisible = false
+    @AppStorage(PlayerControlsHideDelay.key) private var controlsHideDelay = 0.0
     @AppStorage(SkipInterval.key) private var skipInterval = SkipInterval.standard
     @AppStorage(VideoEnhancement.upscaleKey) private var upscalesVideo = false
     @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
@@ -2089,6 +2113,18 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.keepControlsVisible")
                 .settingsAnchor(.playbackRow("keepControls"))
+                #if !os(tvOS)
+                // How long the controls stay up after the last interaction (#3108). 0 is each place's own delay.
+                // Not on Apple TV: AVKit's own transport bar decides when it hides there.
+                Picker(selection: $controlsHideDelay) {
+                    Text(L10n.text("Default")).tag(0.0)
+                    ForEach(PlayerControlsHideDelay.choices, id: \.self) { Text(L10n.text("%g s", $0)).tag($0) }
+                } label: {
+                    FormLabel(symbol: "timer", tint: .blue, title: L10n.text("Controls Hide After"))
+                }
+                .accessibilityIdentifier("settings.controlsHideDelay")
+                .settingsAnchor(.playbackRow("controlsHideDelay"))
+                #endif
             }
             SettingsGroup(footer: SettingsNote.playbackInfo + " " + L10n.text("Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.")) {
                 FormLink(symbol: "captions.bubble.fill", tint: .orange, title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
@@ -2156,6 +2192,119 @@ struct PlaybackSettingsView: View {
         }
     }
 }
+
+// Settings › Appearance & Tab Bar: the app's look and its tabs, on one page — the icon, the colour
+// theme, light and dark, the launch page, and the tab bar's order and labels. The rows are the main
+// form's own, moved here so it stays a short list of places; a search result opens this page and
+// scrolls to its row, as it does on the Playback page (#3098).
+#if os(iOS)
+struct AppearanceSettingsView: View {
+    @Environment(Store.self) private var store
+    @AppStorage("app.appearance") private var appearance = "system"
+    @AppStorage(PhoneTabs.labelsKey) private var showsTabLabels = true
+    @AppStorage(PhoneTabs.collapsesKey) private var collapsesTabBar = true
+    var body: some View {
+        SettingsPage(title: L10n.text("Appearance & Tab Bar"), symbol: "paintpalette.fill") {
+            SettingsGroup {
+                if AppIcons.isAvailable {
+                    FormLink(symbol: "paintpalette.fill", tint: .pink, title: L10n.text("App Icon"), value: AppIcons.shared.title) { AppIconSettingsView() }
+                        .accessibilityIdentifier("settings.appIcon")
+                        .settingsAnchor(.appIcon)
+                }
+                FormLink(symbol: "swatchpalette.fill", tint: .purple, title: L10n.text("Color Theme"), value: ColorThemes.shared.current.title) {
+                    ColorThemeSettingsView()
+                }
+                .accessibilityIdentifier("settings.colorTheme")
+                .settingsAnchor(.colorTheme)
+                Picker(selection: $appearance) {
+                    Text(L10n.text("System")).tag("system")
+                    Text(L10n.text("Light")).tag("light")
+                    Text(L10n.text("Dark")).tag("dark")
+                } label: {
+                    FormLabel(symbol: "circle.lefthalf.filled", tint: .gray, title: L10n.text("Appearance"))
+                }
+                .accessibilityIdentifier("settings.appearance")
+                .settingsAnchor(.appearance)
+            }
+            SettingsGroup {
+                Picker(selection: Binding(get: { store.launchSection ?? .home }, set: { store.launchSection = $0 })) {
+                    ForEach(AppSection.launchChoices.filter { !store.hiddenSections.contains($0) }) { Text($0.title).tag($0) }
+                } label: {
+                    FormLabel(symbol: "house.fill", tint: .gray, title: L10n.text("Launch Page"))
+                }
+                .accessibilityIdentifier("settings.launchPage")
+                .settingsAnchor(.launchPage)
+            }
+            SettingsGroup {
+                EditTabBarRow().settingsAnchor(.editTabBar)
+                Toggle(isOn: $showsTabLabels) {
+                    FormLabel(symbol: "dock.rectangle", tint: .gray, title: L10n.text("Tab Bar Labels"))
+                }
+                .settingsSwitch()
+                .settingsAnchor(.tabBarLabels)
+                if #available(iOS 26, *) {
+                    Toggle(isOn: $collapsesTabBar) {
+                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .gray, title: L10n.text("Collapse Tab Bar When Scrolling"))
+                    }
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.collapseTabBar")
+                    .settingsAnchor(.collapseTabBar)
+                }
+            }
+        }
+    }
+}
+#endif
+
+// Settings › Accounts: who is signed in, on one page — Bilibili, Douyin, the sources that take a
+// sign-in, the cloud drives, and Trakt. The rows are the Accounts section's own, moved here so the
+// main form stays short; a search result opens this page and scrolls to its row (#3098's pattern).
+#if os(iOS)
+struct AccountsSettingsView: View {
+    @Environment(Store.self) private var store
+    @State private var cloudSummary = ""
+    @State private var bilibiliSummary = ""
+    @State private var douyinSummary = ""
+    /// The recommended sources that take a sign-in, each with its row's subtitle.
+    @State private var sourceSignIns: [(signIn: SourceSignIn, summary: String)] = []
+    var body: some View {
+        SettingsPage(title: L10n.text("Accounts"), symbol: "person.crop.circle") {
+            if store.extrasUnlocked {
+                SettingsGroup {
+                    FormLink(symbol: "play.tv.fill", tint: .pink, title: L10n.text("Bilibili"), value: bilibiliSummary) { BilibiliAccountView() }
+                        .settingsAnchor(.bilibili)
+                    FormLink(symbol: "music.note", tint: .black, title: L10n.text("Douyin"), value: douyinSummary) { DouyinAccountView() }
+                        .settingsAnchor(.douyin)
+                    ForEach(sourceSignIns, id: \.signIn.id) { entry in
+                        FormLink(symbol: "play.rectangle.on.rectangle.fill", tint: .red, title: entry.signIn.name, value: entry.summary) { SourceAccountView(signIn: entry.signIn) }
+                            .settingsAnchor(.sourceSignIn(entry.signIn.id))
+                    }
+                }
+            }
+            SettingsGroup {
+                FormLink(symbol: "externaldrive.fill.badge.person.crop", tint: .brown, title: L10n.text("Cloud Drive Accounts"), value: cloudSummary) { CloudDriveView() }
+                    .settingsAnchor(.cloudDrive)
+            }
+            // Only the main profile's library syncs (#1456).
+            if store.profile.isMain {
+                SettingsGroup(footer: Trakt.isAvailable ? nil : L10n.text("This build has no Trakt key, so Trakt sign-in is unavailable.")) {
+                    FormLink(symbol: "list.and.film", tint: .red, title: L10n.text("Trakt"),
+                             value: Trakt.isAvailable ? nil : L10n.text("Not Available")) { TraktAccountView() }
+                        .disabled(!Trakt.isAvailable)
+                        .settingsAnchor(.trakt)
+                        .accessibilityIdentifier("settings.trakt")
+                }
+            }
+        }
+        .onAppear {
+            bilibiliSummary = BilibiliAccount.load().summary
+            douyinSummary = DouyinAccount.load().summary
+            sourceSignIns = SourceSignIn.all.map { ($0, SourceAccount.load($0.id).summary) }
+            cloudSummary = CloudProvider.summary()
+        }
+    }
+}
+#endif
 
 /// The two switches that send something off the device, each with what it sends.
 struct PrivacySettingsView: View {
@@ -2234,10 +2383,10 @@ struct AddSubscriptionSheet: View {
         // jumped. Autofocus stays: it is what makes the paste-address flow work.
         .presentationDetents([.large])
         .onAppear { store.importError = nil; focused = true }
-        .fileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types) { result in
-            guard case .success(let file) = result else { return }
+        .fileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
+            guard case .success(let files) = result else { return }
             Task {
-                await store.importSubscriptionFile(file)
+                await store.importSubscriptionFiles(files)
                 if store.importError == nil { dismiss() }
             }
         }
@@ -2289,19 +2438,23 @@ struct SubscriptionDetailView: View {
                 }
                 .settingsSwitch()
                 .disabled(store.importing)
-                LabeledContent(L10n.text("Name")) {
+                LabeledContent {
                     // Empty shows the name it would otherwise have.
                     TextField(L10n.text("Name"), text: Binding(get: { current.name }, set: { store.renameSubscription(current, to: $0) }),
                               prompt: Text(SubscriptionEntry(address: current.address).title))
                         .labelsHidden().multilineTextAlignment(.trailing)
+                } label: {
+                    FormLabel(symbol: "character.cursor.ibeam", tint: .gray, title: L10n.text("Name"))
                 }
                 if ImportedFiles.isImported(current.address) {
-                    LabeledContent(L10n.text("Subscription URL")) {
+                    LabeledContent {
                         Text(current.address).lineLimit(2).truncationMode(.middle).textSelection(.enabled).foregroundStyle(.secondary)
+                    } label: {
+                        FormLabel(symbol: "link", tint: .blue, title: L10n.text("Subscription URL"))
                     }
                 } else {
                     // A mirror, or where the subscription moved (#982): typed here, used once confirmed.
-                    LabeledContent(L10n.text("Subscription URL")) {
+                    LabeledContent {
                         TextField(L10n.text("Subscription URL"), text: Binding(get: { draft }, set: {
                             draft = $0
                             // A fresh edit replaces the last success message.
@@ -2320,6 +2473,8 @@ struct SubscriptionDetailView: View {
                                 if !isFocused { commitAddressOnFocusLoss() }
                             }
                             .disabled(changing)
+                    } label: {
+                        FormLabel(symbol: "link", tint: .blue, title: L10n.text("Subscription URL"))
                     }
                     // Always visible (#2309): the confirm button used to appear only once the draft
                     // differed, so there was no visible way to save the edit. It stays disabled
@@ -2348,13 +2503,11 @@ struct SubscriptionDetailView: View {
             }
             Section {
                 // Reload this list alone, keeping the others' copies (#2198).
-                Button {
+                SettingsActionRow(symbol: "arrow.clockwise", title: L10n.text("Refresh")) {
                     Task { await store.refreshSubscription(current) }
-                } label: {
-                    Label(L10n.text("Refresh"), systemImage: "arrow.clockwise")
                 }
                 .disabled(store.importing || !current.enabled)
-                Button(L10n.text("Remove"), role: .destructive) { confirmsRemoval = true }
+                SettingsActionRow(symbol: "trash", title: L10n.text("Remove"), destructive: true) { confirmsRemoval = true }
             }
         }.settingsRows() }
         .settingsForm(current.title)
@@ -2463,8 +2616,12 @@ private struct RemoveSubscriptionsView: View {
         let off = store.subscriptions.filter { !$0.enabled }.map(\.address) + extras.filter(\.isOff).map(\.id)
         Form { Group {
             Section {
-                Button(L10n.text(all ? "Deselect All" : "Select All")) { selection = all ? [] : Set(keys) }
-                if !off.isEmpty { Button(L10n.text("Select Turned-Off Subscriptions")) { selection = Set(off) } }
+                SettingsActionRow(symbol: all ? "circle" : "checkmark.circle", title: L10n.text(all ? "Deselect All" : "Select All")) {
+                    selection = all ? [] : Set(keys)
+                }
+                if !off.isEmpty {
+                    SettingsActionRow(symbol: "pause.circle", tint: .gray, title: L10n.text("Select Turned-Off Subscriptions")) { selection = Set(off) }
+                }
             }
             Section {
                 ForEach(store.subscriptions) { entry in row(entry.address, title: entry.title, value: store.subscriptionValue(entry)) }
@@ -2472,7 +2629,7 @@ private struct RemoveSubscriptionsView: View {
                 ForEach(extras) { extra in row(extra.id, title: extra.title, value: extra.value) }
             }
             Section {
-                Button(L10n.text("Remove %lld Subscriptions", count), role: .destructive) { confirmsRemoval = true }
+                SettingsActionRow(symbol: "trash", title: L10n.text("Remove %lld Subscriptions", count), destructive: true) { confirmsRemoval = true }
                     .disabled(count == 0 || store.importing)
             }
         }.settingsRows() }
@@ -2521,7 +2678,7 @@ private struct PlayURLView: View {
                 #if os(macOS)
                 HStack { Spacer(); Button(L10n.text("Open Player"), action: open).prominentButton().disabled(empty) }
                 #else
-                Button(L10n.text("Open Player"), action: open).disabled(empty)
+                SettingsActionRow(symbol: "play.fill", tint: Brand.indigo, title: L10n.text("Open Player"), action: open).disabled(empty)
                 #endif
             }
         }.settingsRows() }
@@ -3543,7 +3700,7 @@ struct ProfilesView: View {
                 }
             }
             SettingsGroup {
-                SettingsActionRow(title: L10n.text("Add Profile")) { name = ""; adding = true }
+                SettingsActionRow(symbol: "person.crop.circle.badge.plus", tint: .teal, title: L10n.text("Add Profile")) { name = ""; adding = true }
             }
         }
         .alert(L10n.text("Add Profile"), isPresented: $adding) {

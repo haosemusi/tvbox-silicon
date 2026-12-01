@@ -236,10 +236,18 @@ struct PlaybackView: View {
         }
         #if os(iOS)
         // Manual Picture in Picture started: the player screen goes, and the video plays on in the window over the app.
+        // A watch page stays: its detail page is where the video comes back to (#2970). Leaving it here meant the
+        // restore opened a fullscreen player instead, and Back from that landed on the main menu with the detail
+        // page gone. A fullscreen page drops back to the page first, so the window does not float over a
+        // fullscreen black player; the parked session is the page's own, so no new player screen is needed.
         .onChange(of: pip.floating) { _, floating in
             guard floating, session.error == nil else { return }
             FloatingPlayback.shared.park(channel, session: session, pip: pip, store: store)
-            if let watch { watch.leave() } else { dismiss() }
+            if let watch {
+                if watch.fullScreen { watch.toggleFullScreen(false) }
+            } else {
+                dismiss()
+            }
         }
         // Automatic Picture in Picture started when leaving the app: returning to Yingxia (e.g. via the home bar,
         // #2441) brings the video straight back into the open player in its landscape orientation (#2483).
@@ -530,9 +538,9 @@ struct PlaybackView: View {
         // The controls stay while paused, and while VoiceOver runs, which can't reach controls that have faded out;
         // otherwise they leave about three seconds into playback.
         guard !session.paused, !UIAccessibility.isVoiceOverRunning else { return }
-        let delay = 3.0
+        let delay = PlayerControlsHideDelay.value(fallback: 3.0)
         #else
-        let delay = 3.5
+        let delay = PlayerControlsHideDelay.value(fallback: 3.5)
         #endif
         hideTask = Task {
             try? await Task.sleep(for: .seconds(delay))
@@ -1105,7 +1113,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     var transportBar: TransportBarVisibility? = nil
     /// The title's logo and the video's tags, over the transport bar while it shows (#758).
     var titleRow: AnyView? = nil
-    /// The danmaku picker (#1089), last in the Danmaku menu, which it brings even before any comments load.
+    /// The danmaku picker (#1089): a tab in the player's info panel, so it is there even before any comments load.
     var findDanmaku: (() -> AnyView)? = nil
     var roomFavorite: UIAction? = nil
     var onReadyForDisplay: @MainActor (Bool) -> Void = { _ in }
@@ -1143,6 +1151,9 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = TitleSafePlayerController()
+        // SwiftUI's dark scheme does not reach UIKit's own transport-bar menus; without this the
+        // system menu flashes white for a frame as it is dismissed over the picture (#3179).
+        controller.overrideUserInterfaceStyle = .dark
         DisplayCriteria.playerOpened()
         // Decided before the controller is presented: AVKit refuses the change during playback.
         if VideoEnhancement.canSmooth || DisplayCriteria.qa, let enhancer {
@@ -1188,7 +1199,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         context.coordinator.exit = exitWhileWaiting
         context.coordinator.back.isEnabled = exitWhileWaiting != nil
         // The episodes, the chapters and the comment list are tabs in the info panel (swipe down), beside the video's own info.
-        let listed = "\(revision):\(comments.count):\(liveDanmaku?.id.uuidString ?? ""):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? "")"
+        let listed = "\(revision):\(comments.count):\(liveDanmaku?.id.uuidString ?? ""):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? ""):\(findDanmaku != nil && !live)"
         if context.coordinator.listed != listed {
             context.coordinator.listed = listed
             var tabs: [UIViewController] = []
@@ -1227,17 +1238,21 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 list.preferredContentSize = CGSize(width: 0, height: 480)
                 tabs.append(list)
             }
+            if let findDanmaku, !live {
+                // Finding danmaku by hand used to open as a fullscreen modal over the player, which covered the video and,
+                // on the way back, reloaded the source (#2819, #3243). As a tab in the info panel it sits beside the video
+                // instead, and playback is never interrupted. Its Done button is a no-op here (nothing was presented), the
+                // remote's back press leaves the panel; the search itself works the same.
+                let finder = UIHostingController(rootView: findDanmaku())
+                finder.title = L10n.text("Find Danmaku")
+                finder.preferredContentSize = CGSize(width: 0, height: 480)
+                tabs.append(finder)
+            }
             controller.customInfoViewControllers = tabs
         }
         let binding = $showsDanmaku
         var items: [UIMenuElement] = []
         if let roomFavorite { items.append(roomFavorite) }
-        var find: [UIMenuElement] = []
-        if let findDanmaku, !live {
-            find.append(UIAction(title: L10n.text("Find Danmaku…"), image: UIImage(systemName: "magnifyingglass")) { [weak controller] _ in
-                if let controller { Self.present(UIHostingController(rootView: findDanmaku()), over: controller) }
-            })
-        }
         if liveDanmaku != nil || !comments.isEmpty {
             let area = danmakuArea
             let areas = DanmakuArea.allCases.map { option in
@@ -1270,9 +1285,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 UIMenu(title: L10n.text("Scroll Speed"), image: UIImage(systemName: "speedometer"), children: speeds),
                 UIMenu(title: L10n.text("Line Spacing"), image: UIImage(systemName: "arrow.up.and.down"), children: spacings),
                 UIMenu(title: L10n.text("Density"), image: UIImage(systemName: "line.3.horizontal.decrease"), children: densities),
-            ] + find))
-        } else if !find.isEmpty {
-            items.append(UIMenu(title: L10n.text("Danmaku"), image: UIImage(systemName: DanmakuPreference.symbol), children: find))
+            ]))
         }
         if qualities.count > 1 {
             let choose = choose
@@ -2107,7 +2120,7 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
         // Kept visible by Settings: the controls stay until the viewer hides them (#2486).
         guard !held, trackingMenus.isEmpty, !PlayerControlsVisibility.isOn() else { return }
         task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(PlayerControlsHideDelay.value(fallback: 2.5)))
             // `-qaPlayerControls` keeps them up, for screenshots.
             guard !Task.isCancelled, let self, !UserDefaults.standard.bool(forKey: "qaPlayerControls") else { return }
             withAnimation(.smooth(duration: 0.4)) { self.visible = false }

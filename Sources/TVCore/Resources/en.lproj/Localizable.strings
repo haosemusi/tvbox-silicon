@@ -96,6 +96,7 @@
 "This media cannot be played. Try another channel or source." = "This media cannot be played. Try another channel or source.";
 "Playback was interrupted." = "Playback was interrupted.";
 "The connection dropped. Reconnecting" = "The connection dropped. Reconnecting";
+"Asking the platform for a fresh live address" = "Asking the platform for a fresh live address";
 "Close" = "Close";
 "Connecting…" = "Connecting…";
 "Enter a valid HTTP or HTTPS URL." = "Enter a valid HTTP or HTTPS URL.";
@@ -647,6 +648,7 @@
 "Hidden Sources" = "Hidden Sources";
 "Hidden" = "Hidden";
 "Hide or Show Sources" = "Hide or Show Sources";
+"Appearance & Tab Bar" = "Appearance & Tab Bar";
 "%lld hidden" = "%lld hidden";
 "Choose many sources at once, or a whole subscription." = "Choose many sources at once, or a whole subscription.";
 "Ticked sources are shown. Hidden sources stay out of Watch Now and search." = "Ticked sources are shown. Hidden sources stay out of Watch Now and search.";
@@ -2407,6 +2409,10 @@
 "Baidu couldn't save this share to your drive: %@" = "Baidu couldn't save this share to your drive: %@";
 "try again later" = "try again later";
 "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line." = "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line.";
+"%@ didn't open this share. The link may have expired." = "%@ didn't open this share. The link may have expired.";
+"This %@ share has no video Yingxia can play." = "This %@ share has no video Yingxia can play.";
+"%@ couldn't save this share to your drive. Try again." = "%@ couldn't save this share to your drive. Try again.";
+"Sign in to %@ under Cloud Drive Accounts to play this line." = "Sign in to %@ under Cloud Drive Accounts to play this line.";
 "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview." = "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview.";
 "Only public Telegram channels can be added. Invite links and private channels have no public preview." = "Only public Telegram channels can be added. Invite links and private channels have no public preview.";
 "Telegram post" = "Telegram post";
@@ -2923,3 +2929,25 @@
 "Removes it from My Shows." = "Removes it from My Shows.";
 "Adds it to Favorites." = "Adds it to Favorites.";
 "Removes it from Favorites." = "Removes it from Favorites.";
+"Searches %@." = "Searches %@.";
+"Current Source" = "Current Source";
+"Search Other Sources" = "Search Other Sources";
+"Switch Source" = "Switch Source";
+"No match for %@ in %@" = "No match for %@ in %@";
+"A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider. Pick a JSON together with the scripts it names, so they sit beside it." = "A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider. Pick a JSON together with the scripts it names, so they sit beside it.";
+"Controls Hide After" = "Controls Hide After";
+"%g s" = "%g s";
+"Back to Top" = "Back to Top";
+"Search By" = "Search By";
+"Author" = "Author";
+"Not Available" = "Not Available";
+"This build has no Trakt key, so Trakt sign-in is unavailable." = "This build has no Trakt key, so Trakt sign-in is unavailable.";
+"Update on Launch" = "Update on Launch";
+"Hide Promo Posts" = "Hide Promo Posts";
+"Show Promo Posts" = "Show Promo Posts";
+
+// Native Telegram account and playback.
+
+"No more videos" = "No more videos";
+"Search the chosen source only" = "Search the chosen source only";
+"Search every source" = "Search every source";

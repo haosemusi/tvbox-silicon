@@ -868,6 +868,20 @@ struct MobilePlayerView: View {
                     playingOn = receiver
                 }
             }
+            // A live room the stream dropped out of keeps playing silence or a frozen frame until a failure is
+            // reported; one button asks its platform for a fresh address right now, the way the automatic retry
+            // does (`refreshLive`). Only a live room: a video's refresh is its timeline's scrub or Retry.
+            if session.isLive {
+                Button {
+                    session.refreshLive()
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.playerGlyph).frame(width: 24, height: 24)
+                }
+                .chromeButton()
+                .disabled(session.loading)
+                .accessibilityLabel(L10n.text("Refresh"))
+                .accessibilityIdentifier("player.liveRefresh")
+            }
             if pip.supported && allowsPictureInPicture {
                 Button { pip.toggle() } label: {
                     Image(systemName: pip.active ? "pip.exit" : "pip.enter").font(.playerGlyph).frame(width: 24, height: 24)
@@ -907,7 +921,23 @@ struct MobilePlayerView: View {
             .chromeButton()
             .accessibilityLabel(L10n.text("Danmaku"))
             .accessibilityIdentifier("player.danmakuMenu")
+            .simultaneousGesture(TapGesture().onEnded { keepChrome() })
             if canRotate && !rotatesLivePicture { rotationButton }
+            // A live room's qualities are stream addresses fetched on the spot (#679), and a stalled one asks for
+            // them often — a menu dug out of the options each time wears thin (#3269). One button beside the rest,
+            // the way a TV player already has one (`PlayerView`). A video's qualities stay in the options menu,
+            // where they change once and stay.
+            if session.isLive, session.qualities.count > 1 {
+                Menu {
+                    QualityPicker(session: session)
+                } label: {
+                    Image(systemName: "sparkles.tv").font(.playerGlyph).frame(width: 24, height: 24)
+                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text("Quality"))
+                .accessibilityIdentifier("player.qualityMenu")
+                .simultaneousGesture(TapGesture().onEnded { keepChrome() })
+            }
         }
     }
 
@@ -979,13 +1009,14 @@ struct MobilePlayerView: View {
     // MARK: Middle and bottom
 
     /// The middle row: play/pause, with skip buttons beside it — unless two taps on a side already skip (#2061),
-    /// in which case the buttons would only duplicate the gesture.
+    /// in which case the buttons would only duplicate the gesture. Inline, at the top of a watch page, the skip
+    /// buttons were left out entirely (#3207): smaller ones, as the play button already shrinks there.
     private var centerRow: some View {
         HStack(spacing: 20) {
-            if seekable && !inline && !tapsSkip {
+            if seekable && !tapsSkip {
                 let step = SkipInterval.seconds(skipInterval)
                 Button { session.skip(-step); sought() } label: { Image(systemName: SkipInterval.symbol(forward: false, seconds: step)) }
-                    .buttonStyle(PlayerCircleStyle(size: 52))
+                    .buttonStyle(PlayerCircleStyle(size: inline ? 40 : 52))
                     .accessibilityLabel(L10n.text("Back %@ seconds", String(Int(step))))
             }
             Button { session.togglePlayback() } label: {
@@ -995,10 +1026,10 @@ struct MobilePlayerView: View {
                 .buttonStyle(PlayerCircleStyle(size: inline ? 50 : 68))
                 .accessibilityLabel(L10n.text(session.paused ? "Play" : "Pause"))
                 .accessibilityIdentifier("player.playPause")
-            if seekable && !inline && !tapsSkip {
+            if seekable && !tapsSkip {
                 let step = SkipInterval.seconds(skipInterval)
                 Button { session.skip(step); sought() } label: { Image(systemName: SkipInterval.symbol(forward: true, seconds: step)) }
-                    .buttonStyle(PlayerCircleStyle(size: 52))
+                    .buttonStyle(PlayerCircleStyle(size: inline ? 40 : 52))
                     .accessibilityLabel(L10n.text("Forward %@ seconds", String(Int(step))))
             }
         }
@@ -2105,8 +2136,8 @@ private struct BatteryGauge: View {
 
 /// A video playing on in Picture in Picture after its player screen closed, as in the TV app (#1239, #1442): starting
 /// Picture in Picture takes the player screen away, so the app is there to use under the window, and the window's
-/// button that returns to the app opens the player again where the video is. Closing the window ends the video, and so
-/// does another video starting.
+/// button that returns to the app opens the player again where the video is. A watch page stays instead: its detail
+/// page is where the video comes back to (#2970). Closing the window ends the video, and so does another video starting.
 @MainActor final class FloatingPlayback {
     static let shared = FloatingPlayback()
     struct Parked {

@@ -73,7 +73,14 @@ struct SitesView: View {
                                             .contextMenu {
                                                 PinSourceButton(site: site, origin: config.origin)
                                                 HideSourceButton(site: site, origin: config.origin)
+                                                if site.isTelegram { TelegramPromosButton(site: site) }
                                                 if store.sourceOrder.enabled { MoveSourceButtons(site: site, sites: sites) }
+                                                // The drag-and-drop order editor exists, but only under Edit (and a card on tvOS),
+                                                // so a viewer long-pressing a source only ever saw left/right (#3148).
+                                                Button { arranging = true } label: {
+                                                    Label(L10n.text("Arrange Sources"), systemImage: "arrow.up.arrow.down")
+                                                }
+                                                .accessibilityIdentifier("source.arrange." + site.key)
                                                 if let entry = store.subscriptionEntry(of: site, in: group) {
                                                     Button { openSubscription(entry) } label: {
                                                         Label(L10n.text("Open Subscription"), systemImage: "list.bullet.rectangle")
@@ -985,6 +992,21 @@ struct HideSourceButton: View {
     }
 }
 
+/// In a Telegram source's menu or bar: fold the channel's promo and scam posts out of its pages.
+/// The heuristic and the per-source choice live in `TelegramPromoFilter`; the next page the source
+/// loads reads filtered.
+struct TelegramPromosButton: View {
+    let site: Site
+    /// Kept here as well as in defaults, which SwiftUI doesn't watch: the page bar's button would otherwise keep its old title.
+    @State private var on: Bool
+    init(site: Site) { self.site = site; _on = State(initialValue: TelegramPromoFilter.hidesPromos(site)) }
+    var body: some View {
+        Button { on.toggle(); TelegramPromoFilter.setHidesPromos(site, on) } label: {
+            Label(L10n.text(on ? "Show Promo Posts" : "Hide Promo Posts"), systemImage: on ? "eye" : "eye.slash")
+        }.accessibilityIdentifier("source.promos." + site.key)
+    }
+}
+
 /// Over a hidden source's own page: it says so, and Unhide Source brings it back. Hiding is a single tap in the page's
 /// toolbar or a source's menu, so a mistaken one is undone where it happened rather than on another page (#704).
 struct HiddenSourceBanner: View {
@@ -1593,6 +1615,14 @@ struct SiteView: View {
     private var visibleCategories: [TVCore.Category] { browser.categories.filter { !$0.isRecommendations } }
     private var showsBilibiliRecommendations: Bool { site.isBilibili && folder == nil && browser.hasRecommendations }
     @State private var query = ""
+    #if os(tvOS)
+    /// The category chips, for the first focus (#3170).
+    @FocusState private var contentFocused: Bool
+    @State private var focusedOnce = false
+    #endif
+    /// Whether the list has been scrolled down: the back-to-top button shows then (#3156).
+    @State private var scrolled = false
+    private static let pageTop = "site.top"
     /// The Bilibili login this page loaded with; signing in or out reloads it with the account's lists.
     @State private var bilibiliLogin = BilibiliAccount.load().cookie
     private var initialLoading: Bool { browser.videos.isEmpty && browser.error == nil && (browser.busy || !browser.loaded) }
@@ -1623,8 +1653,10 @@ struct SiteView: View {
             } else if showsBilibiliTVSpace {
                 bilibiliTVSpace
             } else {
+                ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
+                        Color.clear.frame(height: 0).id(Self.pageTop)
                         #if os(tvOS)
                         // The remote's keyboard has no return key, so typing only edits the query; as in
                         // the Search tab, a focusable button below the keyboard runs the search.
@@ -1649,8 +1681,16 @@ struct SiteView: View {
                             Text(site.name).font(.system(size: 30, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
                         }
                         #endif
-                        if !visibleCategories.isEmpty || showsBilibiliRecommendations { categoryBar }
-                        else if initialLoading && folder == nil { ChipSkeletonRow() }
+                        if !visibleCategories.isEmpty || showsBilibiliRecommendations {
+                            #if os(tvOS)
+                            // Opening a source put the focus in the search field and opened the keyboard (#3170): the
+                            // chips take the first focus instead, and the search field is one swipe up. tvOS has no
+                            // isPresented form of searchable, so focus is the only lever.
+                            categoryBar.focused($contentFocused)
+                            #else
+                            categoryBar
+                            #endif
+                        } else if initialLoading && folder == nil { ChipSkeletonRow() }
                         if browser.query.isEmpty, let current = browser.categories.first(where: { $0.id == browser.category }), !current.filters.isEmpty {
                             CategoryFilterBar(filters: current.filters, choices: browser.filters) { choices in
                                 startRequest { await browser.load(.list(category: current.id, query: "", page: 1, filters: choices), client: client) }
@@ -1688,19 +1728,43 @@ struct SiteView: View {
                             }
                         }
                         .opacity(browser.busy && !browser.videos.isEmpty ? 0.55 : 1).animation(.smooth, value: browser.busy)
-                        if !browser.videos.isEmpty && (browser.hasMore || browser.loadingMore || browser.moreError != nil) {
+                        if !browser.videos.isEmpty && (site.isTelegram || browser.hasMore || browser.loadingMore || browser.moreError != nil) {
                             // A focus section, so moving down from a cover in any column reaches Load More or Try Again.
                             loadMoreFooter.tvFocusSection()
                         }
                     }.pageContainer()
                 }
+                .scrolledDown(past: 120, into: $scrolled)
+                #if !os(tvOS)
+                // A floating back-to-top button once scrolled down (#3156). Not on tvOS: a button appearing
+                // in the corner would steal the remote's focus while scrolling.
+                .overlay(alignment: .bottomTrailing) {
+                    if scrolled {
+                        Button { withAnimation(.smooth) { proxy.scrollTo(Self.pageTop, anchor: .top) } } label: {
+                            Image(systemName: "arrow.up").font(.headline.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .padding(16)
+                        .accessibilityLabel(L10n.text("Back to Top"))
+                        .transition(.opacity)
+                    }
+                }
+                #endif
                 .catalogSearchable(text: Binding(get: { query }, set: { value in
                     query = value
                     if value.isEmpty && !browser.query.isEmpty { startRequest { await home() } }
                 }), prompt: L10n.text("Search videos"), endsWhenIdle: true)
                 .onSearchSubmit { startRequest { await search() } }
+                }
             }
         }
+        #if os(tvOS)
+        .defaultFocus($contentFocused, true, priority: .userInitiated)
+        .onChange(of: browser.categories.isEmpty) { _, empty in
+            if !empty, query.isEmpty, !focusedOnce { focusedOnce = true; contentFocused = true }
+        }
+        #endif
         .onDisappear { requestTask?.cancel(); browser.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: BilibiliVideoActions.watchLaterChanged)) { _ in
             if site.isBilibili, browser.category == BilibiliAPI.watchLaterCategory {
@@ -1714,6 +1778,7 @@ struct SiteView: View {
                 Group {
                     PinSourceButton(site: site, origin: origin)
                     HideSourceButton(site: site, origin: origin)
+                    if site.isTelegram { TelegramPromosButton(site: site) }
                 }
                 .environment(store)
             }
@@ -1793,7 +1858,7 @@ struct SiteView: View {
             }
             .frame(maxWidth: .infinity).padding(.vertical, 16)
         } else if browser.loadingMore {
-            ProgressView().appControlSize(.large)
+            ProgressView(L10n.text("Loading…")).appControlSize(.large)
                 .frame(maxWidth: .infinity).padding(.vertical, 24)
                 .accessibilityLabel(L10n.text("Loading…"))
         } else if browser.hasMore {
@@ -1801,6 +1866,11 @@ struct SiteView: View {
                 .controlButton()
                 .frame(maxWidth: .infinity).padding(.vertical, 16)
                 .accessibilityIdentifier("site.loadMore")
+        } else if site.isTelegram && !browser.busy {
+            Text(L10n.text("No more videos"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 16)
         }
     }
     private func home() async { await browser.load(folder.map { .list(category: $0.id, query: "", page: 1) } ?? .home, client: client) }
@@ -3314,11 +3384,11 @@ struct VideoDetailView: View {
                 let continues = first.id == continuation?.id
                 // Beside the poster on a phone there is no room for both labels: Download drops to its icon.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; cloudLinkButton }
-                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton }
+                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton }
+                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton }
                     VStack(alignment: .leading, spacing: 8) {
                         playButton(first, continuation: continues)
-                        HStack(spacing: 8) { downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton }
+                        HStack(spacing: 8) { downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton }
                     }
                 }
             } else {
@@ -3400,12 +3470,53 @@ struct VideoDetailView: View {
         .accessibilityLabel(title).help(title)
         .accessibilityIdentifier("detail.favorite")
     }
+
+    /// Searches every source for this title and goes back; the Search tab shows the results (#2434).
+    private func searchOtherSources() {
+        store.searchVideos(currentVideo().name)
+        dismiss()
+    }
+
+    /// Searches this title across the other sources (#2434): the detail page had no way to switch sources — the
+    /// embedded Discover page already has Change Source, but the full page did not. Searching switches the Sources
+    /// section to its search results, so the page goes back to show them.
+    private var searchOtherSourcesButton: some View {
+        let title = L10n.text("Search Other Sources")
+        return Button { searchOtherSources() } label: {
+            Text(Image(systemName: "magnifyingglass"))
+                .font(.headline).lineLimit(1).fixedSize()
+        }
+        .controlButton().appControlSize(.large)
+        .accessibilityLabel(title).help(title)
+        .accessibilityIdentifier("detail.searchOtherSources")
+    }
     /// The source's cover in TMDB's banner shape, so the page keeps its layout when TMDB's backdrop fades in, and for
     /// titles TMDB doesn't have.
     private var hero: some View {
         PosterBanner(poster: video.poster, headers: video.posterHeaders, title: video.name, subtitle: video.remarks,
                      source: sourceLink, aspect: $artAspect) { playControl }
             .frame(height: bannerHeight)
+    }
+    /// The source's own tags (`vod_tag` / `vod_class` / `type_name`, folded into
+    /// `Video.category`): tappable capsules that search the same tag across
+    /// sources (#3222). The `folder` driver marker is not a tag. Same-type search
+    /// provided by the source itself is what #1354 asked for; this only asks the
+    /// source to return `vod_tag`.
+    private var tagCapsules: some View {
+        // Sources separate tags with commas, slashes or 、, and type_name often repeats a vod_class tag: each shows once.
+        var seen = Set<String>()
+        let tags = (video.category ?? "").split(whereSeparator: { ",，/、|".contains($0) })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "folder" && seen.insert($0).inserted }
+        return Group {
+            if !tags.isEmpty {
+                ChipRow {
+                    ForEach(tags, id: \.self) { tag in
+                        Chip(title: tag) { store.searchVideos(tag) }
+                    }
+                }
+            }
+        }
     }
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -3414,6 +3525,7 @@ struct VideoDetailView: View {
                 tmdbHero
                 playbackBanner
                 tmdbStatus
+                tagCapsules
                 if let detail, !synopsisText(detail).isEmpty {
                     synopsis(detail).font(.body).padding(.horizontal, 18).padding(.vertical, 14)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -3428,6 +3540,7 @@ struct VideoDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(video.name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                             VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.subheadline).foregroundStyle(.secondary)
+                            tagCapsules
                             if !ratingFacts.isEmpty || !ratingValues.isEmpty {
                                 FactsLine(values: ratingValues, size: 15) {
                                     Text(ratingFacts).font(.subheadline).foregroundStyle(.secondary)
@@ -4034,6 +4147,8 @@ struct VideoDetailView: View {
                 Button { showingCloudLinks = true } label: { WatchPlateLabel(symbol: "link", caption: L10n.text("Link")) }
                     .accessibilityLabel(L10n.text("Cloud Links")).accessibilityIdentifier("detail.cloudLinks")
             }
+            Button { searchOtherSources() } label: { WatchPlateLabel(symbol: "magnifyingglass", caption: L10n.text("Change Source")) }
+                .accessibilityLabel(L10n.text("Search Other Sources")).accessibilityIdentifier("detail.searchOtherSources")
         }
         .buttonStyle(.plain)
         .padding(.leading, -7)
@@ -5110,16 +5225,21 @@ extension VideoDetailView {
                 VStack(alignment: .leading, spacing: 22) {
                     bilibiliTVPlay
                     HStack(alignment: .top, spacing: 16) {
-                        tvPlate("arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download", focus: .download) {
-                            choosingDownloads = true
+                        Group {
+                            tvPlate("arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download", focus: .download) {
+                                choosingDownloads = true
+                            }
+                            let saved = store.favorites.contains(videoFavorite())
+                            tvPlate(saved ? "heart.fill" : "heart", tint: saved ? Brand.rose : nil, caption: L10n.text(saved ? "Saved" : "Favorite"),
+                                    id: "detail.favorite", focus: .favorite) {
+                                store.favorites.toggle(videoFavorite())
+                            }
                         }
                         .disabled(detail?.episodes.isEmpty ?? true)
-                        let saved = store.favorites.contains(videoFavorite())
-                        tvPlate(saved ? "heart.fill" : "heart", tint: saved ? Brand.rose : nil, caption: L10n.text(saved ? "Saved" : "Favorite"),
-                                id: "detail.favorite", focus: .favorite) {
-                            store.favorites.toggle(videoFavorite())
+                        // On even when the source gave no episodes: that is when another source is wanted (#2434).
+                        tvPlate("magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources", focus: .search) {
+                            searchOtherSources()
                         }
-                        .disabled(detail?.episodes.isEmpty ?? true)
                         if !cloudLinks.isEmpty {
                             tvPlate("link", caption: L10n.text("Link"), id: "detail.cloudLinks", focus: .cloudLinks) { showingCloudLinks = true }
                                 .accessibilityLabel(L10n.text("Cloud Links"))
@@ -5310,7 +5430,7 @@ struct HeroTitleArt: View {
 #if os(tvOS)
 /// The cover behind Apple TV's loading page, as the Bilibili page's: a landscape cover across the screen, sharp; a
 /// poster, which would crop to a few enlarged pixels, as a soft blur of its colours. Darker toward the text.
-enum TVHeroItem: Hashable { case download, favorite, cloudLinks, synopsis }
+enum TVHeroItem: Hashable { case download, favorite, cloudLinks, search, synopsis }
 
 private enum TVDetailMetrics {
     static let gutter: CGFloat = 96
@@ -5566,13 +5686,16 @@ extension VideoDetailView {
             VStack(alignment: .leading, spacing: 18) {
                 macPlay
                 HStack(alignment: .top, spacing: 6) {
-                    MacPlate(symbol: "arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download") { choosingDownloads = true }
-                        .disabled(detail?.episodes.isEmpty ?? true)
-                    let saved = store.favorites.contains(videoFavorite())
-                    MacPlate(symbol: "heart", caption: L10n.text(saved ? "Saved" : "Favorite"), on: saved, id: "detail.favorite") {
-                        store.favorites.toggle(videoFavorite())
+                    Group {
+                        MacPlate(symbol: "arrow.down.circle", caption: L10n.text("Cache"), id: "detail.download") { choosingDownloads = true }
+                        let saved = store.favorites.contains(videoFavorite())
+                        MacPlate(symbol: "heart", caption: L10n.text(saved ? "Saved" : "Favorite"), on: saved, id: "detail.favorite") {
+                            store.favorites.toggle(videoFavorite())
+                        }
                     }
                     .disabled(detail?.episodes.isEmpty ?? true)
+                    // On even when the source gave no episodes: that is when another source is wanted (#2434).
+                    MacPlate(symbol: "magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources") { searchOtherSources() }
                     if !cloudLinks.isEmpty {
                         MacPlate(symbol: "link", caption: L10n.text("Link"), id: "detail.cloudLinks") { showingCloudLinks = true }
                             .accessibilityLabel(L10n.text("Cloud Links"))
@@ -5961,5 +6084,19 @@ private struct SeasonsSheet: View {
             if current { Image(systemName: "checkmark").foregroundStyle(Brand.accent) }
         }
         .contentShape(Rectangle())
+    }
+}
+
+extension View {
+    /// Tells the page whether it has scrolled further down than `offset` (the back-to-top button, #3156). Scroll
+    /// geometry needs iOS 18 and tvOS 18; on iOS 17 the flag stays false, and the page has no button.
+    @ViewBuilder func scrolledDown(past offset: CGFloat, into flag: Binding<Bool>) -> some View {
+        if #available(iOS 18, tvOS 18, macOS 15, *) {
+            onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > offset } action: { _, value in
+                flag.wrappedValue = value
+            }
+        } else {
+            self
+        }
     }
 }
