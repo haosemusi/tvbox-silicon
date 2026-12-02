@@ -2113,7 +2113,6 @@
 
 /* Settings › App Icon */
 "App Icon" = "アプリアイコン";
-"Pocket" = "ポケット";
 "Gray Pocket" = "グレーポケット";
 "Layers" = "レイヤー";
 "Glass Play" = "ガラスの再生";
@@ -2142,7 +2141,7 @@
 "The Dock and Finder show the icon you pick, also while JustSee is closed." = "選んだアイコンは、JustSeeを閉じている間も Dock と Finder に表示されます。";
 "JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open." = "JustSeeはインストール先で自分のアイコンを変更できないため、このアイコンはJustSeeを開いている間だけ Dock に表示されます。";
 "The icon on your Home Screen. The system confirms the change with a short message." = "ホーム画面のアイコンです。変更すると、システムが短いメッセージで知らせます。";
-"The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket." = "ホーム画面のアイコンです。JustSeeを一番上の列に置いたとき、その上に表示される画像は「ポケット」のままです。";
+"The icon on the Home Screen. When JustSee sits in the top row, the picture above it uses the default artwork." = "ホーム画面のアイコンです。JustSeeを一番上の列に置くと、その上にデフォルトの画像が表示されます。";
 
 /* Settings › Color Theme */
 "Violet" = "バイオレット";

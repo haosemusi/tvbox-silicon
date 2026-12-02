@@ -107,7 +107,7 @@ struct DanmakuServiceSettings: View {
                     }
                     .accessibilityIdentifier("danmaku.server.reset")
                 }
-                if checking { ProgressView().controlSize(.small) }
+                if checking { ProgressView().appControlSize(.small) }
             }
             #if os(iOS)
             // Two buttons in one form row: with the row's default style a tap anywhere in it ran both (#1053).

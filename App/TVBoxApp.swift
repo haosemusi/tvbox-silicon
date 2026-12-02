@@ -62,6 +62,7 @@ import TVCore
                     if QALaunch.section != nil || QALaunch.page != nil { await QALaunch.start(store); return }
                     #endif
                     await store.restoreSubscription()
+                    await store.autoUpdateSubscriptions()
                     // After the saved subscriptions load, so the ones another device added load beside them.
                     store.cloudSync?.start()
                     // A daily WebDAV backup that is due (#3057): checked here and on leaving the app, never on a timer.
@@ -84,6 +85,9 @@ import TVCore
                 .task { BilibiliCastController.shared.start(store) }
                 .onChange(of: store.extrasUnlocked) { _, unlocked in if unlocked { BilibiliCastController.shared.start(store) } }
                 #endif
+                .onReceive(NotificationCenter.default.publisher(for: BilibiliVideoActions.watchLaterChanged)) { _ in
+                    store.watchNow.refreshWatchLater()
+                }
                 #if os(tvOS) || os(macOS)
                 .task { PlayOnController.shared.start(store) }
                 #endif

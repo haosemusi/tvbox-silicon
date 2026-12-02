@@ -8,6 +8,8 @@
   notarized again, which costs 25 minutes or more.
 - Check again right before publishing (`git fetch origin && git merge-base --is-ancestor origin/main HEAD`). If
   `origin/main` moved during the build, pull and rebuild. Never deploy the website or push from a tree behind it.
+- For signed JustSee builds, inherit `ICLOUD_KVSTORE_BUNDLE_IDENTIFIER` from `project.yml` on all platforms.
+  Use the project default even when TestFlight signing requires a different `PRODUCT_BUNDLE_IDENTIFIER`.
 
 ## Verifying
 

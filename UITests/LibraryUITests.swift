@@ -159,6 +159,52 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["recommendations.group.pinned"].waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["recommendations.pick.qa-standard"].exists)
     }
+    @MainActor func testWatchNowReusesSourcesUntilManuallyRefreshed() async throws {
+        continueAfterFailure = false
+        let base = "http://127.0.0.1:8776"
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1",
+                               "-qaSubscription", base + "/watch-now-cache.json",
+                               "-qaReleaseFeed", base + "/watch-now-cache/feed", "-qaMessageFeed", base + "/watch-now-cache/feed",
+                               "-qaVersion", "99.0.0", "-updates.lastVersion", "99.0.0",
+                               "-homeShows.recommendations", "1", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let sourceButton = app.buttons["recommendations.source"]
+        func select(_ source: String) {
+            sourceButton.tap()
+            let choice = app.buttons["recommendations.pick.qa-watch-" + source]
+            XCTAssertTrue(choice.waitForExistence(timeout: 10))
+            choice.coordinate(withNormalizedOffset: CGVector(dx: 0.30, dy: 0.50)).tap()
+            XCTAssertTrue(app.staticTexts["Source \(source) list 2"].waitForExistence(timeout: 10))
+        }
+        func counts() async throws -> [String: Int] {
+            let url = try XCTUnwrap(URL(string: base + "/counts"))
+            let (data, _) = try await URLSession.shared.data(from: url)
+            return try JSONDecoder().decode([String: Int].self, from: data)
+        }
+
+        XCTAssertTrue(sourceButton.waitForExistence(timeout: 20))
+        let first = sourceButton.label == "Source B" ? "B" : "A"
+        let second = first == "A" ? "B" : "A"
+        XCTAssertTrue(app.staticTexts["Source \(first) list 2"].waitForExistence(timeout: 10))
+        select(second)
+        select(first)
+        select(second)
+        let reused = try await counts()
+        XCTAssertEqual(reused["/watch-now-cache/A"], 2)
+        XCTAssertEqual(reused["/watch-now-cache/B"], 2)
+
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.42))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.49, dy: 0.82))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        let titles = ["Source \(second) list 3", "Source \(second) list 4"]
+        let refreshed = app.staticTexts.matching(NSPredicate(format: "label IN %@", titles)).firstMatch
+        XCTAssertTrue(refreshed.waitForExistence(timeout: 10))
+        let afterRefresh = try await counts()
+        XCTAssertEqual(afterRefresh["/watch-now-cache/" + first], 2)
+        XCTAssertEqual(afterRefresh["/watch-now-cache/" + second], 4)
+    }
     @MainActor func testHistoryResumesAtSavedPosition() {
         continueAfterFailure = false
         let app = launch(extra: ["-qaResetHistory", "1", "-qaResetPlayerSettings", "1", "-qaStartAt", "35"])

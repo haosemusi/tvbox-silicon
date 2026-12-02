@@ -15,6 +15,7 @@ struct LiveView: View {
     #endif
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var favoriteChannels: [Channel] { store.favoriteRoomChannels }
+    private var platforms: [LivePlatform] { store.liveSources.compactMap(\.platform) }
 
     var body: some View {
         Group {
@@ -24,7 +25,6 @@ struct LiveView: View {
                         if trimmed.isEmpty {
                             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
                                 favoriteRooms
-                                let platforms = sources.compactMap(\.platform)
                                 let saved = store.favorites.liveAreas.filter { favorite in platforms.contains { $0.id == favorite.platformID } }
                                 if !saved.isEmpty {
                                     FavoriteLiveAreasSection(areas: saved, platforms: platforms)
@@ -61,6 +61,7 @@ struct LiveView: View {
             }
         }
         .task(id: FavoritesInput(channels: favoriteChannels, sources: store.allLiveSources)) { await checkFavorites() }
+        .task(id: platforms) { await LivePreviews.shared.refresh(platforms) }
         .screenBackdrop()
         .tabTitle(L10n.text("Live TV"))
         #if !os(tvOS)
@@ -97,7 +98,7 @@ struct LiveView: View {
         return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             HStack {
                 SectionHeader(title: L10n.text("Live Now"))
-                if checkingFavorites { ProgressView().controlSize(.small) }
+                if checkingFavorites { ProgressView().appControlSize(.small) }
                 Spacer(minLength: 0)
                 #if os(tvOS)
                 refreshButton
@@ -152,7 +153,7 @@ struct LiveView: View {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
-        async let previews: Void = LivePreviews.shared.refresh(store.liveSources.compactMap(\.platform))
+        async let previews: Void = LivePreviews.shared.refresh(platforms)
         await checkFavorites()
         await previews
     }

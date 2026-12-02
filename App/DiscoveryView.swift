@@ -1131,13 +1131,20 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
         let filters: [String: String]
     }
 
+    private struct CachedCategory {
+        let browser: CatalogBrowser
+        let expires: ContinuousClock.Instant
+        let isBilibili: Bool
+    }
+
     var settled = false
     var selection: Tab?
     var filters: [String: String]?
-    private(set) var browser = CatalogBrowser()
+    private(set) var sourceRequestID: String?
+    private var categoryRequest: CategoryRequest?
+    private var browser: CatalogBrowser?
+    @ObservationIgnored private var cachedCategories: [CategoryRequest: CachedCategory] = [:]
     @ObservationIgnored private var source: (client: CatalogClient, subscriptionDate: Date)?
-    @ObservationIgnored private var sourceRequestID: String?
-    @ObservationIgnored private var categoryRequest: CategoryRequest?
     @ObservationIgnored private var sourceTask: Task<Void, Never>?
     @ObservationIgnored private var categoryTask: Task<Void, Never>?
     @ObservationIgnored private var refreshing = false
@@ -1146,14 +1153,11 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
         guard sourceRequestID != requestID else { return }
         sourceRequestID = requestID
         sourceTask?.cancel()
+        loadCategory(nil)
 
         if source?.client.site.key != client?.site.key {
             selection = nil
             filters = nil
-            categoryTask?.cancel()
-            categoryRequest = nil
-            browser.cancel()
-            browser = CatalogBrowser()
         }
         source = client.map { ($0, subscriptionDate) }
         guard let client else { model.reset(); return }
@@ -1161,17 +1165,52 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
         sourceTask = Task { await model.load(client: client, subscriptionDate: subscriptionDate) }
     }
 
-    func loadCategory(_ request: CategoryRequest?, client: CatalogClient?, force: Bool = false) {
-        if let client, client.site.key != source?.client.site.key { return }
+    func browser(for request: CategoryRequest?) -> CatalogBrowser? {
+        guard let request, request == categoryRequest else { return nil }
+        return browser
+    }
+
+    func loadCategory(_ request: CategoryRequest?, force: Bool = false) {
+        if let request, request.sourceRequest != sourceRequestID { return }
         guard force || categoryRequest != request else { return }
         categoryRequest = request
         categoryTask?.cancel()
         categoryTask = nil
-        guard let request, let client else { return }
+        if browser?.loadingMore == true { browser?.cancel() }
+        guard let request, let client = source?.client else {
+            browser = nil
+            return
+        }
+        if !force, let cached = cachedCategories[request], cached.expires > .now {
+            browser = cached.browser
+            return
+        }
+        cachedCategories[request] = nil
 
-        let browser = browser
+        let browser = CatalogBrowser()
+        self.browser = browser
         categoryTask = Task {
             await browser.load(.list(category: request.category, query: "", page: 1, filters: request.filters), client: client)
+            guard !Task.isCancelled, categoryRequest == request, browser.loaded, browser.error == nil else { return }
+            // Keep successful lists, including their appended pages, as long as the recommendation home.
+            cachedCategories[request] = CachedCategory(browser: browser, expires: .now.advanced(by: .seconds(600)),
+                                                       isBilibili: client.site.isBilibili)
+            if cachedCategories.count > 8, let oldest = cachedCategories.min(by: { $0.value.expires < $1.value.expires }) {
+                cachedCategories[oldest.key] = nil
+            }
+        }
+    }
+
+    func loadMore(in browser: CatalogBrowser) async {
+        guard self.browser === browser, let client = source?.client else { return }
+        await browser.loadMore(client: client)
+    }
+
+    func refreshWatchLater() {
+        let watchLater = BilibiliAPI.watchLaterCategory
+        cachedCategories = cachedCategories.filter { !$0.value.isBilibili || $0.key.category != watchLater }
+        if source?.client.site.isBilibili == true, categoryRequest?.category == watchLater {
+            loadCategory(categoryRequest, force: true)
         }
     }
 
@@ -1183,7 +1222,7 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
         sourceTask?.cancel()
         let task = Task { await model.load(client: source.client, subscriptionDate: source.subscriptionDate, force: true) }
         sourceTask = task
-        loadCategory(categoryRequest, client: source.client, force: true)
+        loadCategory(categoryRequest, force: true)
         let categoryRefresh = categoryTask
         await task.value
         await categoryRefresh?.value
@@ -1191,8 +1230,7 @@ private func uniqueVideos(_ videos: [Video]) -> [Video] {
 
     func cancel() {
         sourceTask?.cancel()
-        categoryTask?.cancel()
-        browser.cancel()
+        loadCategory(nil)
     }
 }
 
@@ -1232,7 +1270,7 @@ struct RecommendationsView: View {
         return "\(config.origin)|\(config.importedAt)|\(site?.key ?? "")|\(accountID)|\(model.resets)"
     }
     private var loadedSite: Site? {
-        guard let site, model.site?.key == site.key else { return nil }
+        guard watchNow.sourceRequestID == requestID, let site, model.site?.key == site.key else { return nil }
         return site
     }
     private var categories: [TVCore.Category] {
@@ -1435,18 +1473,12 @@ struct RecommendationsView: View {
         let requestID = requestID
         let categoryRequest = categoryRequest
         let site = site
-        let loadedSite = loadedSite
 
         return grid
         .onAppear(perform: refreshBilibiliAccount)
         .onChange(of: category?.id) { _, _ in showsFilters = false }
         .onReceive(NotificationCenter.default.publisher(for: BilibiliAccount.changed).receive(on: RunLoop.main)) { _ in
             refreshBilibiliAccount()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: BilibiliVideoActions.watchLaterChanged)) { _ in
-            if let loadedSite, loadedSite.isBilibili, categoryRequest?.category == BilibiliAPI.watchLaterCategory {
-                watchNow.loadCategory(categoryRequest, client: CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL), force: true)
-            }
         }
         .task(id: requestID) {
             #if DEBUG && os(tvOS)
@@ -1459,8 +1491,7 @@ struct RecommendationsView: View {
         }
         .task(id: categoryRequest) {
             guard !Task.isCancelled else { return }
-            let client = loadedSite.map { CatalogClient(site: $0, origin: config.origin, jarURL: config.spiderURL) }
-            watchNow.loadCategory(categoryRequest, client: client)
+            watchNow.loadCategory(categoryRequest)
         }
         .sheet(item: $sourcePicker) { mode in
             if let site {
@@ -1601,18 +1632,14 @@ struct RecommendationsView: View {
 
     @ViewBuilder private func categoryContent(_ loadedSite: Site, category: String) -> some View {
         let client = CatalogClient(site: loadedSite, origin: config.origin, jarURL: config.spiderURL)
-        let browser = watchNow.browser
+        let browser = watchNow.browser(for: categoryRequest)
         let isIndex = (loadedSite.raw["indexs"]?.int ?? 0) == 1
-        if browser.category != category || browser.filters != filters || (browser.busy && browser.videos.isEmpty) {
-            PosterSkeletonGrid()
-        } else if let error = browser.error {
+        if let error = browser?.error {
             Text(error).foregroundStyle(.secondary)
-            Button(L10n.text("Retry")) { Task { await browser.load(browser.request, client: client) } }
-        } else if browser.videos.isEmpty {
-            if browser.loaded {
-                EmptyResults(symbol: "film", title: L10n.text("No Videos"), message: L10n.text("Try selecting a category or searching."))
-            }
-        } else {
+            Button(L10n.text("Retry")) { watchNow.loadCategory(categoryRequest, force: true) }
+        } else if let browser, browser.loaded, browser.videos.isEmpty {
+            EmptyResults(symbol: "film", title: L10n.text("No Videos"), message: L10n.text("Try selecting a category or searching."))
+        } else if let browser, !browser.videos.isEmpty {
             if isIndex {
                 Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -1623,7 +1650,7 @@ struct RecommendationsView: View {
                         .onAppear {
                             // The last cover appends the next page. A failed page waits for the footer's Retry.
                             guard browser.moreError == nil, video.id == browser.videos.last?.id else { return }
-                            Task { await browser.loadMore(client: client) }
+                            Task { await watchNow.loadMore(in: browser) }
                         }
                 }
             }
@@ -1635,7 +1662,7 @@ struct RecommendationsView: View {
                 if let message = browser.moreError {
                     VStack(spacing: 12) {
                         Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        Button(L10n.text("Try Again")) { Task { await browser.loadMore(client: client) } }
+                        Button(L10n.text("Try Again")) { Task { await watchNow.loadMore(in: browser) } }
                             .controlButton()
                             .accessibilityIdentifier("recommendations.loadMore.retry")
                     }
@@ -1645,13 +1672,15 @@ struct RecommendationsView: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 24)
                         .accessibilityLabel(L10n.text("Loading…"))
                 } else if browser.hasMore {
-                    Button(L10n.text("Load More")) { Task { await browser.loadMore(client: client) } }
+                    Button(L10n.text("Load More")) { Task { await watchNow.loadMore(in: browser) } }
                         .controlButton()
                         .frame(maxWidth: .infinity).padding(.vertical, 16)
                         .accessibilityIdentifier("recommendations.loadMore")
                 }
             }
             .tvFocusSection()
+        } else {
+            PosterSkeletonGrid()
         }
     }
 }

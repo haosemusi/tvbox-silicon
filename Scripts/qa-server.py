@@ -22,11 +22,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *values):
         print(fmt % values, flush=True)
 
-    def send(self, body, status=200, mime='application/json'):
+    def send(self, body, status=200, mime='application/json', cache_control=None):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode()
         if isinstance(body, str): body = body.encode()
         self.send_response(status)
         self.send_header('Content-Type', mime)
+        if cache_control: self.send_header('Cache-Control', cache_control)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         try: self.wfile.write(body)
@@ -53,6 +54,18 @@ class Handler(BaseHTTPRequestHandler):
                 {'name':'不可用播放列表 / Unavailable','url':base+'/failure.m3u'}
             ]})
         if path == '/empty-config.json': return self.send({'sites': [], 'lives': [{'name':'测试频道','url':base+'/live.m3u'}]})
+        if path == '/watch-now-cache.json':
+            return self.send({'sites': [
+                {'key':f'qa-watch-{source}', 'name':f'Source {source}', 'type':4, 'api':base+f'/watch-now-cache/{source}'}
+                for source in ('A', 'B')
+            ]})
+        if path == '/watch-now-cache/feed': return self.send({'releases': [], 'messages': []})
+        if path in ['/watch-now-cache/A', '/watch-now-cache/B']:
+            source = path[-1]
+            # A single page makes any extra request observable. Show its request number after manual refresh.
+            return self.send({'class':[{'type_id':'movies','type_name':'Movies'}], 'pagecount':1,
+                'list':[{'vod_id':source,'vod_name':f'Source {source} list {count}' if 't' in q else f'Source {source} home',
+                         'vod_pic':base+'/poster.png'}]}, cache_control='no-store')
         # A source whose video details never arrive, for Back while a page is still loading.
         # Also one whose details fail, and one whose video has no episodes, for Back once the page has given up.
         if path == '/stall-config.json': return self.send({'sites': [{'key':'qa-stall','name':'详情卡住 / Stalled','type':4,'api':base+'/stall'},
@@ -115,7 +128,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({'comments':[{'p':f'{time},1,16777215,qa','m':'Automatic match QA fixture'} for time in [1,30,90]]})
         if path == '/api/v2/comment/900010002':
             return self.send({'comments':[{'p':f'{time},1,16777215,qa','m':'Next episode QA fixture'} for time in [2,20,80]]})
-        if path == '/counts': return self.send(counts)
+        if path == '/counts':
+            with lock: snapshot = dict(counts)
+            return self.send(snapshot, cache_control='no-store')
         if path == '/failure': return self.send('Service unavailable',503,'text/plain')
         if path in ['/api','/slow','/empty','/index']:
             if path=='/slow':time.sleep(2)

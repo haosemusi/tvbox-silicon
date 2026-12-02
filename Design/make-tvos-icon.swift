@@ -1,11 +1,11 @@
 // Renders the Apple TV app icons and the top shelf images from the app's icons on iPhone, iPad and Mac
-// (Config/iOS/Assets.xcassets/AppIcon[-<name>].appiconset/AppIcon.png, made by Design/make-app-icons.swift).
+// (Config/iOS/Assets.xcassets/AppIcon[-<name>].appiconset/AppIcon.png).
 //
 // Usage (from the repository root): swift Design/make-tvos-icon.swift Config/tvOS/Assets.xcassets
 //
-// - The app's own icon (Pocket) and the top shelf images go in "App Icon & Top Shelf Image.brandassets".
+// - The default icon and the top shelf images go in "App Icon & Top Shelf Image.brandassets".
 // - Each alternate the iPhone has (AppIcon-<name>.appiconset) becomes AppIcon-<name>.imagestack, the icon Settings ›
-//   App Icon switches to on Apple TV. The top shelf image is the app's, whichever icon is in use, so it stays Pocket.
+//   App Icon switches to on Apple TV. The top shelf image uses the default artwork for every icon choice.
 //
 // The icon is one square, opaque picture, while an Apple TV icon is wider (5:3) and a stack of layers the system tilts
 // apart when the icon is focused. So:
@@ -37,10 +37,8 @@ struct Icon {
         edgeRows = Icon.edgeRows(source, oneTone: oneTone)
     }
 
-    /// The picture's background can be two-tone (MediaPocketPurple: purple above its pocket, lavender below), so it is
-    /// measured from thin strips at the left and right edges: the top colour near the top, the bottom one near the
-    /// foot, and the row where the left edge turns from one to the other, with a soft step between. Rows taken straight
-    /// from the edges would carry streaks of whatever touches them.
+    /// The picture's background can be two-tone. Measure both colours and where they meet in thin strips at the
+    /// left and right edges, then blend the transition. Sampling every row would carry streaks from the artwork.
     private static func edgeRows(_ source: CGImage, oneTone: Bool) -> [(Double, Double, Double)] {
         let side = source.width
         var data = [UInt8](repeating: 0, count: side * side * 4)
@@ -140,16 +138,16 @@ func writeStack(_ icon: Icon, _ stack: URL, width: Int, height: Int, scales: [In
 }
 
 // The app's own icon and the top shelf images.
-let pocket = Icon(iosIcons.appendingPathComponent("AppIcon.appiconset/AppIcon.png"))
+let primary = Icon(iosIcons.appendingPathComponent("AppIcon.appiconset/AppIcon.png"), oneTone: true)
 for (name, width, height, scales) in [("App Icon - Small", 400, 240, [1, 2]), ("App Icon - Large", 1280, 768, [1])] {
-    writeStack(pocket, brand.appendingPathComponent("\(name).imagestack"), width: width, height: height, scales: scales)
+    writeStack(primary, brand.appendingPathComponent("\(name).imagestack"), width: width, height: height, scales: scales)
 }
 // Top shelf images are flat.
 for (name, width, height) in [("Top Shelf Image", 1920, 720), ("Top Shelf Image Wide", 2320, 720)] {
     var images: [[String: String]] = []
     for scale in [1, 2] {
         let file = "top-shelf@\(scale)x.png"
-        write(png(render(pocket, width: width * scale, height: height * scale, layer: .flat, glyph: 1)), brand.appendingPathComponent("\(name).imageset/\(file)"))
+        write(png(render(primary, width: width * scale, height: height * scale, layer: .flat, glyph: 1)), brand.appendingPathComponent("\(name).imageset/\(file)"))
         images.append(["filename": file, "idiom": "tv", "scale": "\(scale)x"])
     }
     json(["images": images, "info": info], brand.appendingPathComponent("\(name).imageset/Contents.json"))

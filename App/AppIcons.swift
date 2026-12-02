@@ -15,21 +15,20 @@ import UIKit
 // picture of the viewer's own, as its Dock icon while it runs, and sets it on the app itself for when it's closed. The artwork of each icon, for the picker and the Dock,
 // is AppIconArt-<name> in Config/AppIcons.xcassets. All of them come from Design/make-app-icons.swift.
 
-/// An icon the app ships with. Pocket (MediaPocketPurple) is the app's own; the rest are alternates.
+/// An icon the app ships with. The default keeps its existing identifier for saved settings.
 enum AppIconChoice: String, CaseIterable, Identifiable {
     // Keep in step with ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES (project.yml) and Design/make-app-icons.swift.
-    case pocket = "MediaPocketPurple", grayPocket = "MediaPocketGray", layers = "MediaLayers", play = "PlayTriangle"
+    case standard = "MediaPocketPurple", grayPocket = "MediaPocketGray", layers = "MediaLayers", play = "PlayTriangle"
     case seal = "SealMusic", shiba = "ShibaManga", cat = "CatCinema", friends = "AnimalTrio"
     case panda = "Panda", arc = "Arc"
     case classic = "Classic", aurora = "Aurora", porcelain = "Porcelain", obsidian = "Obsidian", azure = "Azure"
     case daybreak = "Daybreak", iris = "Iris", lagoon = "Lagoon", roseQuartz = "RoseQuartz", citrus = "Citrus", cosmic = "Cosmic"
 
-    static let standard = AppIconChoice.pocket
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .pocket: L10n.text("Pocket")
+        case .standard: L10n.text("Default")
         case .grayPocket: L10n.text("Gray Pocket")
         case .layers: L10n.text("Layers")
         case .play: L10n.text("Glass Play")
@@ -410,7 +409,7 @@ struct AppIconSettingsView: View {
         L10n.text("The Dock and Finder show the icon you pick, also while JustSee is closed.")
         #elseif os(tvOS)
         // The top shelf image belongs to the app, not the icon.
-        L10n.text("The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket.")
+        L10n.text("The icon on the Home Screen. When JustSee sits in the top row, the picture above it uses the default artwork.")
         #else
         L10n.text("The icon on your Home Screen. The system confirms the change with a short message.")
         #endif

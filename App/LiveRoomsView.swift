@@ -702,7 +702,8 @@ extension LivePlatform {
 
 /// A room each built-in platform is showing now, for its card: the busiest room with a cover in the
 /// first of its areas that has one (a signed-out "Following" list is empty), asked again after ten
-/// minutes. The fetch outlives the card's appearance: a slow platform would otherwise never finish.
+/// minutes on card appearance, and on every visit to the Live tab. The fetch outlives the card's appearance:
+/// a slow platform would otherwise never finish.
 @MainActor @Observable final class LivePreviews {
     static let shared = LivePreviews()
     private(set) var rooms: [LivePlatform: LiveRoom] = [:]
@@ -724,6 +725,7 @@ extension LivePlatform {
                 }
             }
             // Nothing to show: ask again next time the card shows.
+            rooms[platform] = nil
             asked[platform] = nil
         }
         loading[platform] = task

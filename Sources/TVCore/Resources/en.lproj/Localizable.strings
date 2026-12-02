@@ -2113,7 +2113,6 @@
 
 /* Settings › App Icon */
 "App Icon" = "App Icon";
-"Pocket" = "Pocket";
 "Gray Pocket" = "Gray Pocket";
 "Layers" = "Layers";
 "Glass Play" = "Glass Play";
@@ -2142,7 +2141,7 @@
 "The Dock and Finder show the icon you pick, also while JustSee is closed." = "The Dock and Finder show the icon you pick, also while JustSee is closed.";
 "JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open." = "JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open.";
 "The icon on your Home Screen. The system confirms the change with a short message." = "The icon on your Home Screen. The system confirms the change with a short message.";
-"The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket." = "The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket.";
+"The icon on the Home Screen. When JustSee sits in the top row, the picture above it uses the default artwork." = "The icon on the Home Screen. When JustSee sits in the top row, the picture above it uses the default artwork.";
 
 /* Settings › Color Theme */
 "Violet" = "Violet";

@@ -2113,7 +2113,6 @@
 
 /* Settings › App Icon */
 "App Icon" = "App 圖像";
-"Pocket" = "口袋";
 "Gray Pocket" = "灰口袋";
 "Layers" = "層疊";
 "Glass Play" = "玻璃播放";
@@ -2142,7 +2141,7 @@
 "The Dock and Finder show the icon you pick, also while JustSee is closed." = "你選的圖像會顯示在 Dock 和 Finder 中，JustSee 關閉後也不變。";
 "JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open." = "JustSee 無法更改安裝位置中自己的圖像，因此只在 JustSee 開啟時，Dock 才顯示這個圖像。";
 "The icon on your Home Screen. The system confirms the change with a short message." = "主畫面上的圖像。更換後，系統會顯示一則簡短提示。";
-"The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket." = "主畫面上的圖像。JustSee 放在第一排時，上方顯示的大圖仍是「口袋」。";
+"The icon on the Home Screen. When JustSee sits in the top row, the picture above it uses the default artwork." = "主畫面上的圖像。JustSee 放在第一排時，上方的大圖會使用預設圖案。";
 
 /* Settings › Color Theme */
 "Violet" = "紫羅蘭";

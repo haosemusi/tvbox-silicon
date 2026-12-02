@@ -1,6 +1,6 @@
-// Builds the app icons that Settings › App Icon offers (App/AppIcons.swift) from two deliveries, each optional:
+// Builds the Mac icon and the icon picker artwork from the default iOS icon and optional alternate deliveries:
 // - --set: "iOS App Icons PNG Set", whose 02_1024x1024_FullBleed_PNG/NN_Name_1024x1024.png are opaque full-square
-//   masters. Its MediaPocketPurple is the app's own icon on every platform.
+//   masters.
 // - --themes: "Tobe / 10 Color Themes", a folder of NN-name/NN-name-1024.png, opaque full-square masters.
 // - --logos: the "logos" delivery (2026-11-16), folders of opaque full-square PNGs (1254 px, scaled to 1024). Two of
 //   them are icons: picacg/v2 (Panda) and Arc/v1_2 (Arc). Its unchan.md has the prompts they were made from.
@@ -9,11 +9,10 @@
 // Then run Design/make-tvos-icon.swift, which draws the Apple TV icon from the iOS one.
 //
 // Writes:
-// - Config/iOS/Assets.xcassets/AppIcon.appiconset and Config/macOS/Assets.xcassets/AppIcon.appiconset: the app's own
-//   icon; on the Mac on its rounded plate with a margin and a shadow, as macOS 15 and earlier draw icons as they are.
-// - Config/iOS/Assets.xcassets/AppIcon-<Name>.appiconset: every other icon, as alternate icons. Classic, the icon
-//   before MediaPocketPurple (AppIcon-Classic), is left as it is; its dark and tinted versions come from
-//   Design/make-ios-icon.swift.
+// - Config/macOS/Assets.xcassets/AppIcon.appiconset: the default iOS icon on the Mac's rounded plate with a margin
+//   and a shadow, as macOS 15 and earlier draw icons as they are.
+// - Config/iOS/Assets.xcassets/AppIcon-<Name>.appiconset: the alternate deliveries. Classic's dark and tinted
+//   versions come from Design/make-ios-icon.swift.
 // - Config/AppIcons.xcassets/AppIconArt-<Name>.imageset: 512 px artwork of every icon, Classic too, for the picker
 //   and for the Mac, which draws the chosen one on the same plate as its Dock icon (AppIcons.dockImage).
 import AppKit
@@ -28,16 +27,12 @@ let themes: [(folder: String, name: String)] = [
     ("09-citrus", "Citrus"), ("10-cosmic", "Cosmic"),
 ]
 /// Icons in the PNG set, by their file name's middle part, which is also the icon name. Keep in step with AppIconChoice.
-let setIcons = ["01_MediaLayers", "02_MediaPocketPurple", "03_PlayTriangle", "04_MediaPocketGray", "05_SealMusic",
+let setIcons = ["01_MediaLayers", "03_PlayTriangle", "04_MediaPocketGray", "05_SealMusic",
                 "06_ShibaManga", "07_CatCinema", "08_AnimalTrio"]
 /// Pictures in the logos delivery, by path inside it → icon name. Keep in step with AppIconChoice.
 let logos: [(file: String, name: String)] = [("picacg/v2.png", "Panda"), ("Arc/v1_2.png", "Arc")]
-/// The app's own icon; every other one is an alternate.
+/// The default icon's existing settings identifier.
 let primary = "MediaPocketPurple"
-/// Masters whose top and bottom rows hold the clipped rim of a shape behind the art, by the number of rows at each edge.
-/// MediaPocketPurple: a light band, near-white at its ends, along the top, and a dark one along the bottom, both across
-/// the middle 70%. Those rows are painted with the background beside them.
-let clippedRims: [String: (top: Int, bottom: Int)] = ["MediaPocketPurple": (top: 18, bottom: 24)]
 
 var options: [String: URL] = [:]
 var arguments = CommandLine.arguments.dropFirst()
@@ -105,34 +100,6 @@ func macPlate(_ art: CGImage) -> CGImage {
     }
 }
 
-/// `image` with its top and bottom rows in the background colour at their two ends, blended into the art over a few
-/// rows inside them.
-func coverRims(_ image: CGImage, top: Int, bottom: Int) -> CGImage {
-    let width = image.width, height = image.height, fade = 4
-    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
-    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-    let pixels = context.data!.assumingMemoryBound(to: UInt8.self)
-    /// `y` counts from the edge inwards; row 0 of the bitmap's memory is the picture's top row.
-    func cover(_ rows: Int, fromBottom: Bool) {
-        for y in 0..<(rows + fade) {
-            let row = pixels + (fromBottom ? height - 1 - y : y) * width * 4
-            let amount = y < rows ? 1.0 : 1.0 - Double(y - rows + 1) / Double(fade + 1)
-            let left = 8 * 4, right = (width - 9) * 4
-            for x in 0..<width {
-                let t = Double(x) / Double(width - 1)
-                for c in 0..<3 {
-                    let background = Double(row[left + c]) * (1 - t) + Double(row[right + c]) * t
-                    row[x * 4 + c] = UInt8((background * amount + Double(row[x * 4 + c]) * (1 - amount)).rounded())
-                }
-            }
-        }
-    }
-    if top > 0 { cover(top, fromBottom: false) }
-    if bottom > 0 { cover(bottom, fromBottom: true) }
-    return context.makeImage()!
-}
-
 func iosIconSet(_ image: CGImage, at folder: URL) {
     if manager.fileExists(atPath: folder.path) { try! manager.removeItem(at: folder) }
     write(scaled(image, to: 1024), to: folder.appendingPathComponent("AppIcon.png"))
@@ -154,42 +121,43 @@ func artSet(_ image: CGImage, name: String) {
 
 writeJSON(["info": ["author": "xcode", "version": 1]], to: artCatalog.appendingPathComponent("Contents.json"))
 
-/// One icon: its iOS set, its artwork, and for the app's own icon the Mac's set.
-func make(_ master: CGImage, name: String) {
+func makeAlternate(_ master: CGImage, name: String) {
     guard master.width == 1024, master.height == 1024 else { fatalError("\(name) is not 1024 × 1024") }
-    let master = clippedRims[name].map { coverRims(master, top: $0.top, bottom: $0.bottom) } ?? master
-    let set = name == primary ? "AppIcon" : "AppIcon-\(name)"
+    let set = "AppIcon-\(name)"
     iosIconSet(master, at: iosCatalog.appendingPathComponent("\(set).appiconset"))
     artSet(master, name: name)
-    if name == primary {
-        let plate = macPlate(master)
-        let folder = macCatalog.appendingPathComponent("AppIcon.appiconset")
-        for points in [16, 32, 128, 256, 512] {
-            for scale in [1, 2] {
-                let size = points * scale
-                let image = render(size: size, alpha: true) { $0.draw(plate, in: CGRect(x: 0, y: 0, width: size, height: size)) }
-                write(image, to: folder.appendingPathComponent("icon_\(points)x\(points)@\(scale)x.png"))
-            }
-        }
-    }
     print("\(name) → \(set)")
 }
+
+let master = load(iosCatalog.appendingPathComponent("AppIcon.appiconset/AppIcon.png"))
+guard master.width == 1024, master.height == 1024 else { fatalError("AppIcon.png is not 1024 × 1024") }
+artSet(master, name: primary)
+let plate = macPlate(master)
+let macIconSet = macCatalog.appendingPathComponent("AppIcon.appiconset")
+for points in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+        let size = points * scale
+        let image = render(size: size, alpha: true) { $0.draw(plate, in: CGRect(x: 0, y: 0, width: size, height: size)) }
+        write(image, to: macIconSet.appendingPathComponent("icon_\(points)x\(points)@\(scale)x.png"))
+    }
+}
+print("AppIcon → macOS AppIcon and AppIconArt-\(primary)")
 
 if let delivery = options["--set"] {
     let masters = delivery.appendingPathComponent("02_1024x1024_FullBleed_PNG")
     for file in setIcons {
-        make(load(masters.appendingPathComponent("\(file)_1024x1024.png")), name: String(file.drop { $0 != "_" }.dropFirst()))
+        makeAlternate(load(masters.appendingPathComponent("\(file)_1024x1024.png")), name: String(file.drop { $0 != "_" }.dropFirst()))
     }
 }
 if let delivery = options["--themes"] {
     for theme in themes {
-        make(load(delivery.appendingPathComponent(theme.folder).appendingPathComponent("\(theme.folder)-1024.png")), name: theme.name)
+        makeAlternate(load(delivery.appendingPathComponent(theme.folder).appendingPathComponent("\(theme.folder)-1024.png")), name: theme.name)
     }
 }
 if let delivery = options["--logos"] {
-    for logo in logos { make(scaled(load(delivery.appendingPathComponent(logo.file)), to: 1024), name: logo.name) }
+    for logo in logos { makeAlternate(scaled(load(delivery.appendingPathComponent(logo.file)), to: 1024), name: logo.name) }
 }
 
-// The icon before MediaPocketPurple: artwork from its iOS set, which this script leaves alone.
+// Classic's picker artwork comes from its iOS set.
 artSet(load(iosCatalog.appendingPathComponent("AppIcon-Classic.appiconset/AppIcon.png")), name: "Classic")
 print("Classic → AppIconArt-Classic")
