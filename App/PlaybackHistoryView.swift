@@ -144,6 +144,7 @@ struct PlaybackHistoryView: View {
         .appControlSize(.large)
         .padding(.horizontal, Layout.gutter).padding(.top, 10).padding(.bottom, 14)
         .frame(maxWidth: .infinity)
+        .controlBackdrop()
     }
     #endif
 

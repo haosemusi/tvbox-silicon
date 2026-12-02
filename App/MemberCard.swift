@@ -56,7 +56,7 @@ struct MemberCard: View {
     private var header: some View {
         HStack(spacing: Metrics.small) {
             AppMark(size: Metrics.mark)
-            Text(L10n.text("Yingxia")).font(.system(size: Metrics.brand, weight: .semibold)).tracking(1.5)
+            Text(L10n.text("JustSee")).font(.system(size: Metrics.brand, weight: .semibold)).tracking(1.5)
             Spacer(minLength: 8)
             badge
         }

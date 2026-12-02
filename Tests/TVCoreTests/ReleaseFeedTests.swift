@@ -180,7 +180,7 @@ private extension ReleaseFeed {
 }
 
 @Test func relaunchFailureIsTranslated() {
-    let key = "Yingxia couldn't relaunch to finish the update. Quit Yingxia and open it again."
+    let key = "JustSee couldn't relaunch to finish the update. Quit JustSee and open it again."
     #expect(L10n.text(key, language: "en") == key)
     for language in L10n.supportedLanguages where language != "en" { #expect(L10n.text(key, language: language) != key) }
 }

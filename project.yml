@@ -18,9 +18,8 @@ settings:
     OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-dynamic-actor-isolation
     MARKETING_VERSION: '1.8.38'
     CURRENT_PROJECT_VERSION: '77'
-    GENERATE_INFOPLIST_FILE: YES
-    INFOPLIST_KEY_CFBundleDisplayName: Yingxia
-    INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
+    # Use the bundle names from the checked-in Info.plists. Build scripts use the target names.
+    GENERATE_INFOPLIST_FILE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ''
@@ -63,12 +62,16 @@ targetTemplates:
     info:
       path: Config/Info-${target_name}.plist
       properties:
-        CFBundleDisplayName: Yingxia
+        CFBundleDisplayName: JustSee
+        CFBundleName: JustSee
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja]
+        LSApplicationCategoryType: public.app-category.entertainment
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: Connect to the local media and subscription services you configure, and find Yingxia on your other devices.
+        NSLocalNetworkUsageDescription: Connect to the local media and subscription services you configure, and find JustSee on your other devices.
         # Play On (Sources/TVCore/PlayOn.swift): iOS browses and advertises only the Bonjour types listed here.
         NSBonjourServices: [_yingxia._tcp]
         UILaunchScreen: {}
@@ -199,7 +202,7 @@ targets:
         # Save Frame in the player (#1342), and Save Code to Photos, where a sign-in code can be scanned by the app on the same phone.
         NSPhotoLibraryAddUsageDescription: Adds frames you save from videos, and sign-in codes, to Photos.
         # App Lock and Profile Lock (App/AppLock.swift) open with Face ID.
-        NSFaceIDUsageDescription: Unlocks Yingxia and its locked profiles.
+        NSFaceIDUsageDescription: Unlocks JustSee and its locked profiles.
         # Downloads keep going in the background as continued-processing tasks (iOS 26, App/DownloadsView.swift).
         BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).downloads.*]
         # The video plays on a connected display (App/ExternalDisplay.swift). iOS 27 also needs the scene

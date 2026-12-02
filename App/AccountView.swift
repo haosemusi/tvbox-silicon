@@ -286,7 +286,7 @@ struct AccountView: View {
     @ViewBuilder private func supporterSection(_ account: Account) -> some View {
         let shown = Binding(get: { account.supporter?.shown ?? true }, set: { on in setSupporterShown(on) })
         SettingsGroup(title: L10n.text("Supporters"),
-                      footer: L10n.text("Your name and Telegram picture appear in Settings › Supporters, for everyone who uses Yingxia.")) {
+                      footer: L10n.text("Your name and Telegram picture appear in Settings › Supporters, for everyone who uses JustSee.")) {
             #if os(tvOS)
             TVSettingsToggle(title: L10n.text("Show Me in Supporters"), isOn: shown)
             #else
@@ -330,7 +330,7 @@ struct AccountView: View {
             let rules = points.rules
             let tiles = [
                 EarnTile(symbol: "calendar", tint: .orange, title: L10n.text("Daily Use"),
-                         detail: L10n.text("+%lld a day you open Yingxia · %lld days", rules.daily, points.days), earned: points.days * rules.daily),
+                         detail: L10n.text("+%lld a day you open JustSee · %lld days", rules.daily, points.days), earned: points.days * rules.daily),
                 EarnTile(symbol: "paperplane.fill", tint: Color(red: 0.45, green: 0.55, blue: 1), title: L10n.text("Feedback Sent"),
                          detail: L10n.text("+%lld each, up to %lld a day · %lld counted", rules.sent, rules.sentPerDay, points.sent),
                          earned: points.sent * rules.sent),
@@ -387,7 +387,7 @@ struct AccountView: View {
             SettingsGroup(title: L10n.text("Points"),
                           footer: L10n.text("Duplicate or invalid feedback earns nothing. Feedback with your device, build, the source and clear steps is the most likely to be adopted. Feedback sent with /feedback in the Telegram group counts too, for the Telegram account you sign in with.")) {
                 pointsRow(symbol: "calendar.circle.fill", tint: .orange, title: L10n.text("Daily Use"),
-                          rule: L10n.text("+%lld a day you open Yingxia · %lld days", rules.daily, points.days), earned: points.days * rules.daily)
+                          rule: L10n.text("+%lld a day you open JustSee · %lld days", rules.daily, points.days), earned: points.days * rules.daily)
                 pointsRow(symbol: "paperplane.circle.fill", tint: Brand.indigo, title: L10n.text("Feedback Sent"),
                           rule: L10n.text("+%lld each, up to %lld a day · %lld counted", rules.sent, rules.sentPerDay, points.sent),
                           earned: points.sent * rules.sent)

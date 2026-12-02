@@ -92,7 +92,7 @@ struct PasscodeScreen: View {
         case .enter:
             if case .confirm(let title)? = request?.kind { return title }
             if let profile = lock.lockedProfileTitle { return L10n.text("“%@” Is Locked", profile) }
-            return L10n.text("Yingxia Is Locked")
+            return L10n.text("JustSee Is Locked")
         }
     }
 
@@ -190,14 +190,14 @@ struct PasscodeScreen: View {
     }
 
     private func useBiometrics() async {
-        let reason = request == nil ? L10n.text("Unlock Yingxia") : title
+        let reason = request == nil ? L10n.text("Unlock JustSee") : title
         if await lock.authenticateWithBiometrics(reason: reason) { complete(true) }
     }
 
     private func forgot() {
         #if os(tvOS)
         // No Face ID and no device passcode here to prove it's the owner (see the PR's open questions).
-        note = .info(L10n.text("To reset the passcode, delete Yingxia from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV."))
+        note = .info(L10n.text("To reset the passcode, delete JustSee from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV."))
         #else
         Task {
             switch await lock.authenticateDeviceOwner() {
@@ -205,7 +205,7 @@ struct PasscodeScreen: View {
                 stage = .new; typed = ""; waitUntil = nil; note = nil
             case .failed: break
             case .unavailable:
-                note = .info(L10n.text("This device has no passcode of its own to prove it's yours. Deleting Yingxia and installing it again turns its locks off."))
+                note = .info(L10n.text("This device has no passcode of its own to prove it's yours. Deleting JustSee and installing it again turns its locks off."))
             }
         }
         #endif
@@ -433,8 +433,8 @@ struct AppLockSettingsSection: View {
     private var settings: AppLockSettings { lock.settings }
 
     private var footer: String {
-        let opening = biometry.map { L10n.text("Opening Yingxia asks for %@ or the app passcode.", $0.title) }
-            ?? L10n.text("Opening Yingxia asks for the app passcode.")
+        let opening = biometry.map { L10n.text("Opening JustSee asks for %@ or the app passcode.", $0.title) }
+            ?? L10n.text("Opening JustSee asks for the app passcode.")
         return opening + " " + L10n.text("Picture in Picture and music keep playing while it's locked. Profiles can be locked with the same passcode in Profiles.")
     }
 

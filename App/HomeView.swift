@@ -168,7 +168,7 @@ struct HomeView: View {
             HStack(spacing: 16) {
                 // The mark putting itself together, lined up with the text below (its blades sit inside its square).
                 GatherMark().frame(width: heroTitle * 1.4, height: heroTitle * 1.4).padding(.leading, -heroTitle * 0.17)
-                Text(L10n.text("Yingxia")).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
+                Text(L10n.text("JustSee")).font(.title3.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(.bottom, 32)
             Text(L10n.text("Your cinema,\non every screen."))

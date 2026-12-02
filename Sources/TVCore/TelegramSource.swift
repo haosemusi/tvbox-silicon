@@ -232,7 +232,7 @@ public enum TelegramSource {
     private static func fetch(_ url: URL, http: HTTPClient) async throws -> String {
         let (data, _) = try await http.get(url, headers: ["User-Agent": HTTPClient.userAgent, "Referer": "https://t.me/"])
         guard let text = String(data: data, encoding: .utf8) else {
-            throw TVError.unsupported(L10n.text("Telegram returned a page Yingxia can't read."))
+            throw TVError.unsupported(L10n.text("Telegram returned a page JustSee can't read."))
         }
         return text
     }

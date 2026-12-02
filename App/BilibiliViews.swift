@@ -1136,7 +1136,7 @@ struct BilibiliPhoneVideoPage<Parts: View, Status: View>: View {
         .confirmationDialog(title, isPresented: $showsMore, titleVisibility: .hidden) {
             Button(actions.watchLaterTitle) { Task { await actions.watchLater() } }
             Button(L10n.text("Like, Coin and Favorite")) { Task { await actions.triple() } }
-            Button(saved ? L10n.text("Remove from Yingxia Favorites") : L10n.text("Add to Yingxia Favorites"), action: toggleSaved)
+            Button(saved ? L10n.text("Remove from JustSee Favorites") : L10n.text("Add to JustSee Favorites"), action: toggleSaved)
         }
         // The row spans the page, its first and last plates a little inside its edges.
         .padding(.horizontal, -6)
@@ -1342,7 +1342,7 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
                     Button { Task { await actions.triple() } } label: { Label(L10n.text("Like, Coin and Favorite"), systemImage: "sparkles") }
                     Divider()
                     Button(action: toggleSaved) {
-                        Label(saved ? L10n.text("Remove from Yingxia Favorites") : L10n.text("Add to Yingxia Favorites"),
+                        Label(saved ? L10n.text("Remove from JustSee Favorites") : L10n.text("Add to JustSee Favorites"),
                               systemImage: saved ? "heart.slash" : "heart")
                     }
                 }
@@ -1649,7 +1649,7 @@ struct BilibiliTVVideoPage<Play: View, Parts: View, Status: View>: View {
                     Divider()
                     Button(action: download) { Label(L10n.text("Cache"), systemImage: "arrow.down.circle") }
                     Button(action: toggleSaved) {
-                        Label(saved ? L10n.text("Remove from Yingxia Favorites") : L10n.text("Add to Yingxia Favorites"),
+                        Label(saved ? L10n.text("Remove from JustSee Favorites") : L10n.text("Add to JustSee Favorites"),
                               systemImage: saved ? "heart.slash" : "heart")
                     }
                 }

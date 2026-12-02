@@ -35,7 +35,7 @@ struct TraktAccountView: View {
                 }
                 #endif
             }
-            SettingsGroup(footer: L10n.text("Yingxia uses Trakt but is not endorsed or certified by Trakt.")) {
+            SettingsGroup(footer: L10n.text("JustSee uses Trakt but is not endorsed or certified by Trakt.")) {
                 EmptyView()
             }
         }

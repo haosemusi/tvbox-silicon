@@ -17,6 +17,8 @@ struct SearchPoster: Identifiable {
 
 struct GlobalSearchView: View {
     @Environment(Store.self) private var store
+    /// As a tab's root page. A detail page pushes its own copy, whose Back button returns there instead.
+    var isTabRoot = true
     @FocusState private var inputFocused: Bool
     @State private var showFailures = false
     /// `SearchSourcesEditor`: which sources searches ask (#1552).
@@ -180,7 +182,7 @@ struct GlobalSearchView: View {
                 if model.keyword.isEmpty { inputFocused = true }
                 #endif
                 #if os(iOS)
-                swipeBackTo = store.sectionBeforeSearch
+                if isTabRoot { swipeBackTo = store.sectionBeforeSearch }
                 #endif
                 if let config = store.subscription { model.resumeSuspended(config: config) }
             }
@@ -188,8 +190,10 @@ struct GlobalSearchView: View {
             #if os(iOS)
             // Search opened in place from Watch Now has no pushed page to swipe back to (#3242).
             .background {
-                SearchTabEdgeSwipe(canBegin: { swipeBackTo != nil }) {
-                    if let back = swipeBackTo { store.section = back }
+                if isTabRoot {
+                    SearchTabEdgeSwipe(canBegin: { swipeBackTo != nil }) {
+                        if let back = swipeBackTo { store.section = back }
+                    }
                 }
             }
             #endif
@@ -1238,8 +1242,11 @@ struct RecommendationsView: View {
     private var hasRecommendations: Bool { loadedSite != nil && !model.items.isEmpty }
     private var showsBilibiliRecommendations: Bool { loadedSite?.isBilibili == true && hasRecommendations }
     private var defaultTab: Tab? {
-        if hasRecommendations { return .recommendations }
+        // Only Bilibili shows its recommendations as a chip. For every other source the first
+        // visible chip is the first category, so that is what opening the page selects.
+        if showsBilibiliRecommendations { return .recommendations }
         if let first = categories.first { return .category(first.id) }
+        if hasRecommendations { return .recommendations }
         return nil
     }
     private var currentTab: Tab? {
@@ -1364,7 +1371,9 @@ struct RecommendationsView: View {
             }
             if showsFilters, let category, !category.filters.isEmpty {
                 categoryFilterRows(category)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    // Unfold under the category chips. A move transition inside the scroll view
+                    // starts from the viewport's top edge instead of this row's own.
+                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
             if site != nil, let error = model.error {
                 Text(error).foregroundStyle(.secondary)
@@ -1675,9 +1684,9 @@ private struct RecommendationCategoryPicker: View {
     }
 
     private func select(_ category: TVCore.Category) {
-        guard category.id != selectedCategoryID else { return }
         selectedCategoryID = category.id
         choose(category.id)
+        dismiss()
     }
 
     var body: some View {

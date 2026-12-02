@@ -151,7 +151,7 @@ actor QuarkFiles {
     func saveSharedVideo(_ link: QuarkShareLink) async throws -> CloudFile {
         let share = try await sharedVideos(link, signed: true)
         let wanted: SharedVideo? = if let fid = link.file { share.videos.first(where: { $0.fid == fid }) } else { share.videos.first }
-        guard let video = wanted else { throw TVError.unsupported(L10n.text("This %@ share has no video Yingxia can play.", name)) }
+        guard let video = wanted else { throw TVError.unsupported(L10n.text("This %@ share has no video JustSee can play.", name)) }
         if let saved = try? await list("0"), let copy = saved.first(where: { !$0.isFolder && $0.name == video.name }) {
             Diagnostics.shared.record(.info, "files", "\(service) share: reusing the saved copy")
             return copy

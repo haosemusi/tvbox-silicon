@@ -337,7 +337,7 @@ public enum BackupError: LocalizedError, Sendable, Equatable {
     case notABackup
     public var errorDescription: String? {
         switch self {
-        case .notABackup: L10n.text("This file isn't a Yingxia backup.")
+        case .notABackup: L10n.text("This file isn't a JustSee backup.")
         }
     }
 }

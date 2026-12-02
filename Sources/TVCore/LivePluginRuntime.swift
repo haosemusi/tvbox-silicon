@@ -190,7 +190,7 @@ final class LoadedLivePlugin: @unchecked Sendable {
             if context.objectForKeyedSubscript("LiveParsePlugin")?.isObject != true {
                 failure = TVError.unsupported(L10n.text("The plugin %@ defines no LiveParsePlugin.", id))
             } else if let version = context.evaluateScript("LiveParsePlugin.apiVersion"), !version.isUndefined, version.toInt32() != 1 {
-                failure = TVError.unsupported(L10n.text("The plugin %@ needs a newer version of Yingxia.", id))
+                failure = TVError.unsupported(L10n.text("The plugin %@ needs a newer version of JustSee.", id))
             }
         }
         if let failure { throw failure }

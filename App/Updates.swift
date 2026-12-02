@@ -152,7 +152,7 @@ import TVCore
             return
         }
         if manual {
-            if available.isEmpty { message = L10n.text("Yingxia %@ is the latest version.", displayVersion) }
+            if available.isEmpty { message = L10n.text("JustSee %@ is the latest version.", displayVersion) }
             else { show() }
         } else { announce() }
     }
@@ -275,7 +275,7 @@ struct ReleaseNotesView: View {
                     .textCase(.uppercase).foregroundStyle(.white.opacity(0.8))
             }
             .accessibilityElement(children: .combine)
-            Text(update == nil ? L10n.text("What's New in Yingxia") : L10n.text("Something New Is Here"))
+            Text(update == nil ? L10n.text("What's New in JustSee") : L10n.text("Something New Is Here"))
                 .font(.system(size: Size.title, weight: .heavy)).tracking(-0.6)
                 .lineLimit(2).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -298,7 +298,7 @@ struct ReleaseNotesView: View {
     }
 
     private var eyebrow: String {
-        let name = L10n.text("Yingxia %@", version)
+        let name = L10n.text(update == nil ? "JustSee %@" : "Yingxia %@", version)
         return "\(name) · \(update == nil ? L10n.text("What's New") : testFlight ? L10n.text("In TestFlight") : L10n.text("Now Available"))"
     }
 

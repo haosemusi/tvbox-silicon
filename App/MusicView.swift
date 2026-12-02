@@ -436,7 +436,7 @@ private struct MusicHome: View {
             }
         } else if empty {
             EmptyPage(symbol: "music.note", title: L10n.text("Search for a Song"),
-                      message: L10n.text("Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first."),
+                      message: L10n.text("Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first."),
                       action: L10n.text("Music Settings"), actionSymbol: "slider.horizontal.3", perform: openSettings)
                 .frame(minHeight: 420)
         }

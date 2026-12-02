@@ -59,9 +59,9 @@ public enum PlayOn {
         public var errorDescription: String? {
             switch self {
             case .noAnswer(let name):
-                L10n.text("%@ didn't answer. Make sure Yingxia is open on it and both devices are on the same network.", name)
+                L10n.text("%@ didn't answer. Make sure JustSee is open on it and both devices are on the same network.", name)
             case .localNetworkDenied:
-                L10n.text("Turn on Local Network for Yingxia in the Settings app, then try again.")
+                L10n.text("Turn on Local Network for JustSee in the Settings app, then try again.")
             }
         }
     }
@@ -103,7 +103,7 @@ public final class PlayOnReceiver: @unchecked Sendable {
     private let queue = DispatchQueue(label: "tvbox.play-on.receiver")
     private var listener: NWListener?
     private var running = false
-    private var registered = "Yingxia"
+    private var registered = "JustSee"
 
     public func start() { queue.async { self.running = true; self.listen() } }
     public func stop() {

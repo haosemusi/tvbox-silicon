@@ -288,7 +288,7 @@ actor BaiduFiles {
             videos = try await listShare(folder: folder, shareID: sid, shareUK: uk, sekey: sekey)
         }
         guard let video = videos.first else {
-            throw TVError.unsupported(L10n.text("This Baidu share has no video Yingxia can play."))
+            throw TVError.unsupported(L10n.text("This Baidu share has no video JustSee can play."))
         }
 
         // Transfers land in a fixed folder; reuse a copy saved from an earlier tap.

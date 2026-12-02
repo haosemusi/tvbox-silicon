@@ -28,7 +28,7 @@ struct PointsGuideView: View {
     private var items: [Rule] {
         [
             Rule(kind: .daily, symbol: "calendar", tint: .orange, title: L10n.text("Daily Use"),
-                 detail: L10n.text("Open Yingxia while signed in, once a day. Each device counts for one account a day."), points: rules.daily),
+                 detail: L10n.text("Open JustSee while signed in, once a day. Each device counts for one account a day."), points: rules.daily),
             Rule(kind: .feedback, symbol: "paperplane.fill", tint: Color(red: 0.45, green: 0.55, blue: 1), title: L10n.text("Feedback Sent"),
                  detail: L10n.text("Each message sent from Settings › Send Feedback, or with /feedback in the Telegram group (sign in with that Telegram account). Up to %lld a day; duplicates and invalid ones don't count.", rules.sentPerDay),
                  points: rules.sent),

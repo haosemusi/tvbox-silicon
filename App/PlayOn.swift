@@ -73,9 +73,9 @@ import AVKit
         } else if let direct {
             plan = .channel(direct)
         } else if let context = sent.historyContext {
-            return PlayOn.Reply(accepted: false, message: L10n.text("Yingxia on %@ doesn't have the source %@. Add the same subscription there, then try again.", here, context.sourceName))
+            return PlayOn.Reply(accepted: false, message: L10n.text("JustSee on %@ doesn't have the source %@. Add the same subscription there, then try again.", here, context.sourceName))
         } else {
-            return PlayOn.Reply(accepted: false, message: L10n.text("This video plays from inside Yingxia on this device, so %@ can't open it.", here))
+            return PlayOn.Reply(accepted: false, message: L10n.text("This video plays from inside JustSee on this device, so %@ can't open it.", here))
         }
         let route = switch plan { case .source: "source"; case .channel(let channel): CloudFiles.isFile(channel.url) ? "file" : "direct" }
         Diagnostics.shared.record(.info, "play-on", "request source=\(sent.historyContext?.sourceKey ?? "-") route=\(route)")

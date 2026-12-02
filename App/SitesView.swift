@@ -1115,7 +1115,7 @@ struct SourceOrderCard: View {
     }
     private var detail: String {
         L10n.text(store.sourceOrder.enabled ? "Sources at the top are searched first, and their results are listed first."
-                                            : "Yingxia searches quick, reliable sources first.")
+                                            : "JustSee searches quick, reliable sources first.")
     }
     var body: some View {
         #if os(tvOS)
@@ -1326,7 +1326,7 @@ struct SourceOrderEditor: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(L10n.text("Custom Search Order"))
                             if !store.sourceOrder.enabled {
-                                Text(L10n.text("Yingxia searches quick, reliable sources first.")).font(.footnote).foregroundStyle(.secondary)
+                                Text(L10n.text("JustSee searches quick, reliable sources first.")).font(.footnote).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -2676,6 +2676,7 @@ private typealias PlatformImage = UIImage
 struct VideoDetailView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openRoute) private var openRoute
     @Environment(Store.self) private var store
     let video: Video
     let client: CatalogClient
@@ -3511,10 +3512,18 @@ struct VideoDetailView: View {
         .accessibilityIdentifier("detail.favorite")
     }
 
-    /// Searches every source for this title and goes back; the Search tab shows the results (#2434).
+    /// Searches every source for this title on a page pushed above the detail page (#2434), so Back returns here.
+    private func searchOtherSources(_ title: String) {
+        if let openRoute, store.startVideoSearch(title) {
+            openRoute(Route { AnyView(GlobalSearchView(isTabRoot: false)) })
+        } else {
+            store.searchVideos(title)
+            dismiss()
+        }
+    }
+
     private func searchOtherSources() {
-        store.searchVideos(currentVideo().name)
-        dismiss()
+        searchOtherSources(currentVideo().name)
     }
 
     /// Searches this title across the other sources (#2434): the detail page had no way to switch sources — the
@@ -3552,7 +3561,7 @@ struct VideoDetailView: View {
             if !tags.isEmpty {
                 ChipRow {
                     ForEach(tags, id: \.self) { tag in
-                        Chip(title: tag) { store.searchVideos(tag) }
+                        Chip(title: tag) { searchOtherSources(tag) }
                     }
                 }
             }
@@ -5544,6 +5553,7 @@ struct VideoSourceFacts: View {
 }
 
 struct VideoSourceLink: View {
+    @Environment(\.openRoute) private var openRoute
     @Environment(Store.self) private var store
     let name: String
     let title: String
@@ -5552,7 +5562,13 @@ struct VideoSourceLink: View {
     #endif
 
     var body: some View {
-        Button { store.searchVideos(title) } label: {
+        Button {
+            if let openRoute, store.startVideoSearch(title) {
+                openRoute(Route { AnyView(GlobalSearchView(isTabRoot: false)) })
+            } else {
+                store.searchVideos(title)
+            }
+        } label: {
             Text(name).underline().lineLimit(1)
                 #if os(tvOS)
                 .foregroundStyle(focused ? Color.white : Brand.accent)

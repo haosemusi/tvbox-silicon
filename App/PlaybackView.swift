@@ -3783,7 +3783,7 @@ final class DisplayAwake {
         if on, assertion == nil {
             var id = IOPMAssertionID(0)
             let made = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                                                   IOPMAssertionLevel(kIOPMAssertionLevelOn), "Yingxia is playing a video" as CFString, &id)
+                                                   IOPMAssertionLevel(kIOPMAssertionLevelOn), "JustSee is playing a video" as CFString, &id)
             if made == kIOReturnSuccess { assertion = id }
         } else if !on, let id = assertion {
             IOPMAssertionRelease(id)

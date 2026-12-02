@@ -94,11 +94,11 @@ struct DouyinAccountView: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(L10n.text("Sign In to Douyin")).font(.title2.weight(.bold))
-                Text(L10n.text("Douyin signs in only on its own web page, which Apple TV can't show. Sign in with Yingxia on your iPhone instead:"))
+                Text(L10n.text("Douyin signs in only on its own web page, which Apple TV can't show. Sign in with JustSee on your iPhone instead:"))
                     .font(.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 8) {
-                    step(1, L10n.text("On your iPhone, open Yingxia, go to Settings > Douyin, and sign in."))
-                    step(2, L10n.text("Scan this code with the iPhone's Camera and open it in Yingxia."))
+                    step(1, L10n.text("On your iPhone, open JustSee, go to Settings > Douyin, and sign in."))
+                    step(2, L10n.text("Scan this code with the iPhone's Camera and open it in JustSee."))
                     step(3, L10n.text("Tap Send to Apple TV."))
                 }
             }

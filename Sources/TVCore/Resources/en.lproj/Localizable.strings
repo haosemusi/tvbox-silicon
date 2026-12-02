@@ -2,8 +2,8 @@
 "%@ hasn't turned on search. Its administrator can build the search index in AList's settings." = "%@ hasn't turned on search. Its administrator can build the search index in AList's settings.";
 "My %@" = "My %@";
 "This folder has no videos Apple devices can play." = "This folder has no videos Apple devices can play.";
-"Yingxia" = "Yingxia";
-"Yingxia / TVBOX" = "Yingxia / TVBOX";
+"JustSee" = "JustSee";
+"JustSee / TVBOX" = "JustSee / TVBOX";
 "Watch Now" = "Watch Now";
 "Live TV" = "Live TV";
 "Sources" = "Sources";
@@ -36,7 +36,7 @@
 "URL Playback" = "URL Playback";
 "Plugins" = "Plugins";
 "JAR Runtime and Compatibility" = "JAR Runtime and Compatibility";
-"About Yingxia" = "About Yingxia";
+"About JustSee" = "About JustSee";
 "macOS · iOS · tvOS / Native SwiftUI + AVPlayer" = "macOS · iOS · tvOS / Native SwiftUI + AVPlayer";
 "Open Source Licenses" = "Open Source Licenses";
 "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source." = "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source.";
@@ -358,8 +358,8 @@
 "About" = "About";
 "Version %@" = "Version %@";
 "Paste Credentials Manually" = "Paste Credentials Manually";
-"Sign in on the provider's official page. Yingxia stores the login on this Mac and supplies it to the plugins you run." = "Sign in on the provider's official page. Yingxia stores the login on this Mac and supplies it to the plugins you run.";
-"Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run." = "Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.";
+"Sign in on the provider's official page. JustSee stores the login on this Mac and supplies it to the plugins you run." = "Sign in on the provider's official page. JustSee stores the login on this Mac and supplies it to the plugins you run.";
+"Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device and supplies it to the plugins you run." = "Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device and supplies it to the plugins you run.";
 "Sources: %lld · Live playlists: %lld" = "Sources: %lld · Live playlists: %lld";
 "Last updated %@" = "Last updated %@";
 "Run Test" = "Run Test";
@@ -398,7 +398,7 @@
 "%lld of %lld sources responded" = "%lld of %lld sources responded";
 "First-time setup can take a few minutes. Keep the app open." = "First-time setup can take a few minutes. Keep the app open.";
 "This source requires Android features that the plugin runtime does not support yet." = "This source requires Android features that the plugin runtime does not support yet.";
-"This entry opens the source's own settings or sign-in screen (such as a QR code), which Yingxia can't show. Sign in under Settings → Cloud Drive Accounts instead." = "This entry opens the source's own settings or sign-in screen (such as a QR code), which Yingxia can't show. Sign in under Settings → Cloud Drive Accounts instead.";
+"This entry opens the source's own settings or sign-in screen (such as a QR code), which JustSee can't show. Sign in under Settings → Cloud Drive Accounts instead." = "This entry opens the source's own settings or sign-in screen (such as a QR code), which JustSee can't show. Sign in under Settings → Cloud Drive Accounts instead.";
 "This source needs an Android feature that isn't supported yet: %@." = "This source needs an Android feature that isn't supported yet: %@.";
 "This plugin couldn't be prepared on this device (missing %@)." = "This plugin couldn't be prepared on this device (missing %@).";
 "This plugin couldn't be prepared on this device (%@ could not be converted)." = "This plugin couldn't be prepared on this device (%@ could not be converted).";
@@ -445,14 +445,14 @@
 "Check Now" = "Check Now";
 "Checking…" = "Checking…";
 "Last checked %@" = "Last checked %@";
-"Yingxia is up to date" = "Yingxia is up to date";
-"Yingxia %@ is the latest version." = "Yingxia %@ is the latest version.";
+"JustSee is up to date" = "JustSee is up to date";
+"JustSee %@ is the latest version." = "JustSee %@ is the latest version.";
 "Couldn't check for updates: %@" = "Couldn't check for updates: %@";
 "Yingxia %@ is available" = "Yingxia %@ is available";
 "New features are waiting for you." = "New features are waiting for you.";
 "See What's New" = "See What's New";
 "What's New in Version %@" = "What's New in Version %@";
-"What's New in Yingxia" = "What's New in Yingxia";
+"What's New in JustSee" = "What's New in JustSee";
 "Something New Is Here" = "Something New Is Here";
 "Yingxia %@ is ready with new features." = "Yingxia %@ is ready with new features.";
 "Get the Update" = "Get the Update";
@@ -465,13 +465,14 @@
 "Relaunching…" = "Relaunching…";
 "Download Manually" = "Download Manually";
 "The update couldn't be installed: %@" = "The update couldn't be installed: %@";
-"This update can't be installed from within Yingxia yet. Download it instead." = "This update can't be installed from within Yingxia yet. Download it instead.";
-"Yingxia couldn't relaunch to finish the update. Quit Yingxia and open it again." = "Yingxia couldn't relaunch to finish the update. Quit Yingxia and open it again.";
+"This update can't be installed from within JustSee yet. Download it instead." = "This update can't be installed from within JustSee yet. Download it instead.";
+"JustSee couldn't relaunch to finish the update. Quit JustSee and open it again." = "JustSee couldn't relaunch to finish the update. Quit JustSee and open it again.";
 "Install Updates Automatically" = "Install Updates Automatically";
-"Yingxia downloads updates in the background and installs them the next time it quits." = "Yingxia downloads updates in the background and installs them the next time it quits.";
+"JustSee downloads updates in the background and installs them the next time it quits." = "JustSee downloads updates in the background and installs them the next time it quits.";
 "Continue" = "Continue";
 "New" = "New";
 "Scan with your iPhone to get the update." = "Scan with your iPhone to get the update.";
+"JustSee %@" = "JustSee %@";
 "Yingxia %@" = "Yingxia %@";
 "What's New" = "What's New";
 "Now Available" = "Now Available";
@@ -731,7 +732,7 @@
 "Subscriptions" = "Subscriptions";
 "Add Subscription" = "Add Subscription";
 "Add This Subscription?" = "Add This Subscription?";
-"A page can only ask: Yingxia adds this subscription after you agree, never on its own." = "A page can only ask: Yingxia adds this subscription after you agree, never on its own.";
+"A page can only ask: JustSee adds this subscription after you agree, never on its own." = "A page can only ask: JustSee adds this subscription after you agree, never on its own.";
 "Refresh All" = "Refresh All";
 "Move Up" = "Move Up";
 "Move Down" = "Move Down";
@@ -763,9 +764,9 @@
 "Signing In on Apple TV" = "Signing In on Apple TV";
 "Apple TV can't show Douyin's sign-in page. Sign in here first, then open Settings > Douyin on the Apple TV and scan its code with this iPhone's Camera." = "Apple TV can't show Douyin's sign-in page. Sign in here first, then open Settings > Douyin on the Apple TV and scan its code with this iPhone's Camera.";
 "Sign In to Douyin" = "Sign In to Douyin";
-"Douyin signs in only on its own web page, which Apple TV can't show. Sign in with Yingxia on your iPhone instead:" = "Douyin signs in only on its own web page, which Apple TV can't show. Sign in with Yingxia on your iPhone instead:";
-"On your iPhone, open Yingxia, go to Settings > Douyin, and sign in." = "On your iPhone, open Yingxia, go to Settings > Douyin, and sign in.";
-"Scan this code with the iPhone's Camera and open it in Yingxia." = "Scan this code with the iPhone's Camera and open it in Yingxia.";
+"Douyin signs in only on its own web page, which Apple TV can't show. Sign in with JustSee on your iPhone instead:" = "Douyin signs in only on its own web page, which Apple TV can't show. Sign in with JustSee on your iPhone instead:";
+"On your iPhone, open JustSee, go to Settings > Douyin, and sign in." = "On your iPhone, open JustSee, go to Settings > Douyin, and sign in.";
+"Scan this code with the iPhone's Camera and open it in JustSee." = "Scan this code with the iPhone's Camera and open it in JustSee.";
 "Tap Send to Apple TV." = "Tap Send to Apple TV.";
 "Waiting for your iPhone…" = "Waiting for your iPhone…";
 "Douyin answers live searches only for signed-in accounts." = "Douyin answers live searches only for signed-in accounts.";
@@ -783,7 +784,7 @@
 "Use This Subscription" = "Use This Subscription";
 "Order" = "Order";
 "Not set" = "Not set";
-"The source took too long to respond, so Yingxia stopped waiting. Try another line, or try again later." = "The source took too long to respond, so Yingxia stopped waiting. Try another line, or try again later.";
+"The source took too long to respond, so JustSee stopped waiting. Try another line, or try again later." = "The source took too long to respond, so JustSee stopped waiting. Try another line, or try again later.";
 "This line plays from %@, but its sign-in code couldn't be shown. Choose another line." = "This line plays from %@, but its sign-in code couldn't be shown. Choose another line.";
 "This source needs your %@ account for this line. Sign in with its code, and the episode plays." = "This source needs your %@ account for this line. Sign in with its code, and the episode plays.";
 "Baidu Netdisk" = "Baidu Netdisk";
@@ -795,7 +796,7 @@
 "The original file is MKV, which Apple devices can't play, so the %@ line is playing instead." = "The original file is MKV, which Apple devices can't play, so the %@ line is playing instead.";
 "Sign In to %@" = "Sign In to %@";
 "%@ needs this account for the line you chose. The video plays once you confirm." = "%@ needs this account for the line you chose. The video plays once you confirm.";
-"Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. Yingxia stores the login on this Mac and supplies it to the plugins you run." = "Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. Yingxia stores the login on this Mac and supplies it to the plugins you run.";
+"Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. JustSee stores the login on this Mac and supplies it to the plugins you run." = "Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. JustSee stores the login on this Mac and supplies it to the plugins you run.";
 "Baidu Cookie (BDUSS, STOKEN)" = "Baidu Cookie (BDUSS, STOKEN)";
 "115 Cookie (UID, CID, SEID)" = "115 Cookie (UID, CID, SEID)";
 
@@ -804,7 +805,7 @@
 "Song, or song and artist" = "Song, or song and artist";
 "Music Settings" = "Music Settings";
 "Search for a Song" = "Search for a Song";
-"Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first." = "Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first.";
+"Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first." = "Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first.";
 "Unable to Search Music" = "Unable to Search Music";
 "Check your network connection and try again." = "Check your network connection and try again.";
 "No Matching Songs" = "No Matching Songs";
@@ -954,14 +955,14 @@
 "Today's feedback from everyone has reached its limit. You can send yours after %@." = "Today's feedback from everyone has reached its limit. You can send yours after %@.";
 "Today's feedback from everyone has reached its limit. Please try again later." = "Today's feedback from everyone has reached its limit. Please try again later.";
 "Couldn't send feedback. Please try again later." = "Couldn't send feedback. Please try again later.";
-"Help Make Yingxia Better" = "Help Make Yingxia Better";
+"Help Make JustSee Better" = "Help Make JustSee Better";
 "Report a problem or share an idea. It goes straight to the developer." = "Report a problem or share an idea. It goes straight to the developer.";
 "Report a problem or share an idea" = "Report a problem or share an idea";
 "Something isn't working" = "Something isn't working";
 "An idea or a wish" = "An idea or a wish";
 "Anything else" = "Anything else";
 "What happened? What did you expect instead?" = "What happened? What did you expect instead?";
-"What would make Yingxia better for you?" = "What would make Yingxia better for you?";
+"What would make JustSee better for you?" = "What would make JustSee better for you?";
 "What's on your mind?" = "What's on your mind?";
 "Sent with your message" = "Sent with your message";
 "Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model, the language and the included details. Please don't include accounts or passwords." = "Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model, the language and the included details. Please don't include accounts or passwords.";
@@ -1007,10 +1008,10 @@
 "Saved to Photos" = "Saved to Photos";
 "Save Code to Photos" = "Save Code to Photos";
 "In the %@ app, tap Scan, then choose this photo." = "In the %@ app, tap Scan, then choose this photo.";
-"Allow Yingxia to add photos in Settings, then try again." = "Allow Yingxia to add photos in Settings, then try again.";
+"Allow JustSee to add photos in Settings, then try again." = "Allow JustSee to add photos in Settings, then try again.";
 "Sign in on Bilibili's page with a text-message code or your password, or scan a code with the Bilibili app on another phone. Without signing in, videos play at up to 1080P and anime and films at 480P." = "Sign in on Bilibili's page with a text-message code or your password, or scan a code with the Bilibili app on another phone. Without signing in, videos play at up to 1080P and anime and films at 480P.";
 "Sign in for your feed, favorites and higher quality." = "Sign in for your feed, favorites and higher quality.";
-"Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device and supplies it to the plugins you run." = "Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.";
+"Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device and supplies it to the plugins you run." = "Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device and supplies it to the plugins you run.";
 "Open the %@ app on another phone, scan this code, and confirm the sign-in." = "Open the %@ app on another phone, scan this code, and confirm the sign-in.";
 "Or scan this code with the %@ app on another phone." = "Or scan this code with the %@ app on another phone.";
 "Sign In on This iPhone" = "Sign In on This iPhone";
@@ -1051,9 +1052,9 @@
 "Password (Optional)" = "Password (Optional)";
 "No AList, WebDAV, Emby, Jellyfin or fnOS server answered at this address." = "No AList, WebDAV, Emby, Jellyfin or fnOS server answered at this address.";
 "This server doesn't let guests browse. Enter a user name and password." = "This server doesn't let guests browse. Enter a user name and password.";
-"Sign in to Quark and UC on their official page. Yingxia stores the login on this Mac." = "Sign in to Quark and UC on their official page. Yingxia stores the login on this Mac.";
-"Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device." = "Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device.";
-"Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device." = "Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device.";
+"Sign in to Quark and UC on their official page. JustSee stores the login on this Mac." = "Sign in to Quark and UC on their official page. JustSee stores the login on this Mac.";
+"Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device." = "Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device.";
+"Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device." = "Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device.";
 "Picture in Picture" = "Picture in Picture";
 "Playing in Picture in Picture" = "Playing in Picture in Picture";
 "Audio" = "Audio";
@@ -1076,21 +1077,21 @@
 "Messages" = "Messages";
 "No Messages" = "No Messages";
 "News and notices from Yingxia appear here." = "News and notices from Yingxia appear here.";
-"%@ didn't answer. Make sure Yingxia is open on it and both devices are on the same network." = "%@ didn't answer. Make sure Yingxia is open on it and both devices are on the same network.";
-"Turn on Local Network for Yingxia in the Settings app, then try again." = "Turn on Local Network for Yingxia in the Settings app, then try again.";
+"%@ didn't answer. Make sure JustSee is open on it and both devices are on the same network." = "%@ didn't answer. Make sure JustSee is open on it and both devices are on the same network.";
+"Turn on Local Network for JustSee in the Settings app, then try again." = "Turn on Local Network for JustSee in the Settings app, then try again.";
 "This file's drive isn't in Cloud Files on %@. Add it there, then try again." = "This file's drive isn't in Cloud Files on %@. Add it there, then try again.";
-"Yingxia on %@ doesn't have the source %@. Add the same subscription there, then try again." = "Yingxia on %@ doesn't have the source %@. Add the same subscription there, then try again.";
+"JustSee on %@ doesn't have the source %@. Add the same subscription there, then try again." = "JustSee on %@ doesn't have the source %@. Add the same subscription there, then try again.";
 "Couldn't play what %@ sent: %@" = "Couldn't play what %@ sent: %@";
 "From %@" = "From %@";
 "%@ couldn't play this video." = "%@ couldn't play this video.";
 "Playing on %@" = "Playing on %@";
 "Play Here" = "Play Here";
-"This video plays from inside Yingxia on this device, so %@ can't open it." = "This video plays from inside Yingxia on this device, so %@ can't open it.";
+"This video plays from inside JustSee on this device, so %@ can't open it." = "This video plays from inside JustSee on this device, so %@ can't open it.";
 "Play On" = "Play On";
 "Play on Another Device" = "Play on Another Device";
 "Couldn't Play on %@" = "Couldn't Play on %@";
 "Play from Other Devices" = "Play from Other Devices";
-"With Yingxia open here, your other devices on the same network can send it what they play: tap Play On in their player." = "With Yingxia open here, your other devices on the same network can send it what they play: tap Play On in their player.";
+"With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player." = "With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player.";
 "Touch and Hold Speed" = "Touch and Hold Speed";
 "Start Speed" = "Start Speed";
 "Each new title starts at this speed. A speed you pick in the player stays for that title's next episodes." = "Each new title starts at this speed. A speed you pick in the player stays for that title's next episodes.";
@@ -1109,7 +1110,7 @@
 "Slide up or down on the left of the video to change the brightness, or on the right to change the volume." = "Slide up or down on the left of the video to change the brightness, or on the right to change the volume.";
 "Custom Search Order" = "Custom Search Order";
 "Sources at the top are searched first, and their results are listed first." = "Sources at the top are searched first, and their results are listed first.";
-"Yingxia searches quick, reliable sources first." = "Yingxia searches quick, reliable sources first.";
+"JustSee searches quick, reliable sources first." = "JustSee searches quick, reliable sources first.";
 "Arrange" = "Arrange";
 "Arrange Sources" = "Arrange Sources";
 "Drag sources to reorder them. Sources at the top are searched first, and their results are listed first." = "Drag sources to reorder them. Sources at the top are searched first, and their results are listed first.";
@@ -1439,9 +1440,9 @@
 "LX Music Sources" = "LX Music Sources";
 "LX Music Source" = "LX Music Source";
 "This file is not an LX Music source." = "This file is not an LX Music source.";
-"This source plays none of the catalogs Yingxia searches (QQ Music, NetEase Cloud Music, Kuwo, Migu)." = "This source plays none of the catalogs Yingxia searches (QQ Music, NetEase Cloud Music, Kuwo, Migu).";
+"This source plays none of the catalogs JustSee searches (QQ Music, NetEase Cloud Music, Kuwo, Migu)." = "This source plays none of the catalogs JustSee searches (QQ Music, NetEase Cloud Music, Kuwo, Migu).";
 "The LX Music source did not start: %@" = "The LX Music source did not start: %@";
-"Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Yingxia includes none: add only sources you trust." = "Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Yingxia includes none: add only sources you trust.";
+"Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. JustSee includes none: add only sources you trust." = "Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. JustSee includes none: add only sources you trust.";
 "Added “%@”." = "Added “%@”.";
 "Remove “%@”" = "Remove “%@”";
 "Add from Address" = "Add from Address";
@@ -1455,8 +1456,8 @@
 "This extension plays songs through an LX Music source." = "This extension plays songs through an LX Music source.";
 "This extension plays songs through an LX Music source. Add one in Music Settings." = "This extension plays songs through an LX Music source. Add one in Music Settings.";
 "None of your LX Music sources plays this song's catalog." = "None of your LX Music sources plays this song's catalog.";
-"This extension asks an LX Music source for something Yingxia doesn't support." = "This extension asks an LX Music source for something Yingxia doesn't support.";
-"Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. Yingxia includes none: add only extensions you trust." = "Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. Yingxia includes none: add only extensions you trust.";
+"This extension asks an LX Music source for something JustSee doesn't support." = "This extension asks an LX Music source for something JustSee doesn't support.";
+"Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. JustSee includes none: add only extensions you trust." = "Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. JustSee includes none: add only extensions you trust.";
 "Douban Hot Lists" = "Douban Hot Lists";
 "Douban Hot Movies" = "Douban Hot Movies";
 "Douban Hot Series" = "Douban Hot Series";
@@ -1738,7 +1739,7 @@
 
 /* Subtitle sources (#576 M2) */
 "It uses manifest format %@." = "It uses manifest format %@.";
-"It needs a newer version of Yingxia." = "It needs a newer version of Yingxia.";
+"It needs a newer version of JustSee." = "It needs a newer version of JustSee.";
 "Its identifier is not valid." = "Its identifier is not valid.";
 "It doesn't list the sites it uses." = "It doesn't list the sites it uses.";
 "Its settings repeat a name." = "Its settings repeat a name.";
@@ -1752,7 +1753,7 @@
 "No subtitles found." = "No subtitles found.";
 "Add your key for it in Settings › Subtitle Sources." = "Add your key for it in Settings › Subtitle Sources.";
 "Your key or sign-in no longer works. Check it in Settings › Subtitle Sources." = "Your key or sign-in no longer works. Check it in Settings › Subtitle Sources.";
-"This source doesn't work with this version of Yingxia. %@" = "This source doesn't work with this version of Yingxia. %@";
+"This source doesn't work with this version of JustSee. %@" = "This source doesn't work with this version of JustSee. %@";
 "The file didn't download. %@" = "The file didn't download. %@";
 "The source tried to reach a site it didn't list (%@)." = "The source tried to reach a site it didn't list (%@).";
 "The source failed." = "The source failed.";
@@ -1860,8 +1861,8 @@
 "No results match these filters. Only songs QQ Music lists have a year, genre and language." = "No results match these filters. Only songs QQ Music lists have a year, genre and language.";
 "%@ views" = "%@ views";
 "%@ danmaku" = "%@ danmaku";
-"Add to Yingxia Favorites" = "Add to Yingxia Favorites";
-"Remove from Yingxia Favorites" = "Remove from Yingxia Favorites";
+"Add to JustSee Favorites" = "Add to JustSee Favorites";
+"Remove from JustSee Favorites" = "Remove from JustSee Favorites";
 "Chapter %lld" = "Chapter %lld";
 "All Comments" = "All Comments";
 "Start Over" = "Start Over";
@@ -1888,13 +1889,13 @@
 "Douban Season %@" = "Douban Season %@";
 "System Language" = "System Language";
 "Restart Now" = "Restart Now";
-"Restart Yingxia to use the new language." = "Restart Yingxia to use the new language.";
+"Restart JustSee to use the new language." = "Restart JustSee to use the new language.";
 
 /* Live plugins */
 "%@ couldn't be downloaded." = "%@ couldn't be downloaded.";
 "%@ didn't match its checksum, so it wasn't installed." = "%@ didn't match its checksum, so it wasn't installed.";
 "%@ wasn't updated. %@" = "%@ wasn't updated. %@";
-"A plugin's scripts run inside Yingxia and reach only the internet. Add sources you trust." = "A plugin's scripts run inside Yingxia and reach only the internet. Add sources you trust.";
+"A plugin's scripts run inside JustSee and reach only the internet. Add sources you trust." = "A plugin's scripts run inside JustSee and reach only the internet. Add sources you trust.";
 "In Settings, add a TVBox subscription with live playlists, an M3U or TXT live playlist, or live plugins." = "In Settings, add a TVBox subscription with live playlists, an M3U or TXT live playlist, or live plugins.";
 "Install All (%lld)" = "Install All (%lld)";
 "Live Plugins" = "Live Plugins";
@@ -1915,13 +1916,13 @@
 "The plugin %@ defines no LiveParsePlugin." = "The plugin %@ defines no LiveParsePlugin.";
 "The plugin %@ is missing its script %@." = "The plugin %@ is missing its script %@.";
 "The plugin %@ isn't installed." = "The plugin %@ isn't installed.";
-"The plugin %@ needs a newer version of Yingxia." = "The plugin %@ needs a newer version of Yingxia.";
+"The plugin %@ needs a newer version of JustSee." = "The plugin %@ needs a newer version of JustSee.";
 "The plugin has no manifest.json." = "The plugin has no manifest.json.";
 "The streamer isn't live now." = "The streamer isn't live now.";
 "This address isn't a live plugin source." = "This address isn't a live plugin source.";
 "This live stream isn't FLV." = "This live stream isn't FLV.";
 "This platform's plugin can't do this." = "This platform's plugin can't do this.";
-"This video is encrypted, and Yingxia can't play it yet." = "This video is encrypted, and Yingxia can't play it yet.";
+"This video is encrypted, and JustSee can't play it yet." = "This video is encrypted, and JustSee can't play it yet.";
 "Update All (%lld)" = "Update All (%lld)";
 "Update to %@" = "Update to %@";
 "Cookie" = "Cookie";
@@ -2038,10 +2039,10 @@
 // Novels: book source runtime errors
 "The book source returned nothing." = "The book source returned nothing.";
 "The book source took too long to answer." = "The book source took too long to answer.";
-"This source needs a web view, which Yingxia does not have." = "This source needs a web view, which Yingxia does not have.";
-"This source needs a web view (@webjs), which Yingxia does not have." = "This source needs a web view (@webjs), which Yingxia does not have.";
-"This source needs a verification code, which Yingxia cannot show." = "This source needs a verification code, which Yingxia cannot show.";
-"This source needs a browser, which Yingxia does not offer." = "This source needs a browser, which Yingxia does not offer.";
+"This source needs a web view, which JustSee does not have." = "This source needs a web view, which JustSee does not have.";
+"This source needs a web view (@webjs), which JustSee does not have." = "This source needs a web view (@webjs), which JustSee does not have.";
+"This source needs a verification code, which JustSee cannot show." = "This source needs a verification code, which JustSee cannot show.";
+"This source needs a browser, which JustSee does not offer." = "This source needs a browser, which JustSee does not offer.";
 "This source made too many requests." = "This source made too many requests.";
 "This source cannot search." = "This source cannot search.";
 "This is not a text book source." = "This is not a text book source.";
@@ -2138,10 +2139,10 @@
 "A square picture works best. One with see-through corners, such as an icon made for the Mac, shows as it is." = "A square picture works best. One with see-through corners, such as an icon made for the Mac, shows as it is.";
 "Choose Picture…" = "Choose Picture…";
 "Remove Custom Picture" = "Remove Custom Picture";
-"The Dock and Finder show the icon you pick, also while Yingxia is closed." = "The Dock and Finder show the icon you pick, also while Yingxia is closed.";
-"Yingxia can't change its own icon where it's installed, so the Dock shows this icon only while Yingxia is open." = "Yingxia can't change its own icon where it's installed, so the Dock shows this icon only while Yingxia is open.";
+"The Dock and Finder show the icon you pick, also while JustSee is closed." = "The Dock and Finder show the icon you pick, also while JustSee is closed.";
+"JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open." = "JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open.";
 "The icon on your Home Screen. The system confirms the change with a short message." = "The icon on your Home Screen. The system confirms the change with a short message.";
-"The icon on the Home Screen. When Yingxia sits in the top row, the picture above it stays Pocket." = "The icon on the Home Screen. When Yingxia sits in the top row, the picture above it stays Pocket.";
+"The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket." = "The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket.";
 
 /* Settings › Color Theme */
 "Violet" = "Violet";
@@ -2186,7 +2187,7 @@
 "Use New Address" = "Use New Address";
 "Subscription address updated." = "Subscription address updated.";
 "File" = "File";
-"Yingxia keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it." = "Yingxia keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it.";
+"JustSee keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it." = "JustSee keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it.";
 "Added the LX Music source “%@”. Music plays songs through it; manage it in Music Settings › LX Music Sources." = "Added the LX Music source “%@”. Music plays songs through it; manage it in Music Settings › LX Music Sources.";
 "This address is now an LX Music source. Add it again to play music through it." = "This address is now an LX Music source. Add it again to play music through it.";
 "Use This Source" = "Use This Source";
@@ -2253,7 +2254,7 @@
 // Settings › Account (App/AccountView.swift)
 "How Points Work" = "How Points Work";
 "Points reward feedback and code that really help Yingxia." = "Points reward feedback and code that really help Yingxia.";
-"Open Yingxia while signed in, once a day. Each device counts for one account a day." = "Open Yingxia while signed in, once a day. Each device counts for one account a day.";
+"Open JustSee while signed in, once a day. Each device counts for one account a day." = "Open JustSee while signed in, once a day. Each device counts for one account a day.";
 "Each message sent from Settings › Send Feedback, or with /feedback in the Telegram group (sign in with that Telegram account). Up to %lld a day; duplicates and invalid ones don't count." = "Each message sent from Settings › Send Feedback, or with /feedback in the Telegram group (sign in with that Telegram account). Up to %lld a day; duplicates and invalid ones don't count.";
 "When the developer fixes a problem you reported. The clearer the report, the likelier: your device, the build, the source, the steps, and a screenshot or video." = "When the developer fixes a problem you reported. The clearer the report, the likelier: your device, the build, the source, the steps, and a screenshot or video.";
 "When the developer builds a feature you suggested." = "When the developer builds a feature you suggested.";
@@ -2273,7 +2274,7 @@
 "Feedback #%lld" = "Feedback #%lld";
 "Total Points" = "Total Points";
 "Daily Use" = "Daily Use";
-"+%lld a day you open Yingxia · %lld days" = "+%lld a day you open Yingxia · %lld days";
+"+%lld a day you open JustSee · %lld days" = "+%lld a day you open JustSee · %lld days";
 "Feedback Sent" = "Feedback Sent";
 "+%lld each, up to %lld a day · %lld counted" = "+%lld each, up to %lld a day · %lld counted";
 "Feedback Adopted" = "Feedback Adopted";
@@ -2402,7 +2403,7 @@
 "Forward 10 Seconds" = "Forward 10 Seconds";
 "Volume Down" = "Volume Down";
 "Volume Up" = "Volume Up";
-"Keep Yingxia open while the TV plays this video." = "Keep Yingxia open while the TV plays this video.";
+"Keep JustSee open while the TV plays this video." = "Keep JustSee open while the TV plays this video.";
 "%@ refused the video." = "%@ refused the video.";
 "%@ refused the video (%@)." = "%@ refused the video (%@).";
 "%@ didn't respond. Make sure it is on and on the same network." = "%@ didn't respond. Make sure it is on and on the same network.";
@@ -2419,12 +2420,12 @@
 "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends." = "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends.";
 "Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu." = "Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu.";
 "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some." = "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some.";
-"Telegram returned a page Yingxia can't read." = "Telegram returned a page Yingxia can't read.";
+"Telegram returned a page JustSee can't read." = "Telegram returned a page JustSee can't read.";
 "This Telegram post is no longer in the channel's public preview." = "This Telegram post is no longer in the channel's public preview.";
 "This Telegram post has no playable video." = "This Telegram post has no playable video.";
 "This line is a cloud-drive share link, not a playable video. Open it in the drive's app, save the file to your own drive, then play it from Cloud Files." = "This line is a cloud-drive share link, not a playable video. Open it in the drive's app, save the file to your own drive, then play it from Cloud Files.";
 "Baidu Netdisk didn't return the share's file list. The link may have expired." = "Baidu Netdisk didn't return the share's file list. The link may have expired.";
-"This Baidu share has no video Yingxia can play." = "This Baidu share has no video Yingxia can play.";
+"This Baidu share has no video JustSee can play." = "This Baidu share has no video JustSee can play.";
 "Baidu Netdisk asks for a verification code for this share. Open the link in a browser first, then try again." = "Baidu Netdisk asks for a verification code for this share. Open the link in a browser first, then try again.";
 "Baidu Netdisk didn't accept this share's extraction code." = "Baidu Netdisk didn't accept this share's extraction code.";
 "Baidu Netdisk didn't return this share's files." = "Baidu Netdisk didn't return this share's files.";
@@ -2432,7 +2433,7 @@
 "try again later" = "try again later";
 "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line." = "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line.";
 "%@ didn't open this share. The link may have expired." = "%@ didn't open this share. The link may have expired.";
-"This %@ share has no video Yingxia can play." = "This %@ share has no video Yingxia can play.";
+"This %@ share has no video JustSee can play." = "This %@ share has no video JustSee can play.";
 "%@ couldn't save this share to your drive. Try again." = "%@ couldn't save this share to your drive. Try again.";
 "Sign in to %@ under Cloud Drive Accounts to play this line." = "Sign in to %@ under Cloud Drive Accounts to play this line.";
 "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview." = "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview.";
@@ -2491,7 +2492,7 @@
 "Delete %lld episodes" = "Delete %lld episodes";
 "Search settings" = "Search settings";
 "This live playlist comes from its subscription's plugin, which this device can't run." = "This live playlist comes from its subscription's plugin, which this device can't run.";
-"This live playlist is a file on an Android device (127.0.0.1:9978/file), which Yingxia can't open. Add the playlist's web address instead." = "This live playlist is a file on an Android device (127.0.0.1:9978/file), which Yingxia can't open. Add the playlist's web address instead.";
+"This live playlist is a file on an Android device (127.0.0.1:9978/file), which JustSee can't open. Add the playlist's web address instead." = "This live playlist is a file on an Android device (127.0.0.1:9978/file), which JustSee can't open. Add the playlist's web address instead.";
 "This playlist only has %@ channels, which Apple's player can't play." = "This playlist only has %@ channels, which Apple's player can't play.";
 "The playlist address returned a web page instead of a playlist. Its host may be offline." = "The playlist address returned a web page instead of a playlist. Its host may be offline.";
 "This playlist's channel addresses are relative to the Android player that served it, so they can't be opened here." = "This playlist's channel addresses are relative to the Android player that served it, so they can't be opened here.";
@@ -2526,7 +2527,7 @@
 "Couldn't connect to the server. It may be down or unreachable." = "Couldn't connect to the server. It may be down or unreachable.";
 "The connection was interrupted. Try again." = "The connection was interrupted. Try again.";
 "Couldn't establish a secure connection to the server." = "Couldn't establish a secure connection to the server.";
-"The source returned data Yingxia couldn't read." = "The source returned data Yingxia couldn't read.";
+"The source returned data JustSee couldn't read." = "The source returned data JustSee couldn't read.";
 
 // Playback failure localization and line fallback (#2560).
 "Couldn't make a secure connection to the video server. Try another line." = "Couldn't make a secure connection to the video server. Try another line.";
@@ -2595,13 +2596,13 @@
 "The answer was cut short (%@)." = "The answer was cut short (%@).";
 "Sign-in was cancelled." = "Sign-in was cancelled.";
 "Sign-in didn't finish. Try again." = "Sign-in didn't finish. Try again.";
-"ChatGPT plan usage wasn't allowed for Yingxia. Sign in again and allow it, or use an API key." = "ChatGPT plan usage wasn't allowed for Yingxia. Sign in again and allow it, or use an API key.";
+"ChatGPT plan usage wasn't allowed for JustSee. Sign in again and allow it, or use an API key." = "ChatGPT plan usage wasn't allowed for JustSee. Sign in again and allow it, or use an API key.";
 "Your ChatGPT sign-in has ended. Sign in again in Settings › Assistant." = "Your ChatGPT sign-in has ended. Sign in again in Settings › Assistant.";
 "The sign-in couldn't be verified. Try again." = "The sign-in couldn't be verified. Try again.";
 "Sign-in can't hear back from the browser: port 1455 on this device is busy. Close other apps signing in to ChatGPT and try again." = "Sign-in can't hear back from the browser: port 1455 on this device is busy. Close other apps signing in to ChatGPT and try again.";
-"This sign-in link is out of date. Go back to Yingxia and try again." = "This sign-in link is out of date. Go back to Yingxia and try again.";
-"Signed in. You can return to Yingxia." = "Signed in. You can return to Yingxia.";
-"Sign-in didn't finish. You can return to Yingxia." = "Sign-in didn't finish. You can return to Yingxia.";
+"This sign-in link is out of date. Go back to JustSee and try again." = "This sign-in link is out of date. Go back to JustSee and try again.";
+"Signed in. You can return to JustSee." = "Signed in. You can return to JustSee.";
+"Sign-in didn't finish. You can return to JustSee." = "Sign-in didn't finish. You can return to JustSee.";
 
 /* The assistant (App/Agent). */
 "Assistant" = "Assistant";
@@ -2772,7 +2773,7 @@
 "Supporters" = "Supporters";
 "The latest people to buy Yingxia Pro. Thank you for keeping it going." = "The latest people to buy Yingxia Pro. Thank you for keeping it going.";
 "Show Me in Supporters" = "Show Me in Supporters";
-"Your name and Telegram picture appear in Settings › Supporters, for everyone who uses Yingxia." = "Your name and Telegram picture appear in Settings › Supporters, for everyone who uses Yingxia.";
+"Your name and Telegram picture appear in Settings › Supporters, for everyone who uses JustSee." = "Your name and Telegram picture appear in Settings › Supporters, for everyone who uses JustSee.";
 "That isn't an email address." = "That isn't an email address.";
 "Invitations can't go to this mail service. Use one of the addresses listed below." = "Invitations can't go to this mail service. Use one of the addresses listed below.";
 "Yingxia Pro on TestFlight is for Pro members." = "Yingxia Pro on TestFlight is for Pro members.";
@@ -2823,14 +2824,14 @@
 "Face ID" = "Face ID";
 "Touch ID" = "Touch ID";
 "Optic ID" = "Optic ID";
-"Reset the Yingxia passcode" = "Reset the Yingxia passcode";
+"Reset the JustSee passcode" = "Reset the JustSee passcode";
 "Enter Passcode" = "Enter Passcode";
 "Turn Off App Lock" = "Turn Off App Lock";
 "App Lock" = "App Lock";
 "Set a Passcode" = "Set a Passcode";
 "Confirm Passcode" = "Confirm Passcode";
 "“%@” Is Locked" = "“%@” Is Locked";
-"Yingxia Is Locked" = "Yingxia Is Locked";
+"JustSee Is Locked" = "JustSee Is Locked";
 "Too many wrong tries. Try again at %@." = "Too many wrong tries. Try again at %@.";
 "Wrong passcode. Try again." = "Wrong passcode. Try again.";
 "The passcodes didn't match. Choose one again." = "The passcodes didn't match. Choose one again.";
@@ -2838,15 +2839,15 @@
 "Enter the same digits again." = "Enter the same digits again.";
 "Enter the passcode, or use %@." = "Enter the passcode, or use %@.";
 "Enter the passcode." = "Enter the passcode.";
-"Unlock Yingxia" = "Unlock Yingxia";
-"To reset the passcode, delete Yingxia from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV." = "To reset the passcode, delete Yingxia from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV.";
-"This device has no passcode of its own to prove it's yours. Deleting Yingxia and installing it again turns its locks off." = "This device has no passcode of its own to prove it's yours. Deleting Yingxia and installing it again turns its locks off.";
+"Unlock JustSee" = "Unlock JustSee";
+"To reset the passcode, delete JustSee from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV." = "To reset the passcode, delete JustSee from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV.";
+"This device has no passcode of its own to prove it's yours. Deleting JustSee and installing it again turns its locks off." = "This device has no passcode of its own to prove it's yours. Deleting JustSee and installing it again turns its locks off.";
 "%lld digits entered" = "%lld digits entered";
 "Delete" = "Delete";
 "Forgot Passcode?" = "Forgot Passcode?";
 "Open Main Profile" = "Open Main Profile";
-"Opening Yingxia asks for %@ or the app passcode." = "Opening Yingxia asks for %@ or the app passcode.";
-"Opening Yingxia asks for the app passcode." = "Opening Yingxia asks for the app passcode.";
+"Opening JustSee asks for %@ or the app passcode." = "Opening JustSee asks for %@ or the app passcode.";
+"Opening JustSee asks for the app passcode." = "Opening JustSee asks for the app passcode.";
 "Picture in Picture and music keep playing while it's locked. Profiles can be locked with the same passcode in Profiles." = "Picture in Picture and music keep playing while it's locked. Profiles can be locked with the same passcode in Profiles.";
 "Require Passcode" = "Require Passcode";
 "Change Passcode" = "Change Passcode";
@@ -2864,7 +2865,7 @@
 "Sign in to keep what you watch on Trakt." = "Sign in to keep what you watch on Trakt.";
 "Movies and episodes that matched TMDB are checked in on Trakt as they play, and marked watched once you've seen most of one. Nothing is sent while Incognito is on." = "Movies and episodes that matched TMDB are checked in on Trakt as they play, and marked watched once you've seen most of one. Nothing is sent while Incognito is on.";
 "Trakt keeps a list of what you've watched across your apps and devices. Sign-in details stay on this device." = "Trakt keeps a list of what you've watched across your apps and devices. Sign-in details stay on this device.";
-"Yingxia uses Trakt but is not endorsed or certified by Trakt." = "Yingxia uses Trakt but is not endorsed or certified by Trakt.";
+"JustSee uses Trakt but is not endorsed or certified by Trakt." = "JustSee uses Trakt but is not endorsed or certified by Trakt.";
 "Sign In to Trakt" = "Sign In to Trakt";
 "On your phone or computer, go to %@ and enter this code. Or scan the QR code with your phone's camera." = "On your phone or computer, go to %@ and enter this code. Or scan the QR code with your phone's camera.";
 "QR code of %@" = "QR code of %@";
@@ -2928,7 +2929,7 @@
 "Choose a Text File…" = "Choose a Text File…";
 "Add Subscriptions" = "Add Subscriptions";
 "Couldn't add: %@" = "Couldn't add: %@";
-"This file isn't a Yingxia backup." = "This file isn't a Yingxia backup.";
+"This file isn't a JustSee backup." = "This file isn't a JustSee backup.";
 "Enter the server's WebDAV address, starting with https:// or http://." = "Enter the server's WebDAV address, starting with https:// or http://.";
 "The server didn't accept the user name and password. For 坚果云, use an app password, not your sign-in password." = "The server didn't accept the user name and password. For 坚果云, use an app password, not your sign-in password.";
 "Couldn't reach %@. Check the address and your network." = "Couldn't reach %@. Check the address and your network.";
@@ -3021,7 +3022,7 @@
 "Douyu, Huya and more as AngelLive plugins" = "Douyu, Huya and more as AngelLive plugins";
 "Earlier ones win duplicates" = "Earlier ones win duplicates";
 "Give It a Name" = "Give It a Name";
-"Included with Yingxia" = "Included with Yingxia";
+"Included with JustSee" = "Included with JustSee";
 "LX Music" = "LX Music";
 "Legado books" = "Legado books";
 "M3U / TXT live" = "M3U / TXT live";
@@ -3032,7 +3033,7 @@
 "Nothing to show" = "Nothing to show";
 "Paste a TVBox subscription or an M3U playlist, or connect a cloud drive." = "Paste a TVBox subscription or an M3U playlist, or connect a cloud drive.";
 "Paste a link, pick a file, or connect an account." = "Paste a link, pick a file, or connect an account.";
-"Paste any of these links; Yingxia works out what it is." = "Paste any of these links; Yingxia works out what it is.";
+"Paste any of these links; JustSee works out what it is." = "Paste any of these links; JustSee works out what it is.";
 "Paste the address of a TVBox subscription or an M3U playlist, or pick a file." = "Paste the address of a TVBox subscription or an M3U playlist, or pick a file.";
 "Several at once" = "Several at once";
 "Sign Out of %@" = "Sign Out of %@";

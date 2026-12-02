@@ -2,8 +2,8 @@
 "%@ hasn't turned on search. Its administrator can build the search index in AList's settings." = "%@ 未開啟搜尋。管理員可在 AList 設定中建立搜尋索引。";
 "My %@" = "我的%@";
 "This folder has no videos Apple devices can play." = "此資料夾中沒有 Apple 裝置可以播放的影片。";
-"Yingxia" = "映匣";
-"Yingxia / TVBOX" = "映匣 / TVBOX";
+"JustSee" = "JustSee";
+"JustSee / TVBOX" = "JustSee / TVBOX";
 "Watch Now" = "立即觀看";
 "Live TV" = "直播";
 "Sources" = "隨選來源";
@@ -36,7 +36,7 @@
 "URL Playback" = "連結播放";
 "Plugins" = "外掛";
 "JAR Runtime and Compatibility" = "JAR 執行環境與相容性檢測";
-"About Yingxia" = "關於映匣";
+"About JustSee" = "關於 JustSee";
 "macOS · iOS · tvOS / Native SwiftUI + AVPlayer" = "macOS · iOS · tvOS / 原生 SwiftUI + AVPlayer";
 "Open Source Licenses" = "開放原始碼授權";
 "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source." = "支援 TVBox JSON 訂閱、M3U / TXT 直播清單與 type 1 / type 4 標準 JSON 介面。媒體格式依裝置而異。Mac 版提供實驗性本機 JavaScript 和 Python 外掛支援，所有平台皆提供實驗性 JAR 外掛支援，相容情況依來源而異。";
@@ -357,8 +357,8 @@
 "About" = "關於";
 "Version %@" = "版本 %@";
 "Paste Credentials Manually" = "手動貼上憑證";
-"Sign in on the provider's official page. Yingxia stores the login on this Mac and supplies it to the plugins you run." = "在官方頁面登入。映匣會將登入資訊儲存在這台 Mac 上，並提供給你執行的外掛。";
-"Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run." = "用網盤的手機 App 掃碼登入。映匣會將登入資訊儲存在這台裝置上，並提供給你執行的外掛。";
+"Sign in on the provider's official page. JustSee stores the login on this Mac and supplies it to the plugins you run." = "在官方頁面登入。JustSee 會將登入資訊儲存在這台 Mac 上，並提供給你執行的外掛。";
+"Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device and supplies it to the plugins you run." = "用網盤的手機 App 掃碼登入。JustSee 會將登入資訊儲存在這台裝置上，並提供給你執行的外掛。";
 "Sources: %lld · Live playlists: %lld" = "來源：%lld · 直播清單：%lld";
 "Last updated %@" = "上次更新 %@";
 "Run Test" = "執行測試";
@@ -397,7 +397,7 @@
 "%lld of %lld sources responded" = "%lld / %lld 個來源已回應";
 "First-time setup can take a few minutes. Keep the app open." = "首次準備可能需要幾分鐘，請保持 App 開啟。";
 "This source requires Android features that the plugin runtime does not support yet." = "此來源依賴外掛執行環境尚未支援的 Android 功能。";
-"This entry opens the source's own settings or sign-in screen (such as a QR code), which Yingxia can't show. Sign in under Settings → Cloud Drive Accounts instead." = "此項目會開啟來源自帶的設定或登入畫面（例如 QR 碼），映匣無法顯示。請改在「設定 → 網盤帳號」中登入。";
+"This entry opens the source's own settings or sign-in screen (such as a QR code), which JustSee can't show. Sign in under Settings → Cloud Drive Accounts instead." = "此項目會開啟來源自帶的設定或登入畫面（例如 QR 碼），JustSee 無法顯示。請改在「設定 → 網盤帳號」中登入。";
 "This source needs an Android feature that isn't supported yet: %@." = "此來源需要尚未支援的 Android 功能：%@。";
 "This plugin couldn't be prepared on this device (missing %@)." = "無法在本機準備此外掛（缺少 %@）。";
 "This plugin couldn't be prepared on this device (%@ could not be converted)." = "無法在本機準備此外掛（%@ 轉換失敗）。";
@@ -444,14 +444,14 @@
 "Check Now" = "立即檢查";
 "Checking…" = "正在檢查…";
 "Last checked %@" = "上次檢查：%@";
-"Yingxia is up to date" = "映匣已是最新版本";
-"Yingxia %@ is the latest version." = "映匣 %@ 已是最新版本。";
+"JustSee is up to date" = "JustSee 已是最新版本";
+"JustSee %@ is the latest version." = "JustSee %@ 已是最新版本。";
 "Couldn't check for updates: %@" = "無法檢查更新：%@";
 "Yingxia %@ is available" = "映匣 %@ 已推出";
 "New features are waiting for you." = "新功能正等你來體驗。";
 "See What's New" = "看看有什麼新功能";
 "What's New in Version %@" = "%@ 版本新功能";
-"What's New in Yingxia" = "映匣新功能";
+"What's New in JustSee" = "JustSee 新功能";
 "Something New Is Here" = "有新東西來了";
 "Yingxia %@ is ready with new features." = "映匣 %@ 已就緒，帶來了新功能。";
 "Get the Update" = "取得更新";
@@ -464,13 +464,14 @@
 "Relaunching…" = "正在重新開啟…";
 "Download Manually" = "手動下載";
 "The update couldn't be installed: %@" = "無法安裝更新：%@";
-"This update can't be installed from within Yingxia yet. Download it instead." = "暫時無法在映匣內安裝此更新，請手動下載。";
-"Yingxia couldn't relaunch to finish the update. Quit Yingxia and open it again." = "映匣未能重新開啟以完成更新。請結束映匣後再開啟。";
+"This update can't be installed from within JustSee yet. Download it instead." = "暫時無法在 JustSee 內安裝此更新，請手動下載。";
+"JustSee couldn't relaunch to finish the update. Quit JustSee and open it again." = "JustSee 未能重新開啟以完成更新。請結束 JustSee 後再開啟。";
 "Install Updates Automatically" = "自動安裝更新";
-"Yingxia downloads updates in the background and installs them the next time it quits." = "映匣會在背景下載更新，並在下次結束時安裝。";
+"JustSee downloads updates in the background and installs them the next time it quits." = "JustSee 會在背景下載更新，並在下次結束時安裝。";
 "Continue" = "繼續";
 "New" = "新";
 "Scan with your iPhone to get the update." = "用 iPhone 掃描取得更新。";
+"JustSee %@" = "JustSee %@";
 "Yingxia %@" = "映匣 %@";
 "What's New" = "新功能";
 "Now Available" = "現已推出";
@@ -730,7 +731,7 @@
 "Subscriptions" = "訂閱";
 "Add Subscription" = "新增訂閱";
 "Add This Subscription?" = "加入這個訂閱？";
-"A page can only ask: Yingxia adds this subscription after you agree, never on its own." = "網頁只能提出請求：確認後映匣才會加入這個訂閱，不會自行加入。";
+"A page can only ask: JustSee adds this subscription after you agree, never on its own." = "網頁只能提出請求：確認後 JustSee 才會加入這個訂閱，不會自行加入。";
 "Refresh All" = "全部更新";
 "Move Up" = "上移";
 "Move Down" = "下移";
@@ -762,9 +763,9 @@
 "Signing In on Apple TV" = "在 Apple TV 上登入";
 "Apple TV can't show Douyin's sign-in page. Sign in here first, then open Settings > Douyin on the Apple TV and scan its code with this iPhone's Camera." = "Apple TV 無法顯示抖音登入頁面。請先在這裡登入，然後在 Apple TV 上打開「設定 > 抖音」，用這支 iPhone 的相機掃描螢幕上的條碼。";
 "Sign In to Douyin" = "登入抖音";
-"Douyin signs in only on its own web page, which Apple TV can't show. Sign in with Yingxia on your iPhone instead:" = "抖音只能在它自己的網頁上登入，而 Apple TV 無法顯示該頁面。請改用 iPhone 上的映匣登入：";
-"On your iPhone, open Yingxia, go to Settings > Douyin, and sign in." = "在 iPhone 上打開映匣，進入「設定 > 抖音」並登入。";
-"Scan this code with the iPhone's Camera and open it in Yingxia." = "用 iPhone 的相機掃描此條碼，並在映匣中打開。";
+"Douyin signs in only on its own web page, which Apple TV can't show. Sign in with JustSee on your iPhone instead:" = "抖音只能在它自己的網頁上登入，而 Apple TV 無法顯示該頁面。請改用 iPhone 上的 JustSee 登入：";
+"On your iPhone, open JustSee, go to Settings > Douyin, and sign in." = "在 iPhone 上打開 JustSee，進入「設定 > 抖音」並登入。";
+"Scan this code with the iPhone's Camera and open it in JustSee." = "用 iPhone 的相機掃描此條碼，並在 JustSee 中打開。";
 "Tap Send to Apple TV." = "點一下「傳送到 Apple TV」。";
 "Waiting for your iPhone…" = "正在等待你的 iPhone…";
 "Douyin answers live searches only for signed-in accounts." = "抖音只為已登入帳號提供直播搜尋。";
@@ -782,7 +783,7 @@
 "Use This Subscription" = "使用此訂閱";
 "Order" = "順序";
 "Not set" = "未設定";
-"The source took too long to respond, so Yingxia stopped waiting. Try another line, or try again later." = "這個來源太久沒有回應，映匣已停止等待。請換一條線路，或稍後再試。";
+"The source took too long to respond, so JustSee stopped waiting. Try another line, or try again later." = "這個來源太久沒有回應，JustSee 已停止等待。請換一條線路，或稍後再試。";
 "This line plays from %@, but its sign-in code couldn't be shown. Choose another line." = "這條線路來自%@，但無法顯示它的登入 QR 碼。請換一條線路。";
 "This source needs your %@ account for this line. Sign in with its code, and the episode plays." = "這個來源的這條線路需要你的%@帳號。用它提供的 QR 碼登入後，即可播放這一集。";
 "Baidu Netdisk" = "百度網盤";
@@ -794,7 +795,7 @@
 "The original file is MKV, which Apple devices can't play, so the %@ line is playing instead." = "原畫檔案是 MKV 格式，Apple 裝置無法播放，已改為播放%@線路。";
 "Sign In to %@" = "登入%@";
 "%@ needs this account for the line you chose. The video plays once you confirm." = "「%@」的這條線路需要該帳號。確認登入後即可播放。";
-"Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. Yingxia stores the login on this Mac and supplies it to the plugins you run." = "夸克和 UC 在官方頁面登入，百度網盤和阿里雲盤用手機 App 掃碼登入。映匣會將登入資訊儲存在這台 Mac 上，並提供給你執行的外掛。";
+"Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. JustSee stores the login on this Mac and supplies it to the plugins you run." = "夸克和 UC 在官方頁面登入，百度網盤和阿里雲盤用手機 App 掃碼登入。JustSee 會將登入資訊儲存在這台 Mac 上，並提供給你執行的外掛。";
 "Baidu Cookie (BDUSS, STOKEN)" = "百度網盤 Cookie（BDUSS、STOKEN）";
 "115 Cookie (UID, CID, SEID)" = "115 Cookie（UID、CID、SEID）";
 
@@ -803,7 +804,7 @@
 "Song, or song and artist" = "歌名，或歌名加歌手";
 "Music Settings" = "音樂設定";
 "Search for a Song" = "搜尋歌曲";
-"Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first." = "輸入歌名，或歌名加歌手。映匣會找到這首歌的錄音，並從目前最好的渠道播放，優先無損。";
+"Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first." = "輸入歌名，或歌名加歌手。JustSee 會找到這首歌的錄音，並從目前最好的渠道播放，優先無損。";
 "Unable to Search Music" = "無法搜尋音樂";
 "Check your network connection and try again." = "請檢查網路連線後重試。";
 "No Matching Songs" = "沒有相符的歌曲";
@@ -953,14 +954,14 @@
 "Today's feedback from everyone has reached its limit. You can send yours after %@." = "今天所有人的意見總數已達上限。%@ 之後可以傳送。";
 "Today's feedback from everyone has reached its limit. Please try again later." = "今天所有人的意見總數已達上限，請稍後再試。";
 "Couldn't send feedback. Please try again later." = "無法傳送意見，請稍後再試。";
-"Help Make Yingxia Better" = "幫助映匣變得更好";
+"Help Make JustSee Better" = "幫助 JustSee 變得更好";
 "Report a problem or share an idea. It goes straight to the developer." = "回報問題或分享你的想法，會直接送到開發者手中。";
 "Report a problem or share an idea" = "回報問題或分享想法";
 "Something isn't working" = "有功能不正常";
 "An idea or a wish" = "想法或願望";
 "Anything else" = "其他任何事";
 "What happened? What did you expect instead?" = "發生了什麼？你原本期望怎樣？";
-"What would make Yingxia better for you?" = "怎樣能讓映匣更好用？";
+"What would make JustSee better for you?" = "怎樣能讓 JustSee 更好用？";
 "What's on your mind?" = "想說點什麼？";
 "Sent with your message" = "隨訊息一起傳送";
 "Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model, the language and the included details. Please don't include accounts or passwords." = "你的意見會作為公開問題發佈在映匣的 GitHub 頁面上，並附帶 App 與系統版本、裝置型號、語言和附帶資訊。請勿填寫帳號或密碼。";
@@ -1006,10 +1007,10 @@
 "Saved to Photos" = "已儲存到照片";
 "Save Code to Photos" = "將 QR 碼儲存到照片";
 "In the %@ app, tap Scan, then choose this photo." = "在%@ App 中點一下「掃一掃」，然後選擇這張照片。";
-"Allow Yingxia to add photos in Settings, then try again." = "請在「設定」中允許映匣加入照片，然後再試一次。";
+"Allow JustSee to add photos in Settings, then try again." = "請在「設定」中允許 JustSee 加入照片，然後再試一次。";
 "Sign in on Bilibili's page with a text-message code or your password, or scan a code with the Bilibili app on another phone. Without signing in, videos play at up to 1080P and anime and films at 480P." = "在嗶哩嗶哩官方頁面用簡訊驗證碼或密碼登入，或用另一支手機上的嗶哩嗶哩 App 掃碼登入。未登入時，影片最高 1080P，番劇和影視最高 480P。";
 "Sign in for your feed, favorites and higher quality." = "登入後可查看關注動態、收藏，並取得更高畫質。";
-"Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device and supplies it to the plugins you run." = "在網盤官方頁面登入，或用另一支手機上的網盤 App 掃碼登入。映匣會將登入資訊儲存在這台裝置上，並提供給你執行的外掛。";
+"Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device and supplies it to the plugins you run." = "在網盤官方頁面登入，或用另一支手機上的網盤 App 掃碼登入。JustSee 會將登入資訊儲存在這台裝置上，並提供給你執行的外掛。";
 "Open the %@ app on another phone, scan this code, and confirm the sign-in." = "在另一支手機上開啟%@ App，掃描此 QR 碼並確認登入。";
 "Or scan this code with the %@ app on another phone." = "也可以用另一支手機上的%@ App 掃描此 QR 碼。";
 "Sign In on This iPhone" = "在這支 iPhone 上登入";
@@ -1050,9 +1051,9 @@
 "Password (Optional)" = "密碼（選填）";
 "No AList, WebDAV, Emby, Jellyfin or fnOS server answered at this address." = "此網址上沒有回應的 AList、WebDAV、Emby、Jellyfin 或飛牛 fnOS 伺服器。";
 "This server doesn't let guests browse. Enter a user name and password." = "此伺服器不允許訪客瀏覽，請輸入使用者名稱和密碼。";
-"Sign in to Quark and UC on their official page. Yingxia stores the login on this Mac." = "夸克和 UC 在官方頁面登入。映匣會將登入資訊儲存在這台 Mac 上。";
-"Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device." = "在網盤官方頁面登入，或用另一支手機上的網盤 App 掃碼登入。映匣會將登入資訊儲存在這台裝置上。";
-"Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device." = "用網盤的手機 App 掃碼登入。映匣會將登入資訊儲存在這台裝置上。";
+"Sign in to Quark and UC on their official page. JustSee stores the login on this Mac." = "夸克和 UC 在官方頁面登入。JustSee 會將登入資訊儲存在這台 Mac 上。";
+"Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device." = "在網盤官方頁面登入，或用另一支手機上的網盤 App 掃碼登入。JustSee 會將登入資訊儲存在這台裝置上。";
+"Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device." = "用網盤的手機 App 掃碼登入。JustSee 會將登入資訊儲存在這台裝置上。";
 "Picture in Picture" = "子母畫面";
 "Playing in Picture in Picture" = "正在以子母畫面播放";
 "Audio" = "音訊";
@@ -1075,21 +1076,21 @@
 "Messages" = "訊息";
 "No Messages" = "沒有訊息";
 "News and notices from Yingxia appear here." = "映匣的公告和通知會顯示在這裡。";
-"%@ didn't answer. Make sure Yingxia is open on it and both devices are on the same network." = "%@ 沒有回應。請確認它已打開映匣，而且兩部裝置在同一個網路中。";
-"Turn on Local Network for Yingxia in the Settings app, then try again." = "請在「設定」App 中為映匣開啟「區域網路」，然後再試一次。";
+"%@ didn't answer. Make sure JustSee is open on it and both devices are on the same network." = "%@ 沒有回應。請確認它已打開 JustSee，而且兩部裝置在同一個網路中。";
+"Turn on Local Network for JustSee in the Settings app, then try again." = "請在「設定」App 中為 JustSee 開啟「區域網路」，然後再試一次。";
 "This file's drive isn't in Cloud Files on %@. Add it there, then try again." = "這個檔案所在的網盤不在 %@ 的「網盤檔案」中。請先在那裡加入，然後再試一次。";
-"Yingxia on %@ doesn't have the source %@. Add the same subscription there, then try again." = "%@ 上的映匣沒有隨選來源「%@」。請在那裡加入相同的訂閱，然後再試一次。";
+"JustSee on %@ doesn't have the source %@. Add the same subscription there, then try again." = "%@ 上的 JustSee 沒有隨選來源「%@」。請在那裡加入相同的訂閱，然後再試一次。";
 "Couldn't play what %@ sent: %@" = "無法播放 %@ 傳來的內容：%@";
 "From %@" = "來自 %@";
 "%@ couldn't play this video." = "%@ 無法播放這部影片。";
 "Playing on %@" = "正在 %@ 上播放";
 "Play Here" = "在這裡播放";
-"This video plays from inside Yingxia on this device, so %@ can't open it." = "這部影片是在這部裝置的映匣內部播放的，%@ 無法開啟。";
+"This video plays from inside JustSee on this device, so %@ can't open it." = "這部影片是在這部裝置的 JustSee 內部播放的，%@ 無法開啟。";
 "Play On" = "在其他裝置上播放";
 "Play on Another Device" = "在其他裝置上播放";
 "Couldn't Play on %@" = "無法在 %@ 上播放";
 "Play from Other Devices" = "接收其他裝置的播放";
-"With Yingxia open here, your other devices on the same network can send it what they play: tap Play On in their player." = "在這裡打開映匣後，同一個網路中你的其他裝置可以把正在播放的內容傳到這裡：在它們的播放器中點一下「在其他裝置上播放」。";
+"With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player." = "在這裡打開 JustSee 後，同一個網路中你的其他裝置可以把正在播放的內容傳到這裡：在它們的播放器中點一下「在其他裝置上播放」。";
 "Touch and Hold Speed" = "長按倍速";
 "Start Speed" = "預設倍速";
 "Each new title starts at this speed. A speed you pick in the player stays for that title's next episodes." = "每部新的影片都以此倍速開始播放。在播放器中選的倍速會沿用到這部影片的後續集數。";
@@ -1108,7 +1109,7 @@
 "Slide up or down on the left of the video to change the brightness, or on the right to change the volume." = "在影片左側上下滑動調整亮度，在右側上下滑動調整音量。";
 "Custom Search Order" = "自訂搜尋順序";
 "Sources at the top are searched first, and their results are listed first." = "排在前面的來源優先搜尋，結果也排在前面。";
-"Yingxia searches quick, reliable sources first." = "映匣會優先搜尋快速、穩定的來源。";
+"JustSee searches quick, reliable sources first." = "JustSee 會優先搜尋快速、穩定的來源。";
 "Arrange" = "排序";
 "Arrange Sources" = "調整來源順序";
 "Drag sources to reorder them. Sources at the top are searched first, and their results are listed first." = "拖曳來源即可調整順序。排在前面的來源優先搜尋，結果也排在前面。";
@@ -1439,9 +1440,9 @@
 "LX Music Sources" = "洛雪音樂自訂源";
 "LX Music Source" = "洛雪音源";
 "This file is not an LX Music source." = "這不是洛雪音樂的自訂源腳本。";
-"This source plays none of the catalogs Yingxia searches (QQ Music, NetEase Cloud Music, Kuwo, Migu)." = "這個音源不支援映匣搜尋的任何曲庫（QQ 音樂、網易雲音樂、酷我、咪咕）。";
+"This source plays none of the catalogs JustSee searches (QQ Music, NetEase Cloud Music, Kuwo, Migu)." = "這個音源不支援 JustSee 搜尋的任何曲庫（QQ 音樂、網易雲音樂、酷我、咪咕）。";
 "The LX Music source did not start: %@" = "洛雪音源無法啟動：%@";
-"Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Yingxia includes none: add only sources you trust." = "為洛雪音樂「自訂源」編寫的腳本。上方的通道之後才會向它們取得歌曲音訊，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。映匣不內建任何音源，請只加入你信任的音源。";
+"Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. JustSee includes none: add only sources you trust." = "為洛雪音樂「自訂源」編寫的腳本。上方的通道之後才會向它們取得歌曲音訊，適用於 QQ 音樂、網易雲音樂、酷我和咪咕的歌曲。JustSee 不內建任何音源，請只加入你信任的音源。";
 "Added “%@”." = "已加入「%@」。";
 "Remove “%@”" = "移除「%@」";
 "Add from Address" = "從網址加入";
@@ -1455,8 +1456,8 @@
 "This extension plays songs through an LX Music source." = "這個擴充需要透過洛雪音源播放歌曲。";
 "This extension plays songs through an LX Music source. Add one in Music Settings." = "這個擴充需要透過洛雪音源播放歌曲。請在音樂設定中加入一個。";
 "None of your LX Music sources plays this song's catalog." = "你加入的洛雪音源都不支援這首歌所在的曲庫。";
-"This extension asks an LX Music source for something Yingxia doesn't support." = "這個擴充向洛雪音源請求的內容映匣尚不支援。";
-"Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. Yingxia includes none: add only extensions you trust." = "Listenify 格式的音樂擴充腳本。它們的榜單和歌單顯示在音樂頁，歌曲出現在音樂搜尋中；歌曲從擴充給出的位址播放，擴充需要時也會透過你的洛雪音源播放。映匣不內建任何擴充：只加入你信任的擴充。";
+"This extension asks an LX Music source for something JustSee doesn't support." = "這個擴充向洛雪音源請求的內容 JustSee 尚不支援。";
+"Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. JustSee includes none: add only extensions you trust." = "Listenify 格式的音樂擴充腳本。它們的榜單和歌單顯示在音樂頁，歌曲出現在音樂搜尋中；歌曲從擴充給出的位址播放，擴充需要時也會透過你的洛雪音源播放。JustSee 不內建任何擴充：只加入你信任的擴充。";
 "Douban Hot Lists" = "豆瓣熱門";
 "Douban Hot Movies" = "豆瓣熱門電影";
 "Douban Hot Series" = "豆瓣熱門劇集";
@@ -1738,7 +1739,7 @@
 
 /* Subtitle sources (#576 M2) */
 "It uses manifest format %@." = "它使用的清單格式為 %@。";
-"It needs a newer version of Yingxia." = "需要更新版本的影匣。";
+"It needs a newer version of JustSee." = "需要更新版本的影匣。";
 "Its identifier is not valid." = "它的識別碼無效。";
 "It doesn't list the sites it uses." = "它沒有列出要存取的網站。";
 "Its settings repeat a name." = "它的設定項名稱重複。";
@@ -1752,7 +1753,7 @@
 "No subtitles found." = "找不到字幕。";
 "Add your key for it in Settings › Subtitle Sources." = "請在「設定 › 字幕來源」中填寫它的金鑰。";
 "Your key or sign-in no longer works. Check it in Settings › Subtitle Sources." = "金鑰或登入已失效，請在「設定 › 字幕來源」中檢查。";
-"This source doesn't work with this version of Yingxia. %@" = "此來源無法在目前版本的影匣中使用。%@";
+"This source doesn't work with this version of JustSee. %@" = "此來源無法在目前版本的影匣中使用。%@";
 "The file didn't download. %@" = "檔案未能下載。%@";
 "The source tried to reach a site it didn't list (%@)." = "此來源試圖存取未列出的網站（%@）。";
 "The source failed." = "此來源出錯了。";
@@ -1860,8 +1861,8 @@
 "No results match these filters. Only songs QQ Music lists have a year, genre and language." = "沒有符合這些篩選條件的結果。只有 QQ 音樂收錄的歌曲帶有年份、曲風和語言資訊。";
 "%@ views" = "%@ 次播放";
 "%@ danmaku" = "%@ 條彈幕";
-"Add to Yingxia Favorites" = "加入映匣收藏";
-"Remove from Yingxia Favorites" = "移出映匣收藏";
+"Add to JustSee Favorites" = "加入 JustSee 收藏";
+"Remove from JustSee Favorites" = "移出 JustSee 收藏";
 "Chapter %lld" = "第 %lld 章";
 "All Comments" = "全部評論";
 "Start Over" = "從頭開始";
@@ -1888,13 +1889,13 @@
 "Douban Season %@" = "豆瓣第%@季";
 "System Language" = "系統語言";
 "Restart Now" = "立即重新啟動";
-"Restart Yingxia to use the new language." = "重新啟動映匣後即可使用新語言。";
+"Restart JustSee to use the new language." = "重新啟動 JustSee 後即可使用新語言。";
 
 /* Live plugins */
 "%@ couldn't be downloaded." = "無法下載 %@。";
 "%@ didn't match its checksum, so it wasn't installed." = "%@ 的校驗值不符，未安裝。";
 "%@ wasn't updated. %@" = "%@ 未更新。%@";
-"A plugin's scripts run inside Yingxia and reach only the internet. Add sources you trust." = "外掛的腳本在映匣內執行，只能存取網路。請只加入你信任的外掛來源。";
+"A plugin's scripts run inside JustSee and reach only the internet. Add sources you trust." = "外掛的腳本在 JustSee 內執行，只能存取網路。請只加入你信任的外掛來源。";
 "In Settings, add a TVBox subscription with live playlists, an M3U or TXT live playlist, or live plugins." = "請在設定中加入含直播源的 TVBox 訂閱、M3U 或 TXT 直播清單，或直播外掛。";
 "Install All (%lld)" = "全部安裝（%lld）";
 "Live Plugins" = "直播外掛";
@@ -1915,13 +1916,13 @@
 "The plugin %@ defines no LiveParsePlugin." = "外掛 %@ 沒有定義 LiveParsePlugin。";
 "The plugin %@ is missing its script %@." = "外掛 %@ 缺少腳本 %@。";
 "The plugin %@ isn't installed." = "外掛 %@ 未安裝。";
-"The plugin %@ needs a newer version of Yingxia." = "外掛 %@ 需要更新版本的映匣。";
+"The plugin %@ needs a newer version of JustSee." = "外掛 %@ 需要更新版本的 JustSee。";
 "The plugin has no manifest.json." = "外掛缺少 manifest.json。";
 "The streamer isn't live now." = "主播目前未開播。";
 "This address isn't a live plugin source." = "此網址不是直播外掛來源。";
 "This live stream isn't FLV." = "此直播串流不是 FLV 格式。";
 "This platform's plugin can't do this." = "此平台的外掛不支援此操作。";
-"This video is encrypted, and Yingxia can't play it yet." = "此影片已加密，映匣暫時無法播放。";
+"This video is encrypted, and JustSee can't play it yet." = "此影片已加密，JustSee 暫時無法播放。";
 "Update All (%lld)" = "全部更新（%lld）";
 "Update to %@" = "更新到 %@";
 "Cookie" = "Cookie";
@@ -2038,10 +2039,10 @@
 // Novels: book source runtime errors
 "The book source returned nothing." = "書源沒有回傳內容。";
 "The book source took too long to answer." = "書源回應逾時。";
-"This source needs a web view, which Yingxia does not have." = "此書源需要網頁檢視，映匣暫不支援。";
-"This source needs a web view (@webjs), which Yingxia does not have." = "此書源需要網頁檢視（@webjs），映匣暫不支援。";
-"This source needs a verification code, which Yingxia cannot show." = "此書源需要驗證碼，映匣無法顯示。";
-"This source needs a browser, which Yingxia does not offer." = "此書源需要瀏覽器，映匣暫不提供。";
+"This source needs a web view, which JustSee does not have." = "此書源需要網頁檢視，JustSee 暫不支援。";
+"This source needs a web view (@webjs), which JustSee does not have." = "此書源需要網頁檢視（@webjs），JustSee 暫不支援。";
+"This source needs a verification code, which JustSee cannot show." = "此書源需要驗證碼，JustSee 無法顯示。";
+"This source needs a browser, which JustSee does not offer." = "此書源需要瀏覽器，JustSee 暫不提供。";
 "This source made too many requests." = "此書源發出的請求過多。";
 "This source cannot search." = "此書源不支援搜尋。";
 "This is not a text book source." = "這不是文字書源。";
@@ -2138,10 +2139,10 @@
 "A square picture works best. One with see-through corners, such as an icon made for the Mac, shows as it is." = "方形圖片效果最好。四角透明的圖片（例如為 Mac 製作的圖像）會按原樣顯示。";
 "Choose Picture…" = "選擇圖片…";
 "Remove Custom Picture" = "移除自訂圖片";
-"The Dock and Finder show the icon you pick, also while Yingxia is closed." = "你選的圖像會顯示在 Dock 和 Finder 中，映匣關閉後也不變。";
-"Yingxia can't change its own icon where it's installed, so the Dock shows this icon only while Yingxia is open." = "映匣無法更改安裝位置中自己的圖像，因此只在映匣開啟時，Dock 才顯示這個圖像。";
+"The Dock and Finder show the icon you pick, also while JustSee is closed." = "你選的圖像會顯示在 Dock 和 Finder 中，JustSee 關閉後也不變。";
+"JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open." = "JustSee 無法更改安裝位置中自己的圖像，因此只在 JustSee 開啟時，Dock 才顯示這個圖像。";
 "The icon on your Home Screen. The system confirms the change with a short message." = "主畫面上的圖像。更換後，系統會顯示一則簡短提示。";
-"The icon on the Home Screen. When Yingxia sits in the top row, the picture above it stays Pocket." = "主畫面上的圖像。映匣放在第一排時，上方顯示的大圖仍是「口袋」。";
+"The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket." = "主畫面上的圖像。JustSee 放在第一排時，上方顯示的大圖仍是「口袋」。";
 
 /* Settings › Color Theme */
 "Violet" = "紫羅蘭";
@@ -2186,7 +2187,7 @@
 "Use New Address" = "改用新網址";
 "Subscription address updated." = "訂閱網址已更新。";
 "File" = "檔案";
-"Yingxia keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it." = "映匣會保存這個檔案的副本。之後修改原檔案不會同步到映匣；需要更新時，請再次用映匣打開它。";
+"JustSee keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it." = "JustSee 會保存這個檔案的副本。之後修改原檔案不會同步到 JustSee；需要更新時，請再次用 JustSee 打開它。";
 "Added the LX Music source “%@”. Music plays songs through it; manage it in Music Settings › LX Music Sources." = "已新增洛雪音源「%@」，音樂會透過它播放歌曲。可在「音樂設定 › 洛雪音樂自訂源」中管理。";
 "This address is now an LX Music source. Add it again to play music through it." = "此網址現在是洛雪音源。重新新增即可透過它播放音樂。";
 "Use This Source" = "使用此音源";
@@ -2253,7 +2254,7 @@
 // Settings › Account (App/AccountView.swift)
 "How Points Work" = "積分規則";
 "Points reward feedback and code that really help Yingxia." = "積分獎勵真正幫到映匣的意見和程式碼。";
-"Open Yingxia while signed in, once a day. Each device counts for one account a day." = "登入後每天打開映匣即可獲得。每台裝置每天只給一個帳戶計分。";
+"Open JustSee while signed in, once a day. Each device counts for one account a day." = "登入後每天打開 JustSee 即可獲得。每台裝置每天只給一個帳戶計分。";
 "Each message sent from Settings › Send Feedback, or with /feedback in the Telegram group (sign in with that Telegram account). Up to %lld a day; duplicates and invalid ones don't count." = "透過「設定 › 意見回饋」傳送的每則意見，或在 Telegram 群組裡用 /feedback 傳送的意見（用同一個 Telegram 帳戶登入）。每天最多 %lld 則，重複或無效的不計分。";
 "When the developer fixes a problem you reported. The clearer the report, the likelier: your device, the build, the source, the steps, and a screenshot or video." = "當開發者修好你回報的問題時獲得。寫得越清楚越容易被修復：裝置、build 號、用的源、重現步驟，再附上截圖或影片。";
 "When the developer builds a feature you suggested." = "當開發者做出你建議的功能時獲得。";
@@ -2273,7 +2274,7 @@
 "Feedback #%lld" = "意見 #%lld";
 "Total Points" = "總積分";
 "Daily Use" = "每天使用";
-"+%lld a day you open Yingxia · %lld days" = "每天打開映匣 +%lld · 已 %lld 天";
+"+%lld a day you open JustSee · %lld days" = "每天打開 JustSee +%lld · 已 %lld 天";
 "Feedback Sent" = "傳送意見";
 "+%lld each, up to %lld a day · %lld counted" = "每則 +%lld，每天最多 %lld 則 · 已計 %lld 則";
 "Feedback Adopted" = "意見被採納";
@@ -2402,7 +2403,7 @@
 "Forward 10 Seconds" = "快轉 10 秒";
 "Volume Down" = "調低音量";
 "Volume Up" = "調高音量";
-"Keep Yingxia open while the TV plays this video." = "電視播放期間請保持映匣開啟。";
+"Keep JustSee open while the TV plays this video." = "電視播放期間請保持 JustSee 開啟。";
 "%@ refused the video." = "%@ 拒絕播放這部影片。";
 "%@ refused the video (%@)." = "%@ 拒絕播放這部影片（%@）。";
 "%@ didn't respond. Make sure it is on and on the same network." = "%@ 沒有回應。請確認它已開機，而且與本裝置在同一個網路中。";
@@ -2419,12 +2420,12 @@
 "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends." = "每部劇和每本有聲書各自記住時間。播放時打開播放控制裡的選單，選擇「跳過片頭片尾」，在片頭結束時選「片頭到此結束」。";
 "Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu." = "每部劇和每本有聲書各自記住時間。播放時在播放器的設定選單裡選擇「跳過片頭片尾」；有聲書在「更多」選單裡。";
 "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some." = "網盤只給這個帳號播放這部影片的壓縮副本，不含影片自帶的字幕。可以用「線上搜尋」加入字幕。";
-"Telegram returned a page Yingxia can't read." = "Telegram 回傳了映匣無法讀取的頁面。";
+"Telegram returned a page JustSee can't read." = "Telegram 回傳了 JustSee 無法讀取的頁面。";
 "This Telegram post is no longer in the channel's public preview." = "這則 Telegram 貼文已不在頻道的公開預覽中。";
 "This Telegram post has no playable video." = "這則 Telegram 貼文沒有可播放的影片。";
 "This line is a cloud-drive share link, not a playable video. Open it in the drive's app, save the file to your own drive, then play it from Cloud Files." = "這條線路是網盤分享連結，不是可播放的影片。請用對應網盤的 App 開啟連結，把檔案轉存到自己的網盤，然後從「網盤檔案」中播放。";
 "Baidu Netdisk didn't return the share's file list. The link may have expired." = "百度網盤沒有回傳此分享的檔案清單，連結可能已失效。";
-"This Baidu share has no video Yingxia can play." = "這個百度分享裡沒有映匣可播放的影片。";
+"This Baidu share has no video JustSee can play." = "這個百度分享裡沒有 JustSee 可播放的影片。";
 "Baidu Netdisk asks for a verification code for this share. Open the link in a browser first, then try again." = "百度網盤要求對此分享進行安全驗證。請先在瀏覽器中開啟連結完成驗證，然後再試一次。";
 "Baidu Netdisk didn't accept this share's extraction code." = "百度網盤未接受此分享的提取碼。";
 "Baidu Netdisk didn't return this share's files." = "百度網盤沒有回傳此分享的檔案。";
@@ -2432,7 +2433,7 @@
 "try again later" = "請稍後重試";
 "Sign in to Baidu Netdisk under Cloud Drive Accounts to play this line." = "請先在「網盤帳號」中登入百度網盤，再播放這條線路。";
 "%@ didn't open this share. The link may have expired." = "%@無法開啟此分享，連結可能已失效。";
-"This %@ share has no video Yingxia can play." = "此%@分享中沒有映匣可以播放的影片。";
+"This %@ share has no video JustSee can play." = "此%@分享中沒有 JustSee 可以播放的影片。";
 "%@ couldn't save this share to your drive. Try again." = "%@無法將此分享轉存到你的網盤，請重試。";
 "Sign in to %@ under Cloud Drive Accounts to play this line." = "請先在「網盤帳號」中登入%@，再播放這條線路。";
 "This Telegram channel's public preview is empty. Only public channels can be added, and some public channels do not show their posts in the web preview." = "這個 Telegram 頻道的公開預覽是空的。只有公開頻道能加入，而且有些公開頻道不會在網頁預覽中顯示貼文。";
@@ -2491,7 +2492,7 @@
 "Delete %lld episodes" = "刪除 %lld 集";
 "Search settings" = "搜尋設定";
 "This live playlist comes from its subscription's plugin, which this device can't run." = "這個直播清單由訂閱的外掛提供，此裝置無法執行該外掛。";
-"This live playlist is a file on an Android device (127.0.0.1:9978/file), which Yingxia can't open. Add the playlist's web address instead." = "這個直播清單是 Android 裝置上的檔案（127.0.0.1:9978/file），映匣無法開啟。請改為加入該清單的網址。";
+"This live playlist is a file on an Android device (127.0.0.1:9978/file), which JustSee can't open. Add the playlist's web address instead." = "這個直播清單是 Android 裝置上的檔案（127.0.0.1:9978/file），JustSee 無法開啟。請改為加入該清單的網址。";
 "This playlist only has %@ channels, which Apple's player can't play." = "這個清單只有 %@ 頻道，Apple 的播放器無法播放。";
 "The playlist address returned a web page instead of a playlist. Its host may be offline." = "清單網址回傳的是網頁而不是直播清單，它的伺服器可能已下線。";
 "This playlist's channel addresses are relative to the Android player that served it, so they can't be opened here." = "這個直播清單的頻道網址是相對於提供它的 Android 播放器的，在這裡無法開啟。";
@@ -2526,7 +2527,7 @@
 "Couldn't connect to the server. It may be down or unreachable." = "無法連線到伺服器，該服務可能暫時無法使用。";
 "The connection was interrupted. Try again." = "網路連線中斷，請重試。";
 "Couldn't establish a secure connection to the server." = "無法與伺服器建立安全連線。";
-"The source returned data Yingxia couldn't read." = "來源回傳的資料格式無法解析。";
+"The source returned data JustSee couldn't read." = "來源回傳的資料格式無法解析。";
 
 // Playback failure localization and line fallback (#2560).
 "Couldn't make a secure connection to the video server. Try another line." = "無法與影片伺服器建立安全連線，請換一條線路。";
@@ -2595,13 +2596,13 @@
 "The answer was cut short (%@)." = "回答被截斷了（%@）。";
 "Sign-in was cancelled." = "已取消登入。";
 "Sign-in didn't finish. Try again." = "登入未完成。請再試一次。";
-"ChatGPT plan usage wasn't allowed for Yingxia. Sign in again and allow it, or use an API key." = "未允許映匣使用 ChatGPT 方案額度。請重新登入並允許，或改用 API 金鑰。";
+"ChatGPT plan usage wasn't allowed for JustSee. Sign in again and allow it, or use an API key." = "未允許 JustSee 使用 ChatGPT 方案額度。請重新登入並允許，或改用 API 金鑰。";
 "Your ChatGPT sign-in has ended. Sign in again in Settings › Assistant." = "ChatGPT 登入已失效。請在 設定 › 助理 中重新登入。";
 "The sign-in couldn't be verified. Try again." = "無法驗證這次登入。請再試一次。";
 "Sign-in can't hear back from the browser: port 1455 on this device is busy. Close other apps signing in to ChatGPT and try again." = "登入無法收到瀏覽器的回應：本裝置的 1455 埠正在使用中。請關閉其他正在登入 ChatGPT 的 App 後再試一次。";
-"This sign-in link is out of date. Go back to Yingxia and try again." = "這個登入連結已失效。請返回映匣再試一次。";
-"Signed in. You can return to Yingxia." = "已登入。現在可以返回映匣了。";
-"Sign-in didn't finish. You can return to Yingxia." = "登入未完成。可以返回映匣了。";
+"This sign-in link is out of date. Go back to JustSee and try again." = "這個登入連結已失效。請返回 JustSee 再試一次。";
+"Signed in. You can return to JustSee." = "已登入。現在可以返回 JustSee 了。";
+"Sign-in didn't finish. You can return to JustSee." = "登入未完成。可以返回 JustSee 了。";
 
 /* The assistant (App/Agent). */
 "Assistant" = "助理";
@@ -2772,7 +2773,7 @@
 "Supporters" = "支持者";
 "The latest people to buy Yingxia Pro. Thank you for keeping it going." = "最近購買映匣 Pro 的人。感謝你們讓映匣繼續下去。";
 "Show Me in Supporters" = "在支持者中顯示我";
-"Your name and Telegram picture appear in Settings › Supporters, for everyone who uses Yingxia." = "你的名字和 Telegram 頭像會顯示在「設定 › 支持者」裡，所有映匣使用者都能看到。";
+"Your name and Telegram picture appear in Settings › Supporters, for everyone who uses JustSee." = "你的名字和 Telegram 頭像會顯示在「設定 › 支持者」裡，所有 JustSee 使用者都能看到。";
 "That isn't an email address." = "這不是電子郵件地址。";
 "Invitations can't go to this mail service. Use one of the addresses listed below." = "邀請無法寄到這個郵件服務，請使用下方列出的信箱。";
 "Yingxia Pro on TestFlight is for Pro members." = "映匣 Pro 的 TestFlight 僅開放給 Pro 會員。";
@@ -2823,14 +2824,14 @@
 "Face ID" = "Face ID";
 "Touch ID" = "Touch ID";
 "Optic ID" = "Optic ID";
-"Reset the Yingxia passcode" = "重設映匣密碼";
+"Reset the JustSee passcode" = "重設 JustSee 密碼";
 "Enter Passcode" = "輸入密碼";
 "Turn Off App Lock" = "關閉 App 鎖定";
 "App Lock" = "App 鎖定";
 "Set a Passcode" = "設定密碼";
 "Confirm Passcode" = "確認密碼";
 "“%@” Is Locked" = "「%@」已鎖定";
-"Yingxia Is Locked" = "映匣已鎖定";
+"JustSee Is Locked" = "JustSee 已鎖定";
 "Too many wrong tries. Try again at %@." = "錯誤次數過多，請於 %@ 再試。";
 "Wrong passcode. Try again." = "密碼錯誤，請再試一次。";
 "The passcodes didn't match. Choose one again." = "兩次輸入的密碼不一致，請重新設定。";
@@ -2838,15 +2839,15 @@
 "Enter the same digits again." = "請再輸入一次。";
 "Enter the passcode, or use %@." = "輸入密碼，或使用 %@。";
 "Enter the passcode." = "輸入密碼。";
-"Unlock Yingxia" = "解鎖映匣";
-"To reset the passcode, delete Yingxia from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV." = "要重設密碼，請從這台 Apple TV 刪除映匣後重新安裝。這也會刪除它在這台 Apple TV 上的訂閱、使用者和設定。";
-"This device has no passcode of its own to prove it's yours. Deleting Yingxia and installing it again turns its locks off." = "這部裝置沒有設定自己的密碼，無法證明是你本人。刪除並重新安裝映匣會關閉它的所有鎖定。";
+"Unlock JustSee" = "解鎖 JustSee";
+"To reset the passcode, delete JustSee from this Apple TV and install it again. That also removes its subscriptions, profiles and settings on this Apple TV." = "要重設密碼，請從這台 Apple TV 刪除 JustSee 後重新安裝。這也會刪除它在這台 Apple TV 上的訂閱、使用者和設定。";
+"This device has no passcode of its own to prove it's yours. Deleting JustSee and installing it again turns its locks off." = "這部裝置沒有設定自己的密碼，無法證明是你本人。刪除並重新安裝 JustSee 會關閉它的所有鎖定。";
 "%lld digits entered" = "已輸入 %lld 位";
 "Delete" = "刪除";
 "Forgot Passcode?" = "忘記密碼？";
 "Open Main Profile" = "打開主要使用者";
-"Opening Yingxia asks for %@ or the app passcode." = "打開映匣時需要 %@ 或 App 密碼。";
-"Opening Yingxia asks for the app passcode." = "打開映匣時需要 App 密碼。";
+"Opening JustSee asks for %@ or the app passcode." = "打開 JustSee 時需要 %@ 或 App 密碼。";
+"Opening JustSee asks for the app passcode." = "打開 JustSee 時需要 App 密碼。";
 "Picture in Picture and music keep playing while it's locked. Profiles can be locked with the same passcode in Profiles." = "鎖定時，子母畫面和音樂會繼續播放。也可以在「使用者」中用同一密碼鎖定某個使用者。";
 "Require Passcode" = "要求密碼";
 "Change Passcode" = "更改密碼";
@@ -2864,7 +2865,7 @@
 "Sign in to keep what you watch on Trakt." = "登入後，你看過的內容會記錄到 Trakt。";
 "Movies and episodes that matched TMDB are checked in on Trakt as they play, and marked watched once you've seen most of one. Nothing is sent while Incognito is on." = "已比對到 TMDB 的電影和劇集會在播放時同步到 Trakt，看完大部分後標記為已看。無痕模式開啟時不會傳送任何內容。";
 "Trakt keeps a list of what you've watched across your apps and devices. Sign-in details stay on this device." = "Trakt 會在你的各個 App 和裝置間記錄你看過的內容。登入資訊只保存在此裝置上。";
-"Yingxia uses Trakt but is not endorsed or certified by Trakt." = "映匣使用 Trakt，但未獲得 Trakt 的背書或認證。";
+"JustSee uses Trakt but is not endorsed or certified by Trakt." = "JustSee 使用 Trakt，但未獲得 Trakt 的背書或認證。";
 "Sign In to Trakt" = "登入 Trakt";
 "On your phone or computer, go to %@ and enter this code. Or scan the QR code with your phone's camera." = "在手機或電腦上前往 %@ 並輸入此代碼，或用手機相機掃描 QR 碼。";
 "QR code of %@" = "%@ 的 QR 碼";
@@ -2928,7 +2929,7 @@
 "Choose a Text File…" = "選擇文字檔…";
 "Add Subscriptions" = "加入訂閱";
 "Couldn't add: %@" = "未能加入：%@";
-"This file isn't a Yingxia backup." = "這不是映匣的備份檔案。";
+"This file isn't a JustSee backup." = "這不是 JustSee 的備份檔案。";
 "Enter the server's WebDAV address, starting with https:// or http://." = "請輸入伺服器的 WebDAV 位址，以 https:// 或 http:// 開頭。";
 "The server didn't accept the user name and password. For 坚果云, use an app password, not your sign-in password." = "伺服器不接受這個使用者名稱和密碼。堅果雲要用應用密碼，不是登入密碼。";
 "Couldn't reach %@. Check the address and your network." = "無法連線 %@。請檢查位址和網路。";
@@ -3021,7 +3022,7 @@
 "Douyu, Huya and more as AngelLive plugins" = "鬥魚、虎牙等 AngelLive 外掛";
 "Earlier ones win duplicates" = "重複時靠前的優先";
 "Give It a Name" = "取個名字";
-"Included with Yingxia" = "映匣內建";
+"Included with JustSee" = "JustSee 內建";
 "LX Music" = "洛雪音樂";
 "Legado books" = "閱讀書源";
 "M3U / TXT live" = "M3U / TXT 直播";
@@ -3032,7 +3033,7 @@
 "Nothing to show" = "沒有內容";
 "Paste a TVBox subscription or an M3U playlist, or connect a cloud drive." = "貼上 TVBox 訂閱或 M3U 播放清單，或連接網盤。";
 "Paste a link, pick a file, or connect an account." = "貼上連結、選擇檔案，或連接帳號。";
-"Paste any of these links; Yingxia works out what it is." = "貼上以下任一種連結，映匣會自動辨識。";
+"Paste any of these links; JustSee works out what it is." = "貼上以下任一種連結，JustSee 會自動辨識。";
 "Paste the address of a TVBox subscription or an M3U playlist, or pick a file." = "貼上 TVBox 訂閱或 M3U 播放清單的網址，或選擇檔案。";
 "Several at once" = "一次移除多個";
 "Sign Out of %@" = "登出 %@";

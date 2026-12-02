@@ -17,8 +17,8 @@ struct CloudDriveView: View {
     @State private var showsManual = false
     var body: some View {
         SettingsPage(title: L10n.text("Cloud Drive Accounts"), symbol: "externaldrive") {
-            SettingsGroup(footer: store.extrasUnlocked ? L10n.text("Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. Yingxia stores the login on this Mac and supplies it to the plugins you run.")
-                            : L10n.text("Sign in to Quark and UC on their official page. Yingxia stores the login on this Mac.")) {
+            SettingsGroup(footer: store.extrasUnlocked ? L10n.text("Sign in to Quark and UC on their official page, and to Baidu and Aliyun by scanning a code with their phone app. JustSee stores the login on this Mac and supplies it to the plugins you run.")
+                            : L10n.text("Sign in to Quark and UC on their official page. JustSee stores the login on this Mac.")) {
                 ForEach(CloudProvider.shown(store)) { provider in
                     let signedIn = provider.isSignedIn(accounts)
                     SettingsRow(symbol: provider.symbol, tint: provider.tint, title: provider.name,
@@ -391,11 +391,11 @@ struct CloudDriveView: View {
     }
     private var footer: String {
         #if os(iOS)
-        store.extrasUnlocked ? L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.")
-            : L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device.")
+        store.extrasUnlocked ? L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device and supplies it to the plugins you run.")
+            : L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device.")
         #else
-        store.extrasUnlocked ? L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.")
-            : L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device.")
+        store.extrasUnlocked ? L10n.text("Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device and supplies it to the plugins you run.")
+            : L10n.text("Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device.")
         #endif
     }
     private var copiesCredentials: Bool {

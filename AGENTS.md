@@ -17,3 +17,8 @@
   loaded), at low priority, and the rest wait and print `Waiting for a verify slot`. Wait for it; don't start a second
   run or work around the line. `VERIFY_DIRECT=1` skips it and is for the developer only.
 - `~/Library/Caches/tvbox-verify/runs.log` has one line per run: worktree, seconds waited, seconds run, exit code.
+
+## Local deliverables
+
+- Unsigned iOS IPAs from local Release builds live in `build/release-unsigned/`
+  (e.g. `build/release-unsigned/Yingxia-1.8.36-ios-unsigned.ipa`); keep that folder and name pattern.

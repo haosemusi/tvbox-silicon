@@ -37,7 +37,7 @@ struct ErrorPresentationTests {
             (URLError(.cannotConnectToHost), "Couldn't connect to the server. It may be down or unreachable."),
             (URLError(.networkConnectionLost), "The connection was interrupted. Try again."),
             (URLError(.serverCertificateUntrusted), "Couldn't establish a secure connection to the server."),
-            (DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad json")), "The source returned data Yingxia couldn't read."),
+            (DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad json")), "The source returned data JustSee couldn't read."),
         ]
         for (error, english) in cases {
             #expect(ErrorPresentation.reason(for: error, language: "en") == english)

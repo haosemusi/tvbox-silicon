@@ -223,7 +223,7 @@ public enum LivePluginCatalog {
         if chosen.refreshes, chosen.id != options.first(where: { $0.url != nil })?.id || chosen.url == nil {
             chosen = try await refreshed(chosen, plugin: plugin, payload: payload)
         }
-        if chosen.encrypted && chosen.key == nil { throw TVError.unsupported(L10n.text("This video is encrypted, and Yingxia can't play it yet.")) }
+        if chosen.encrypted && chosen.key == nil { throw TVError.unsupported(L10n.text("This video is encrypted, and JustSee can't play it yet.")) }
         guard let url = chosen.url else { throw TVError.unsupported(L10n.text("This live room has no stream this device can play.")) }
         Diagnostics.shared.record(.info, "plugins", "\(plugin) play room=\(room) option=\(chosen.label) flv=\(chosen.flv) cenc=\(chosen.key != nil) host=\(url.host() ?? "-")")
         let address: URL

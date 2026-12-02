@@ -1,5 +1,5 @@
-"CFBundleDisplayName" = "Yingxia";
-"CFBundleName" = "Yingxia";
-"NSLocalNetworkUsageDescription" = "Connect to the local media and subscription services you configure, and find Yingxia on your other devices.";
+"CFBundleDisplayName" = "JustSee";
+"CFBundleName" = "JustSee";
+"NSLocalNetworkUsageDescription" = "Connect to the local media and subscription services you configure, and find JustSee on your other devices.";
 "NSPhotoLibraryAddUsageDescription" = "Adds frames you save from videos, and sign-in codes, to Photos.";
-"NSFaceIDUsageDescription" = "Unlocks Yingxia and its locked profiles.";
+"NSFaceIDUsageDescription" = "Unlocks JustSee and its locked profiles.";

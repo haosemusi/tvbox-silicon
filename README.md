@@ -1,8 +1,8 @@
 <p align="center">
-  <a href="https://yingxia.getmegaportal.com"><img src="website/public/assets/icon-rounded-192.png" width="128" height="128" alt="Yingxia app icon"></a>
+  <a href="https://yingxia.getmegaportal.com"><img src="website/public/assets/icon-rounded-192.png" width="128" height="128" alt="JustSee app icon"></a>
 </p>
 
-<h1 align="center">Yingxia</h1>
+<h1 align="center">JustSee</h1>
 
 <p align="center">
   <strong>All your sources. One big screen.</strong><br>
@@ -10,12 +10,12 @@
 </p>
 
 <p align="center">
-  <a href="https://yingxia.getmegaportal.com"><b>yingxia.getmegaportal.com</b></a>
+  <a href="https://yingxia.getmegaportal.com"><b>Upstream Yingxia website</b></a>
   &nbsp;·&nbsp;
-  <a href="https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-macos-arm64.dmg">Download for Mac</a>
+  <a href="https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-macos-arm64.dmg">Download Yingxia for Mac</a>
   (<a href="https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-macos-x86_64.dmg">Intel</a>)
   &nbsp;·&nbsp;
-  <a href="#-get-it">iPhone, iPad &amp; Apple TV beta</a>
+  <a href="#-upstream-yingxia-downloads">Yingxia beta for iPhone, iPad &amp; Apple TV</a>
   &nbsp;·&nbsp;
   <a href="Docs/DEVELOPMENT.md">Developer guide</a>
   &nbsp;·&nbsp;
@@ -35,9 +35,9 @@
 
 ---
 
-Yingxia (映匣) plays your TVBox subscriptions the way an Apple app should: live channels, on-demand catalogs, and one search across every source, all in SwiftUI and AVKit. No ported Android screens, no account.
+JustSee is a fork of Yingxia (映匣). It plays your TVBox subscriptions with live channels, on-demand catalogs, and one search across every source, all in SwiftUI and AVKit.
 
-👉 **See it in action at [yingxia.getmegaportal.com](https://yingxia.getmegaportal.com)**, including the intro film.
+The upstream project has an intro film at [yingxia.getmegaportal.com](https://yingxia.getmegaportal.com).
 
 ## ✨ Highlights
 
@@ -48,7 +48,7 @@ Yingxia (映匣) plays your TVBox subscriptions the way an Apple app should: liv
 | 🗂️ **Every source gets its own shelf** | Browse each source's categories and pages, grouped by subscription. Hide the sources you don't use. |
 | ❤️ **Favorites for everything** | Save a show, a single episode, a song, a cloud file or a live channel. The newest ones wait on Watch Now. |
 | ☁️ **Cloud Files** | Browse your Quark and UC drives and your AList or OpenList servers, and play videos and music straight from them. |
-| 📲 **Play On** | Like AirPlay: send what's playing on iPhone, iPad or Mac to Yingxia on an Apple TV or another Mac, and it picks up at the same spot. |
+| 📲 **Play On** | Send what's playing on iPhone, iPad or Mac to JustSee on an Apple TV or another Mac, and it picks up at the same spot. |
 | ⬇️ **Watch offline** | Download episodes and movies to watch without a connection, on every device. |
 | 🎬 **Native playback** | AVPlayer with HLS, clear error screens with Retry, and Picture in Picture. iPhone and iPad add gestures and speeds from 0.5x to 4x; the Mac has a separate player window. |
 | 🧩 **Plugins on device** | Runs JSON, JavaScript and JAR sources, plus Python on Mac. Lightweight ports go first, with the original plugin as a fallback. |
@@ -70,7 +70,9 @@ Yingxia (映匣) plays your TVBox subscriptions the way an Apple app should: liv
 
 <p align="center"><sub>Pictures are mockups of the app from the website, with made-up titles.</sub></p>
 
-## 📦 Get it
+## 📦 Upstream Yingxia downloads
+
+Build JustSee from the source in this repository. The links below point to upstream Yingxia releases.
 
 | Platform | How |
 | --- | --- |
@@ -109,13 +111,13 @@ Physical iPhone, iPad and Apple TV builds need your own signing team in Xcode. T
 
 ## Privacy when using Trakt
 
-Yingxia uses Trakt but is not endorsed or certified by Trakt.
+JustSee uses Trakt independently of Trakt's endorsement or certification.
 
-When you connect an account in Settings → Trakt, Yingxia sends the matched title's TMDB ID, episode number when applicable, and playback progress to Trakt so it can record your watch history. Trakt sign-in tokens stay in the Keychain on your device until you sign out. Choose **Sign Out** in Trakt settings to disconnect and remove those tokens. You can manage or delete activity already sent from your Trakt account. See [Yingxia's Privacy Policy](https://yingxia.getmegaportal.com/privacy/) for the rest of the app.
+When you connect an account in Settings → Trakt, JustSee sends the matched title's TMDB ID, episode number when applicable, and playback progress to Trakt so it can record your watch history. Trakt sign-in tokens stay in the Keychain on your device until you sign out. Choose **Sign Out** in Trakt settings to disconnect and remove those tokens. You can manage or delete activity already sent from your Trakt account. See the upstream [Yingxia privacy policy](https://yingxia.getmegaportal.com/privacy/) for details on Yingxia services.
 
 ## 🙏 Acknowledgements
 
-Yingxia stands on the shoulders of [FongMi/TV](https://github.com/FongMi/TV) (reference implementation), [DexLoom](https://github.com/speedyfriend433/DexLoom), [unidbg](https://github.com/zhkl0228/unidbg), [Unicorn](https://github.com/unicorn-engine/unicorn), [dex2jar](https://github.com/ThexXTURBOXx/dex2jar), [QuickJS-ng](https://github.com/quickjs-ng/quickjs) and others. Licenses and details are in [THIRD_PARTY_NOTICES](Docs/THIRD_PARTY_NOTICES.md).
+JustSee is based on [Yingxia](https://github.com/jo32/tvbox-silicon), which uses [FongMi/TV](https://github.com/FongMi/TV) as a reference implementation and builds on [DexLoom](https://github.com/speedyfriend433/DexLoom), [unidbg](https://github.com/zhkl0228/unidbg), [Unicorn](https://github.com/unicorn-engine/unicorn), [dex2jar](https://github.com/ThexXTURBOXx/dex2jar), [QuickJS-ng](https://github.com/quickjs-ng/quickjs) and others. Licenses and details are in [THIRD_PARTY_NOTICES](Docs/THIRD_PARTY_NOTICES.md).
 
 ## License
 
@@ -129,6 +131,6 @@ Third-party code and bundled dependencies retain their own licenses and copyrigh
 
 ## ⚖️ Disclaimer
 
-Yingxia is a player. It does not host, provide or endorse any media content, and it shows only what the subscriptions you add provide. You are responsible for using sources you have the right to access. Apple TV, iPhone, iPad and Mac are trademarks of Apple Inc. This project is not affiliated with Apple.
+JustSee is a player. It does not host, provide or endorse any media content, and it shows only what the subscriptions you add provide. You are responsible for using sources you have the right to access. Apple TV, iPhone, iPad and Mac are trademarks of Apple Inc. This project is not affiliated with Apple.
 
 <p align="center"><sub>Made with SwiftUI · <a href="https://yingxia.getmegaportal.com">yingxia.getmegaportal.com</a></sub></p>

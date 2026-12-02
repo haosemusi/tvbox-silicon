@@ -725,7 +725,7 @@ struct MusicScrubber: View {
     var failed = false
 
     static var note: String {
-        L10n.text("Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. Yingxia includes none: add only sources you trust.")
+        L10n.text("Scripts made for LX Music's custom sources. They are asked for a song's audio after the channels above, for QQ Music, NetEase Cloud Music, Kuwo and Migu songs. JustSee includes none: add only sources you trust.")
     }
 
     func add(address text: String) {
@@ -926,7 +926,7 @@ struct MusicLXSourcesSection: View {
     var changed: () -> Void = {}
 
     static var note: String {
-        L10n.text("Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. Yingxia includes none: add only extensions you trust.")
+        L10n.text("Scripts in the Listenify music extension format. Their charts and playlists show on the Music page and their songs in Music search; songs play from what the extension gives, or through your LX Music sources when it asks for one. JustSee includes none: add only extensions you trust.")
     }
 
     func add(address text: String) {

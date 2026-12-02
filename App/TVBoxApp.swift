@@ -353,8 +353,8 @@ struct SubscriptionImportView: View {
 
     private var note: String {
         switch request {
-        case .link: L10n.text("A page can only ask: Yingxia adds this subscription after you agree, never on its own.")
-        case .file: L10n.text("Yingxia keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it.")
+        case .link: L10n.text("A page can only ask: JustSee adds this subscription after you agree, never on its own.")
+        case .file: L10n.text("JustSee keeps its own copy of this file. Later changes to the original don't reach the app; open it again to update it.")
         }
     }
 

@@ -217,7 +217,7 @@ import UIKit
     /// Forgot Passcode: the device's own passcode, Face ID or Touch ID (on the Mac, the login password) proves it's the
     /// owner, who may then set a new app passcode.
     func authenticateDeviceOwner() async -> OwnerCheck {
-        let result = await evaluate(.deviceOwnerAuthentication, reason: L10n.text("Reset the Yingxia passcode"))
+        let result = await evaluate(.deviceOwnerAuthentication, reason: L10n.text("Reset the JustSee passcode"))
         if result == .success { settings.ownerAuthenticated() }
         return result
     }

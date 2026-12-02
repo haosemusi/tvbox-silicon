@@ -240,13 +240,14 @@ struct PlaybackView: View {
         // A watch page stays: its detail page is where the video comes back to (#2970). Leaving it here meant the
         // restore opened a fullscreen player instead, and Back from that landed on the main menu with the detail
         // page gone. A fullscreen page drops back to the page first, so the window does not float over a
-        // fullscreen black player; the parked session is the page's own, so no new player screen is needed.
+        // fullscreen black player. The session stays with the page while it is open: handing it to FloatingPlayback
+        // here made leaving Picture in Picture close the video, because that path treats a stopped window as the end.
         .onChange(of: pip.floating) { _, floating in
             guard floating, session.error == nil else { return }
-            FloatingPlayback.shared.park(channel, session: session, pip: pip, store: store)
             if let watch {
                 if watch.fullScreen { watch.toggleFullScreen(false) }
             } else {
+                FloatingPlayback.shared.park(channel, session: session, pip: pip, store: store)
                 dismiss()
             }
         }
@@ -296,6 +297,11 @@ struct PlaybackView: View {
             if watch == nil {
                 store.fullScreenPlayers = max(0, store.fullScreenPlayers - 1)
                 PlayerOrientation.setStandalonePlayer(false)
+            }
+            // A watch page left while its video still floats hands the session to FloatingPlayback, so the window
+            // keeps playing and closing it still ends playback.
+            if watch != nil, pip.active, session.error == nil, !FloatingPlayback.shared.holds(session) {
+                FloatingPlayback.shared.park(channel, session: session, pip: pip, store: store)
             }
             // Unfolding iPhone Duo replaces the watch page with the regular detail page: hand the live session over
             // to the full-screen cover so playback never stops (#1967, #1528, #2103).
@@ -3645,16 +3651,16 @@ struct PlayerChaptersView: View {
     /// `Title 12.34.heic`: the video's name and where in it the frame is.
     private static func fileName(_ title: String, at seconds: Double, type: String) -> String {
         let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        guard seconds.isFinite, seconds >= 0 else { return "\(name.isEmpty ? "Yingxia" : name).\(type)" }
+        guard seconds.isFinite, seconds >= 0 else { return "\(name.isEmpty ? "JustSee" : name).\(type)" }
         let whole = Int(seconds)
         let time = whole >= 3600 ? String(format: "%d.%02d.%02d", whole / 3600, whole / 60 % 60, whole % 60) : String(format: "%d.%02d", whole / 60, whole % 60)
-        return "\(name.isEmpty ? "Yingxia" : name) \(time).\(type)"
+        return "\(name.isEmpty ? "JustSee" : name) \(time).\(type)"
     }
 
     #if os(iOS)
     private static func keep(_ data: Data, named name: String) async -> Outcome {
         let access = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard access == .authorized || access == .limited else { return .failed(L10n.text("Allow Yingxia to add photos in Settings, then try again.")) }
+        guard access == .authorized || access == .limited else { return .failed(L10n.text("Allow JustSee to add photos in Settings, then try again.")) }
         do {
             try await addToPhotos(data, named: name)
             return .saved(L10n.text("Saved to Photos"))

@@ -598,11 +598,11 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
 enum LibraryNote {
     static func drives(_ extras: Bool) -> String {
         #if os(tvOS)
-        extras ? L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.")
-            : L10n.text("Sign in by scanning a code with the drive's phone app. Yingxia keeps the sign-in on this device.")
+        extras ? L10n.text("Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device and supplies it to the plugins you run.")
+            : L10n.text("Sign in by scanning a code with the drive's phone app. JustSee keeps the sign-in on this device.")
         #else
-        extras ? L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device and supplies it to the plugins you run.")
-            : L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. Yingxia keeps the sign-in on this device.")
+        extras ? L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device and supplies it to the plugins you run.")
+            : L10n.text("Sign in on the drive's own page, or scan a code with the drive's app on another phone. JustSee keeps the sign-in on this device.")
         #endif
     }
 }
@@ -1251,7 +1251,7 @@ private struct CollectionCard: View {
         switch group.kind {
         case .pinned: ("k-pin-amber", Brand.amber, L10n.text("Sources you pinned"))
         case .telegram: ("k-send-cyan", Brand.cyan, L10n.text("Your Telegram channels"))
-        default: ("k-sparkles-indigo", Brand.indigo, L10n.text("Included with Yingxia"))
+        default: ("k-sparkles-indigo", Brand.indigo, L10n.text("Included with JustSee"))
         }
     }
 }
@@ -1697,7 +1697,7 @@ struct AddSourceSheet: View {
     /// Before anything's pasted: what it takes.
     private var hint: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(L10n.text("Paste any of these links; Yingxia works out what it is."))
+            Text(L10n.text("Paste any of these links; JustSee works out what it is."))
             Text("TVBox · M3U · Venera · Legado · LX Music · AList · AngelLive")
         }
         .font(LibraryFont.footnote).foregroundStyle(.secondary)

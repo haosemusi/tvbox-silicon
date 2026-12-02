@@ -71,7 +71,7 @@ public struct SubtitleProviderManifest: Codable, Hashable, Sendable {
     /// Refuses a manifest this build can't keep its side of.
     public func validate() throws {
         guard schema == 1 else { throw SubtitleProviderError.incompatible(L10n.text("It uses manifest format %@.", String(schema))) }
-        guard minimumHost <= SubtitleProtocol.version else { throw SubtitleProviderError.incompatible(L10n.text("It needs a newer version of Yingxia.")) }
+        guard minimumHost <= SubtitleProtocol.version else { throw SubtitleProviderError.incompatible(L10n.text("It needs a newer version of JustSee.")) }
         guard id.range(of: #"^[a-z0-9][a-z0-9._-]{0,63}$"#, options: .regularExpression) != nil else {
             throw SubtitleProviderError.incompatible(L10n.text("Its identifier is not valid."))
         }
@@ -364,7 +364,7 @@ public enum SubtitleProviderError: Error, Hashable, Sendable, LocalizedError {
         case .noResults: L10n.text("No subtitles found.")
         case .authRequired: L10n.text("Add your key for it in Settings › Subtitle Sources.")
         case .authExpired: L10n.text("Your key or sign-in no longer works. Check it in Settings › Subtitle Sources.")
-        case .incompatible(let reason): L10n.text("This source doesn't work with this version of Yingxia. %@", reason)
+        case .incompatible(let reason): L10n.text("This source doesn't work with this version of JustSee. %@", reason)
         case .downloadFailed(let reason): L10n.text("The file didn't download. %@", reason)
         case .blocked(let host): L10n.text("The source tried to reach a site it didn't list (%@).", host)
         case .failed(let reason): reason.isEmpty ? L10n.text("The source failed.") : reason

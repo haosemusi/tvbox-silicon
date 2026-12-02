@@ -151,7 +151,7 @@ private func callbackQuery(_ components: URLComponents) -> [URLQueryItem] {
         }
         let first = fields(ChatGPTSignIn.authorizationURL(endpoint: endpoint, clientID: nil, hostID: "urn:uuid:abc", redirectURI: "http://127.0.0.1:1455/auth/callback",
                                                           challenge: "ch", state: "st", nonce: "no", resource: "https://api.openai.com/v1", idTokenHint: "old"))
-        #expect(first["client_id"] == "dynamic_agent_client" && first["agent_name_hint"] == "Yingxia" && first["id_token_hint"] == nil)
+        #expect(first["client_id"] == "dynamic_agent_client" && first["agent_name_hint"] == "JustSee" && first["id_token_hint"] == nil)
         #expect(first["response_type"] == "code" && first["code_challenge_method"] == "S256" && first["code_challenge"] == "ch")
         #expect(first["scope"] == "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct")
         #expect(first["redirect_uri"] == "http://127.0.0.1:1455/auth/callback" && first["resource"] == "https://api.openai.com/v1")

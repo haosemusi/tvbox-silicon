@@ -155,7 +155,7 @@ import TVCore
             relaunchWatchdog = nil
             guard phase == .installing else { return }
             Diagnostics.shared.record(.error, "updates", "Relaunch to update stalled: still open 12 s after Relaunch: \(Self.blockers()) relaunching=\(relaunching)")
-            fail(L10n.text("Yingxia couldn't relaunch to finish the update. Quit Yingxia and open it again."))
+            fail(L10n.text("JustSee couldn't relaunch to finish the update. Quit JustSee and open it again."))
         }
     }
 
@@ -196,7 +196,7 @@ extension MacUpdater: SPUUserDriver {
 
     func showUpdateNotFoundWithError(_ error: any Error, acknowledgement: @escaping () -> Void) {
         // The release feed announced a version this appcast doesn't have (yet), e.g. one built before Sparkle.
-        if installRequested { fail(L10n.text("This update can't be installed from within Yingxia yet. Download it instead."), error) }
+        if installRequested { fail(L10n.text("This update can't be installed from within JustSee yet. Download it instead."), error) }
         else { phase = .idle }
         acknowledgement()
     }

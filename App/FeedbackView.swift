@@ -325,7 +325,7 @@ private struct FeedbackPage: View {
                 .overlay { tile.strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
                 .shadow(color: Brand.indigo.opacity(0.45), radius: 18, y: 8)
                 .padding(.bottom, 8)
-            Text(L10n.text("Help Make Yingxia Better")).font(compact ? .title2.weight(.bold) : .title.weight(.bold))
+            Text(L10n.text("Help Make JustSee Better")).font(compact ? .title2.weight(.bold) : .title.weight(.bold))
             Text(L10n.text("Report a problem or share an idea. It goes straight to the developer."))
                 .font(compact ? .body : .title3).foregroundStyle(.secondary)
         }
@@ -564,7 +564,7 @@ private struct FeedbackPage: View {
     private var details: some View {
         let details = Feedback.details
         let language = Locale(identifier: details.language).localizedString(forIdentifier: details.language) ?? details.language
-        let app = chip("app.badge.fill", "\(L10n.text("Yingxia")) \(details.app)"), system = chip(deviceSymbol, details.system)
+        let app = chip("app.badge.fill", "\(L10n.text("JustSee")) \(details.app)"), system = chip(deviceSymbol, details.system)
         let model = chip("cpu", details.model), lang = chip("character.bubble", language)
         return VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text("Sent with your message")).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -926,7 +926,7 @@ private extension Feedback.Kind {
     var prompt: String {
         switch self {
         case .bug: L10n.text("What happened? What did you expect instead?")
-        case .idea: L10n.text("What would make Yingxia better for you?")
+        case .idea: L10n.text("What would make JustSee better for you?")
         case .other: L10n.text("What's on your mind?")
         }
     }

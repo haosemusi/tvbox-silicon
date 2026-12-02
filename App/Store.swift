@@ -1228,10 +1228,13 @@ import TVCore
         guard let subscription, subscription.sites.filter(\.isCloudFiles) != CloudFilesSource.sites() else { return }
         rebuildSubscription()
     }
-    func searchVideos(_ title: String) {
-        guard let config = subscription else { return }
+    /// Starts a search without leaving the current section. A detail page pushes its own Global Search page so Back
+    /// returns to that detail page instead of replacing it with the Search tab.
+    @discardableResult
+    func startVideoSearch(_ title: String) -> Bool {
+        guard let config = subscription else { return false }
         let keyword = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return }
+        guard !keyword.isEmpty else { return false }
         // Incognito (#3021): searched, but not added to Recent Searches.
         if Incognito.remembers {
             let old = defaults.data(forKey: "videoSearchHistory").flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
@@ -1240,6 +1243,11 @@ import TVCore
         searchModel.search(keyword, config: config) { [weak self] site in
             self?.leftOutOfSearch(site, origin: config.origin) ?? false
         }
+        return true
+    }
+
+    func searchVideos(_ title: String) {
+        guard startVideoSearch(title) else { return }
         videoSearchRevision += 1
         // Remember where this search came from so Global Search's edge swipe can go back (#3242).
         if section != .search { sectionBeforeSearch = section }

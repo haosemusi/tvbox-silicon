@@ -55,8 +55,8 @@ import UIKit
         search = Task { [weak self] in
             let result = await DLNADiscovery.search(seconds: 3, forceUnicast: unicast)
             guard let self else { return }
-            // Yingxia on a Mac or Apple TV also takes DLNA casts (for Bilibili), and Play On already lists it with more.
-            devices = result.devices.filter { device in !["映匣 · ", "Yingxia · "].contains { device.name.hasPrefix($0) } }
+            // Play On already lists JustSee and older Yingxia receivers with more features.
+            devices = result.devices.filter { device in !["JustSee · ", "映匣 · ", "Yingxia · "].contains { device.name.hasPrefix($0) } }
             multicastBlocked = result.multicastBlocked
             searchedAt = .now
             searching = false
@@ -297,7 +297,7 @@ struct CastPanel: View {
             }
             .font(.title2)
             if cast.relayed {
-                Text(L10n.text("Keep Yingxia open while the TV plays this video.")).font(.caption).opacity(0.7)
+                Text(L10n.text("Keep JustSee open while the TV plays this video.")).font(.caption).opacity(0.7)
             }
             if let failure = cast.failure {
                 Text(failure).font(.caption).foregroundStyle(.orange).lineLimit(3)

@@ -11,7 +11,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Yingxia</string>
+	<string>JustSee</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -45,11 +45,11 @@
 		<string>ja</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>JustSee</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -62,9 +62,11 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.entertainment</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -77,9 +79,9 @@
 		<string>_yingxia._tcp</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Unlocks Yingxia and its locked profiles.</string>
+	<string>Unlocks JustSee and its locked profiles.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to the local media and subscription services you configure, and find Yingxia on your other devices.</string>
+	<string>Connect to the local media and subscription services you configure, and find JustSee on your other devices.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Adds frames you save from videos, and sign-in codes, to Photos.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -171,7 +171,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
         } else {
             // Such as an account that isn't an administrator, or an app opened from a disk image.
             UserDefaults.standard.removeObject(forKey: Self.bundleKey)
-            failure = L10n.text("Yingxia can't change its own icon where it's installed, so the Dock shows this icon only while Yingxia is open.")
+            failure = L10n.text("JustSee can't change its own icon where it's installed, so the Dock shows this icon only while JustSee is open.")
         }
     }
     /// The icon last set on the app itself.
@@ -407,10 +407,10 @@ struct AppIconSettingsView: View {
 
     private var note: String {
         #if os(macOS)
-        L10n.text("The Dock and Finder show the icon you pick, also while Yingxia is closed.")
+        L10n.text("The Dock and Finder show the icon you pick, also while JustSee is closed.")
         #elseif os(tvOS)
         // The top shelf image belongs to the app, not the icon.
-        L10n.text("The icon on the Home Screen. When Yingxia sits in the top row, the picture above it stays Pocket.")
+        L10n.text("The icon on the Home Screen. When JustSee sits in the top row, the picture above it stays Pocket.")
         #else
         L10n.text("The icon on your Home Screen. The system confirms the change with a short message.")
         #endif

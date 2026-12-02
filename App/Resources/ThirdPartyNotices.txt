@@ -1,4 +1,4 @@
-Yingxia — Third-party notices
+JustSee — Third-party notices
 
 DexLoom experimental DEX interpreter
 https://github.com/speedyfriend433/DexLoom

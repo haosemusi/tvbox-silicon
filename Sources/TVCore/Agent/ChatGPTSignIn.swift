@@ -177,7 +177,7 @@ import Security
     public func accessToken() async throws -> String {
         guard let credentials else { throw AgentFailure(.notSignedIn, L10n.text("Add an API key or sign in with ChatGPT in Settings › Assistant.")) }
         guard credentials.scopes.contains(Self.directScope) else {
-            throw AgentFailure(.unavailable, L10n.text("ChatGPT plan usage wasn't allowed for Yingxia. Sign in again and allow it, or use an API key."), code: "scope_missing")
+            throw AgentFailure(.unavailable, L10n.text("ChatGPT plan usage wasn't allowed for JustSee. Sign in again and allow it, or use an API key."), code: "scope_missing")
         }
         let date = now()
         if credentials.expiresAt.timeIntervalSince(date) > 60 { return credentials.accessToken }
@@ -377,7 +377,7 @@ import Security
             ("scope", scopes), ("code_challenge", challenge), ("code_challenge_method", "S256"), ("state", state),
             ("nonce", nonce), ("resource", resource), ("ext_agent_host_id", hostID),
         ]
-        if clientID == nil { fields.append(("agent_name_hint", "Yingxia")) }
+        if clientID == nil { fields.append(("agent_name_hint", "JustSee")) }
         if let idTokenHint, clientID != nil { fields.append(("id_token_hint", idTokenHint)) }
         var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)!
         components.percentEncodedQuery = fields.map { escape($0.0) + "=" + escape($0.1) }.joined(separator: "&")
@@ -560,18 +560,18 @@ final class LoopbackListener: @unchecked Sendable {
         for item in components.queryItems ?? [] { query[item.name] = item.value ?? "" }
         guard query["state"] == state else {
             // Not our sign-in (an old tab, or another page): keep waiting for ours.
-            send(connection, status: "400 Bad Request", text: L10n.text("This sign-in link is out of date. Go back to Yingxia and try again."))
+            send(connection, status: "400 Bad Request", text: L10n.text("This sign-in link is out of date. Go back to JustSee and try again."))
             return
         }
         let done = query["error"] == nil
-        send(connection, status: "200 OK", text: done ? L10n.text("Signed in. You can return to Yingxia.") : L10n.text("Sign-in didn't finish. You can return to Yingxia."))
+        send(connection, status: "200 OK", text: done ? L10n.text("Signed in. You can return to JustSee.") : L10n.text("Sign-in didn't finish. You can return to JustSee."))
         finish(.success(query))
     }
 
     private func send(_ connection: NWConnection, status: String, text: String) {
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         let page = """
-            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Yingxia</title>\
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>JustSee</title>\
             <style>body{font:17px -apple-system,system-ui,sans-serif;display:flex;min-height:90vh;align-items:center;justify-content:center;\
             text-align:center;padding:24px;color:#222;background:#fff}@media(prefers-color-scheme:dark){body{color:#eee;background:#111}}</style>\
             </head><body><p>\(escaped)</p></body></html>

@@ -1090,7 +1090,7 @@ struct FormSettingsView: View {
                         .settingsAnchor(.danmakuSettings)
                     Toggle(isOn: $receivesCasts) {
                         FormLabel(symbol: "tv.and.mediabox.fill", tint: BilibiliMark.blue, title: L10n.text("Cast from the Bilibili App"),
-                                  subtitle: L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("Yingxia")))
+                                  subtitle: L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("JustSee")))
                     }
                     .onChange(of: receivesCasts) { _, on in
                         if on { BilibiliCastController.shared.start(store) } else { BilibiliCastController.shared.stop() }
@@ -1099,7 +1099,7 @@ struct FormSettingsView: View {
                 }
                 Toggle(isOn: $receivesPlayOn) {
                     FormLabel(symbol: "play.tv.fill", tint: Brand.indigo, title: L10n.text("Play from Other Devices"),
-                              subtitle: L10n.text("With Yingxia open here, your other devices on the same network can send it what they play: tap Play On in their player."))
+                              subtitle: L10n.text("With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player."))
                 }
                 .settingsSwitch()
                 .onChange(of: receivesPlayOn) { _, on in
@@ -1264,7 +1264,7 @@ struct FormSettingsView: View {
                         }
                         .disabled(updates.checking)
                     } label: {
-                        FormLabel(symbol: "checkmark.circle.fill", tint: .green, title: L10n.text("Yingxia is up to date"),
+                        FormLabel(symbol: "checkmark.circle.fill", tint: .green, title: L10n.text("JustSee is up to date"),
                                   subtitle: updates.lastChecked.map { L10n.text("Last checked %@", $0.formatted(date: .abbreviated, time: .shortened)) })
                     }
                     .settingsAnchor(.softwareUpdate)
@@ -1273,7 +1273,7 @@ struct FormSettingsView: View {
                 if let installer = updates.installer {
                     Toggle(isOn: Binding(get: { installer.automaticallyInstalls }, set: { installer.automaticallyInstalls = $0 })) {
                         FormLabel(symbol: "arrow.down.circle.fill", tint: .blue, title: L10n.text("Install Updates Automatically"),
-                                  subtitle: L10n.text("Yingxia downloads updates in the background and installs them the next time it quits."))
+                                  subtitle: L10n.text("JustSee downloads updates in the background and installs them the next time it quits."))
                     }
                     .settingsSwitch()
                     .settingsAnchor(.autoInstallUpdates)
@@ -1444,7 +1444,7 @@ struct FormSettingsView: View {
             HStack(spacing: 14) {
                 AppMark(size: FormMetrics.hero)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L10n.text("Yingxia")).font(.title3.weight(.semibold))
+                    Text(L10n.text("JustSee")).font(.title3.weight(.semibold))
                     if let version { Text(version).font(.subheadline).foregroundStyle(.secondary) }
                     Text(Brand.copyright).font(.caption).foregroundStyle(.tertiary)
                 }
@@ -1480,7 +1480,7 @@ struct FormSettingsView: View {
         HStack(spacing: 12) {
             AppMark(size: 44)
             VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.text("Yingxia")).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                Text(L10n.text("JustSee")).font(.body.weight(.semibold)).foregroundStyle(.primary)
                 if let version { Text(version).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
             }
             .lineLimit(1)
@@ -1757,7 +1757,7 @@ private extension FormSettingsView {
         .settingsAnchor(.language)
         if language != MacLanguage.launched {
             HStack {
-                Text(L10n.text("Restart Yingxia to use the new language.")).foregroundStyle(.secondary)
+                Text(L10n.text("Restart JustSee to use the new language.")).foregroundStyle(.secondary)
                 Spacer(minLength: 8)
                 Button(L10n.text("Restart Now")) { MacLanguage.relaunch() }
             }
@@ -2816,7 +2816,7 @@ struct LicensesView: View {
     var body: some View {
         #if os(tvOS)
         // Each paragraph is a row the remote can land on, which is how the page scrolls.
-        SettingsPage(title: L10n.text("Open Source Licenses"), symbol: "doc.plaintext", subtitle: "Yingxia \(Brand.copyright)") {
+        SettingsPage(title: L10n.text("Open Source Licenses"), symbol: "doc.plaintext", subtitle: "JustSee \(Brand.copyright)") {
             SettingsGroup {
                 ForEach(Array(notices.components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, paragraph in
                     Button {} label: {
@@ -2832,7 +2832,7 @@ struct LicensesView: View {
         SettingsPage(title: L10n.text("Open Source Licenses")) {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Yingxia \(Brand.copyright)").font(.headline)
+                    Text("JustSee \(Brand.copyright)").font(.headline)
                     Link("www.getmegaportal.com", destination: Brand.website).font(.subheadline)
                 }
             }
@@ -3289,9 +3289,9 @@ struct TVSettingsView: View {
     }
 
     private var playbackFooter: String {
-        let phones = L10n.text("With Yingxia open here, your other devices on the same network can send it what they play: tap Play On in their player.")
+        let phones = L10n.text("With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player.")
         guard store.extrasUnlocked else { return phones }
-        return L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("Yingxia")) + "\n" + phones
+        return L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("JustSee")) + "\n" + phones
     }
 
     private var sourcesSummary: String {
@@ -3350,7 +3350,7 @@ private struct TVSettingsHero: View {
         VStack(spacing: 34) {
             AppMark(size: 300)
             VStack(spacing: 10) {
-                Text(L10n.text("Yingxia")).font(.system(size: 48, weight: .bold))
+                Text(L10n.text("JustSee")).font(.system(size: 48, weight: .bold))
                 if let version { Text(version).font(.system(size: 26)).foregroundStyle(.secondary) }
                 Text(Brand.copyright).font(.system(size: 22)).foregroundStyle(.tertiary)
             }

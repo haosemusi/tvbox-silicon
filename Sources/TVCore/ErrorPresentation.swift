@@ -34,12 +34,12 @@ public struct ErrorPresentation: Equatable, Sendable {
     public static func reason(for error: Error, language: String? = nil) -> String {
         if let tv = error as? TVError, let text = tv.errorDescription, !text.isEmpty { return text }
         if error is DecodingError {
-            return L10n.text("The source returned data Yingxia couldn't read.", language: language)
+            return L10n.text("The source returned data JustSee couldn't read.", language: language)
         }
         if let network = urlReason(for: error, language: language) { return network }
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain, [3840, 4864, 4865].contains(ns.code) {
-            return L10n.text("The source returned data Yingxia couldn't read.", language: language)
+            return L10n.text("The source returned data JustSee couldn't read.", language: language)
         }
         return error.localizedDescription
     }
