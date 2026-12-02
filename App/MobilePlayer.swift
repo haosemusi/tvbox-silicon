@@ -55,6 +55,7 @@ struct MobilePlayerView: View {
     @AppStorage(DanmakuArea.key) private var danmakuArea = DanmakuArea.standard
     @State private var showsDanmakuList = false
     @State private var showsDanmakuSettings = false
+    @State private var showsSubtitleSettings = false
     @State private var showsSkip = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
@@ -198,7 +199,7 @@ struct MobilePlayerView: View {
             // again a few seconds after a tap. On a watch page, too small for both, the controls take its corner and
             // it comes back with the bare picture.
             if showsPlaybackInfo && session.error == nil && session.showsPicture && !pip.active && playingOn == nil
-                && (inline ? !chromeVisible : chromeVisible && !locked) {
+                && (inline ? !chromeVisible && swipeStart == nil && skipped == nil && !scrubbingBar : chromeVisible && !locked) {
                 PlaybackInfoPanel(session: session)
                     .padding(inline ? 8 : 16)
                     .padding(.top, inline ? 0 : topRowHeight + 12)
@@ -279,6 +280,7 @@ struct MobilePlayerView: View {
             CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name).playerSheet().environment(store)
         }
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: session).playerSheet().environment(store) }
+        .sheet(isPresented: $showsSubtitleSettings) { SubtitleSettingsSheet() }
         // A sheet or prompt over the player holds the controls, as the seek bar does while held (#2341).
         .onChange(of: presentationOpen) { _, open in hold(open) }
     }
@@ -288,7 +290,7 @@ struct MobilePlayerView: View {
     private var keyboardEnabled: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && scenePhase == .active && !locked && !pip.active && playingOn == nil
             && !importsSubtitleFile && !asksSubtitleAddress && !searchesSubtitles && !showsEpisodes && !showsChannels
-            && !showsDanmakuList && !showsDanmakuSettings && !showsSkip
+            && !showsDanmakuList && !showsDanmakuSettings && !showsSubtitleSettings && !showsSkip
     }
 
     /// A sheet or prompt opened from the controls: the controls stay until it closes, then count down again (#2341).
@@ -296,7 +298,7 @@ struct MobilePlayerView: View {
     /// under it, so the viewer came back to a bare picture. The same set the hardware keyboard treats as "something
     /// is presented" (`keyboardEnabled`).
     private var presentationOpen: Bool {
-        showsDanmakuList || showsDanmakuSettings || showsSkip || showsEpisodes || showsChannels
+        showsDanmakuList || showsDanmakuSettings || showsSubtitleSettings || showsSkip || showsEpisodes || showsChannels
             || importsSubtitleFile || asksSubtitleAddress || searchesSubtitles
     }
 
@@ -987,11 +989,12 @@ struct MobilePlayerView: View {
         MobileOptionsMenu(channel: channel, session: session, frames: frames, inline: inline, casting: playingOn != nil,
                           speed: $speed, videoFill: $videoFill, upscalesVideo: $upscalesVideo, smoothsVideo: $smoothsVideo,
                           showsSkip: $showsSkip, importsSubtitleFile: $importsSubtitleFile,
-                          asksSubtitleAddress: $asksSubtitleAddress, searchesSubtitles: $searchesSubtitles)
+                          asksSubtitleAddress: $asksSubtitleAddress, searchesSubtitles: $searchesSubtitles,
+                          showsSubtitleSettings: $showsSubtitleSettings)
             .equatable()
     }
 
-    fileprivate static let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+    fileprivate static let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4]
     fileprivate static func speedLabel(_ speed: Float) -> String {
         Double(speed).formatted(.number.precision(.fractionLength(0...2))) + "×"
     }
@@ -1056,6 +1059,14 @@ struct MobilePlayerView: View {
                 if grouped {
                     // One glass capsule, as the top row's buttons (`chromeGroup`).
                     HStack(spacing: 0) {
+                        if !inline {
+                            Button { session.togglePlayback() } label: {
+                                Image(systemName: session.paused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace))
+                            }
+                            .buttonStyle(PlayerCircleStyle(size: 36))
+                            .accessibilityLabel(L10n.text(session.paused ? "Play" : "Pause"))
+                            .accessibilityIdentifier("player.playPause.bottom")
+                        }
                         if let previous {
                             Button { previous.go() } label: { Image(systemName: "backward.end.fill") }
                                 .buttonStyle(PlayerCircleStyle(size: 36))
@@ -1264,6 +1275,7 @@ private struct MobileOptionsMenu: View, Equatable {
     @Binding var importsSubtitleFile: Bool
     @Binding var asksSubtitleAddress: Bool
     @Binding var searchesSubtitles: Bool
+    @Binding var showsSubtitleSettings: Bool
     @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
     @AppStorage(PlaybackTags.key) private var showsTags = true
     @AppStorage(PlayerStatusBadge.key) private var showsStatus = true
@@ -1315,6 +1327,9 @@ private struct MobileOptionsMenu: View, Equatable {
                 EmbeddedSubtitlePicker(session: session)
                 ExternalSubtitleMenu(subtitles: session.externalSubtitles, addFile: { importsSubtitleFile = true }, addAddress: { asksSubtitleAddress = true },
                                      searchOnline: { searchesSubtitles = true })
+                Divider()
+                Button(L10n.text("Subtitle Settings")) { showsSubtitleSettings = true }
+                    .accessibilityIdentifier("player.subtitleSettings")
                 if session.playsDriveCopy { Text(L10n.text(ExternalSubtitles.driveCopyNote)) }
             }
             if session.externalSubtitles.selected == nil, let legible = tracks.legible, !legible.options.isEmpty {
@@ -2053,6 +2068,17 @@ private struct BatteryGauge: View {
     /// Settings › Playback › Picture in Picture: off, leaving the app doesn't start it.
     @ObservationIgnored var startsWhenLeaving = PictureInPicturePreference.isOn() {
         didSet { controller?.canStartPictureInPictureAutomaticallyFromInline = startsWhenLeaving }
+    }
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: UserDefaults.didChangeNotification, object: nil)
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc nonisolated private func preferencesChanged() {
+        Task { @MainActor [weak self] in self?.startsWhenLeaving = PictureInPicturePreference.isOn() }
     }
 
     func attach(_ view: PlayerLayerUIView) {

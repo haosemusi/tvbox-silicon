@@ -5,6 +5,8 @@ import TVCore
 struct SitesView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// One group's sources alone (a subscription opened from the library), by its id; nil for every group.
+    var only: String? = nil
     @State private var query = ""
     /// Groups the viewer folded. Every group starts open, subscriptions and hidden sources included,
     /// so nothing on the page needs finding, and stays as the viewer left it: a fold is saved and comes
@@ -37,17 +39,29 @@ struct SitesView: View {
     @State private var openedSubscription: Route?
     private static let foldKey = "sources.foldedGroups"
     private static var savedFold: Set<String> { Set(UserDefaults.standard.stringArray(forKey: foldKey) ?? []) }
+    init(only: String? = nil) {
+        self.only = only
+        _collapsed = State(initialValue: only == nil ? Self.savedFold : [])
+        #if !os(tvOS)
+        _group = State(initialValue: only ?? UserDefaults.standard.string(forKey: Self.groupKey))
+        #endif
+    }
     var body: some View {
         Group {
             if let config = store.subscription {
                 let all = store.sourceGroups(includeHidden: false)
                 let hiddenCount = all.first { $0.kind == .hidden }?.sites.count ?? 0
-                let groups = all.filtered(by: query)
+                let groups = all.filtered(by: query).filter { only == nil || $0.id == only }
                 let sites = store.orderedSites(config)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: Layout.cardSpacing) {
                         #if os(tvOS)
-                        if query.isEmpty && sites.count > 1 {
+                        if let only, query.isEmpty, let entry = store.subscriptions.first(where: { $0.address == only }) {
+                            Button { openSubscription(entry) } label: { TVSettingsRowLabel(title: L10n.text("Subscription Settings"), chevron: true) }
+                                .glassRow()
+                                .tvFocusSection()
+                                .accessibilityIdentifier("sources.subscription.settings")
+                        } else if only == nil, query.isEmpty && sites.count > 1 {
                             VStack(alignment: .leading, spacing: Layout.cardSpacing) {
                                 SourceOrderCard(sites: sites) { arranging = true }
                                 HideSourcesCard(hidden: hiddenCount) { choosingHidden = true }
@@ -141,7 +155,9 @@ struct SitesView: View {
         }
         .screenBackdrop()
         .catalogSearchable(text: $query, prompt: L10n.text("Find a source"))
-        .tabTitle(L10n.text("Sources"))
+        .modifier(SitesTitle(title: only.map { id in
+            store.sourceGroups(includeHidden: false).first { $0.id == id }.map { L10n.text($0.title) } ?? L10n.text("Sources")
+        }))
         #if DEBUG
         // `-qaSection sites -qaQuery <text>` shows the Sources page's search.
         .task { if QALaunch.section == .sites, let text = UserDefaults.standard.string(forKey: "qaQuery") { query = text } }
@@ -150,7 +166,18 @@ struct SitesView: View {
         .toolbar {
             // Edit, where people look first to remove a source that stopped working or to bring back one they hid
             // (#669, #704), and for the search order: things seldom changed, kept off the page (#973, #994).
-            if store.subscription != nil {
+            if let only, let entry = store.subscriptions.first(where: { $0.address == only }) {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { openSubscription(entry) } label: {
+                        Label(L10n.text("Subscription Settings"), systemImage: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("sources.subscription.settings")
+                    #if os(macOS)
+                    .help(L10n.text("Subscription Settings"))
+                    #endif
+                }
+            }
+            if only == nil, store.subscription != nil {
                 ToolbarItem(placement: .primaryAction) {
                     // Short titles: iPadOS draws this menu at a fixed width and wrapped "Hide or Show Sources" onto two lines.
                     Menu {
@@ -753,6 +780,16 @@ struct RecommendationSourcePicker: View {
     }
 }
 
+/// The Sources tab names itself in the sidebar; a pushed page names the group it shows.
+private struct SitesTitle: ViewModifier {
+    /// A pushed page's own title (one subscription's sources, or all of them); nil for the tab's root.
+    var title: String? = nil
+    func body(content: Content) -> some View {
+        if let title { content.screenTitle(title) }
+        else { content.tabTitle(L10n.text("Sources")) }
+    }
+}
+
 private extension Array where Element == SourceGroup {
     /// Sites whose name contains the query, ignoring case; groups left empty drop out.
     func filtered(by query: String) -> [SourceGroup] {
@@ -946,9 +983,12 @@ struct MonogramIcon: View {
         Color(red: 0.30, green: 0.66, blue: 0.60), Color(red: 0.42, green: 0.56, blue: 0.92),
         Color(red: 0.62, green: 0.48, blue: 0.88), Color(red: 0.52, green: 0.72, blue: 0.38),
     ]
+    static func tint(for seed: String) -> Color {
+        tints[seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % tints.count]
+    }
     var body: some View {
         // A stable hash: `hashValue` changes every launch.
-        let tint = Self.tints[seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } % Self.tints.count]
+        let tint = Self.tint(for: seed)
         let shape = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
         Group {
             if let systemImage {
@@ -3266,7 +3306,7 @@ struct VideoDetailView: View {
                 if !details.genres.isEmpty { TMDBGenreRow(details: details) }
                 TMDBInfoGrid(details: details, studiosShown: studiosShown)
                 if let related = details.recommendations, !related.isEmpty {
-                    TMDBRelatedRow(titles: related) { store.searchVideos($0) }
+                    TMDBRelatedRow(titles: related)
                 }
                 TMDBFooter(lookup: tmdb, title: currentVideo().name)
             }
@@ -4570,7 +4610,8 @@ extension VideoDetailView {
         // Its buttons are Liquid Glass, as on the watch page.
         .environment(\.glassControls, true)
         .task { if detail == nil { await loadDetail() } }
-        .task(id: detail?.id) { await embeddedTMDB(embed) }
+        // The season is part of the id (#3312): sources list a show's seasons under the same video id.
+        .task(id: "\(detail?.id ?? "")-\(embed.season)") { await embeddedTMDB(embed) }
         .task(id: shouldFindSourceSeasons) { await findSourceSeasons() }
         .onDisappear { requestTask?.cancel() }
         #if os(tvOS)

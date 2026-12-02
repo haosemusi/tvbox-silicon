@@ -42,6 +42,7 @@ struct PlaybackView: View {
     @AppStorage(DanmakuArea.key) private var danmakuArea = DanmakuArea.standard
     @State private var showsDanmakuList = false
     @State private var showsDanmakuSettings = false
+    @State private var showsSubtitleSettings = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
     #if os(iOS)
@@ -406,6 +407,7 @@ struct PlaybackView: View {
         .sheet(isPresented: $showsDanmakuSettings) {
             CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name).playerSheet()
         }
+        .sheet(isPresented: $showsSubtitleSettings) { SubtitleSettingsSheet() }
     }
 
     private var chromeTitle: some View {
@@ -471,6 +473,8 @@ struct PlaybackView: View {
                 MacSubtitleFiles(session: session, addFile: { subtitleSlot = $0; importsSubtitleFile = true },
                                  addAddress: { subtitleSlot = $0; asksSubtitleAddress = true },
                                  searchOnline: { subtitleSlot = $0; searchesSubtitles = true })
+                Divider()
+                Button(L10n.text("Subtitle Settings")) { showsSubtitleSettings = true }
             } label: {
                 Image(systemName: session.externalSubtitles.selected == nil ? "captions.bubble" : "captions.bubble.fill").font(.headline).frame(width: 22, height: 22)
             }
@@ -1096,7 +1100,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     var setOnlineSkips: @MainActor (Bool) -> Void = { _ in }
     /// The part's chapters (Bilibili's 分段章节): a Chapters tab in the info panel, beside Danmaku.
     var chapters: [PlaybackChapter] = []
-    private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+    private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4]
     private static func speedLabel(_ speed: Float) -> String {
         Double(speed).formatted(.number.precision(.fractionLength(0...2))) + "×"
     }
@@ -1316,6 +1320,9 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             items.append(Self.subtitleFilesMenu(external, ownSubtitles: ownSubtitles, secondaryTracks: secondarySubtitleTracks,
                                                secondaryTrack: secondarySubtitleTrack, chooseSecondary: chooseSecondarySubtitleTrack, presenter: controller))
         }
+        items.append(UIAction(title: L10n.text("Subtitle Settings"), image: UIImage(systemName: "textformat.size")) { [weak controller] _ in
+            if let controller { Self.present(UIHostingController(rootView: SubtitleSettingsSheet()), over: controller) }
+        })
         let skipSource = skipSource
         let skips = skip.map { [UIAction(title: $0.kind == .intro ? L10n.text("Skip Intro") : L10n.text("Skip Outro"), image: UIImage(systemName: "forward.fill")) { _ in skipSource() }] } ?? []
         if controller.contextualActions.map(\.title) != skips.map(\.title) { controller.contextualActions = skips }
@@ -2188,6 +2195,7 @@ private struct DesktopPlaybackView: View {
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
     @State private var showsDanmakuList = false
     @State private var showsDanmakuSettings = false
+    @State private var showsSubtitleSettings = false
     @State private var showsSkip = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
@@ -2333,6 +2341,7 @@ private struct DesktopPlaybackView: View {
         .sheet(isPresented: $showsDanmakuSettings) {
             CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name).playerSheet()
         }
+        .sheet(isPresented: $showsSubtitleSettings) { SubtitleSettingsSheet() }
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: session).environment(store) }
         // Do not stop PiP here: hiding the window for Picture in Picture (`orderOut`) must leave the floating window
         // playing (#2533, #2318). `PlayerWindowController.windowWillClose` stops PiP when the window actually closes.
@@ -2576,7 +2585,7 @@ private struct DesktopPlaybackView: View {
         .chromeGroup()
     }
 
-    private static let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4]
+    private static let speeds: [Float] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4]
     private static func speedLabel(_ speed: Float) -> String {
         Double(speed).formatted(.number.precision(.fractionLength(0...2))) + "×"
     }
@@ -2631,7 +2640,7 @@ private struct DesktopPlaybackView: View {
     }
 
     private var optionsMenu: some View {
-        DesktopOptionsMenu(channel: channel, session: session, window: window, frames: frames, playsElsewhere: playingOn != nil, fillsFrame: $fillsFrame, floats: $floats, showsSkip: $showsSkip,
+        DesktopOptionsMenu(channel: channel, session: session, window: window, frames: frames, playsElsewhere: playingOn != nil, fillsFrame: $fillsFrame, floats: $floats, showsSkip: $showsSkip, showsSubtitleSettings: $showsSubtitleSettings,
                            importsSubtitleFile: $importsSubtitleFile, asksSubtitleAddress: $asksSubtitleAddress, searchesSubtitles: $searchesSubtitles, subtitleSlot: $subtitleSlot)
             .equatable()
     }
@@ -2692,6 +2701,7 @@ private struct DesktopOptionsMenu: View, Equatable {
     @Binding var fillsFrame: Bool
     @Binding var floats: Bool
     @Binding var showsSkip: Bool
+    @Binding var showsSubtitleSettings: Bool
     @Binding var importsSubtitleFile: Bool
     @Binding var asksSubtitleAddress: Bool
     @Binding var searchesSubtitles: Bool
@@ -2733,6 +2743,8 @@ private struct DesktopOptionsMenu: View, Equatable {
                 MacSubtitleFiles(session: session, addFile: { subtitleSlot = $0; importsSubtitleFile = true },
                                  addAddress: { subtitleSlot = $0; asksSubtitleAddress = true },
                                  searchOnline: { subtitleSlot = $0; searchesSubtitles = true })
+                Divider()
+                Button(L10n.text("Subtitle Settings")) { showsSubtitleSettings = true }
             }
             // The frame on screen, to the Pictures folder at the video's own size (#1342).
             Button(L10n.text("Save Frame")) { frames.save(session.player, title: channel.name) }

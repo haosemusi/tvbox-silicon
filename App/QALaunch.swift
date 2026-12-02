@@ -32,6 +32,8 @@ enum QALaunch {
         }
     }
     static var page: String? { UserDefaults.standard.string(forKey: "qaPage") }
+    /// `-qaPage douban-list:<feed>` has opened its list (Discover reloads its shelves).
+    @MainActor static var openedDoubanList = false
     /// `-qaScroll` scrolls Watch Now to the requested row once recommendations have loaded.
     static var scrollTarget: String? { UserDefaults.standard.string(forKey: "qaScroll") }
 

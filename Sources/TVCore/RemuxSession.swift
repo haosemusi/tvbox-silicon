@@ -35,6 +35,8 @@ final class RemuxSession: @unchecked Sendable {
     let source: RemuxSource
     /// What the plan is made for; nil for this device (`device()`). Tests name one: a Mac's display decides HDR.
     private let device: RemuxPlan.Device?
+    /// Fails to open rather than convert the picture: the file plays as it is then (`Remux.open`).
+    private let copyingPicture: Bool
     private(set) var plan: RemuxPlan!
     private(set) var master = ""
     /// The segments as a trick-play playlist, when `qaIFramePlaylist` asks for one and the plan can give it
@@ -106,9 +108,11 @@ final class RemuxSession: @unchecked Sendable {
                 let stream = plan.tracks[track].stream
                 guard stream.isText, !RemuxPlan.bitmapCodecs.contains(stream.codec), translations[track] == nil,
                       let name = names[track] else { return nil }
-                return RemuxTextSubtitleTrack(name: name, position: position) { [weak self] time in
+                return RemuxTextSubtitleTrack(name: name, position: position, read: { [weak self] time in
                     self?.texts(track: track, at: time) ?? []
-                }
+                }, window: { [weak self] from, to in
+                    self?.cues(track: track, from: from, to: to) ?? []
+                })
             }
         }
     }
@@ -120,6 +124,18 @@ final class RemuxSession: @unchecked Sendable {
             subtitlesAsked = Date()
             guard let cues = external[track] ?? embedded[track], let index = textIndexes[track] else { return [] }
             return index.texts(at: sourceTime, in: cues)
+        }
+    }
+
+    private func cues(track: Int, from: Int64, to: Int64) -> [SubtitleDocument.Cue] {
+        condition.withLock {
+            guard !closed, let cues = external[track] ?? embedded[track] else { return [] }
+            let (start, end) = (from &+ startTime, to &+ startTime)
+            return cues.compactMap { cue in
+                guard cue.end > start, cue.start < end else { return nil }
+                let text = SubtitleDocument.plain(cue.text)
+                return text.isEmpty ? nil : SubtitleDocument.Cue(start: cue.start - startTime, end: cue.end - startTime, text: text)
+            }
         }
     }
 
@@ -161,9 +177,10 @@ final class RemuxSession: @unchecked Sendable {
 
     private struct Key: Hashable { var track: Int, segment: Int }
 
-    init(source: RemuxSource, device: RemuxPlan.Device? = nil) {
+    init(source: RemuxSource, device: RemuxPlan.Device? = nil, copyingPicture: Bool = false) {
         self.source = source
         self.device = device
+        self.copyingPicture = copyingPicture
         budget = Int(min(max(ProcessInfo.processInfo.physicalMemory / 24, 96 << 20), 384 << 20))
     }
 
@@ -400,6 +417,9 @@ final class RemuxSession: @unchecked Sendable {
         guard let plan = RemuxPlan.make(streams: streams, keyframes: keyframes, start: tvm_start_time(input), duration: tvm_duration(input),
                                         size: source.length, device: device) else {
             throw TVError.unsupported(L10n.text("This media cannot be played. Try another channel or source."))
+        }
+        if copyingPicture, let video = plan.tracks.first, video.kind == .video, video.mode != .copy || video.toneMap {
+            throw TVError.unsupported("picture \(video.stream.codec) would be converted")
         }
         self.plan = plan
         let known = source, seconds = Double(tvm_duration(input)) / 1_000_000

@@ -265,6 +265,16 @@ struct DiscoverView: View {
         .onDisappear { onScreen = false }
         .task { await model.load() }
         .task(id: doubanShown) { if doubanShown { await model.loadDouban() } }
+        #if DEBUG
+        // `-qaPage douban-list:<movie_hot_gaia|tv_hot|show_hot>` opens that list's See All once it has loaded.
+        .task(id: model.douban.count) {
+            guard !QALaunch.openedDoubanList, let page = QALaunch.page, page.hasPrefix("douban-list:"),
+                  let feed = DoubanCatalog.Feed(rawValue: String(page.dropFirst(12))), let items = model.douban[feed], !items.isEmpty
+            else { return }
+            QALaunch.openedDoubanList = true
+            openRoute?(Route { AnyView(DoubanListView(feed: feed, initial: items)) })
+        }
+        #endif
         .task(id: store.followedShows.shows.map(\.id)) { if visible(.following) { await model.loadFollowing(store.followedShows.shows.map(\.id)) } }
         .modifier(DiscoverToastHost())
         #if DEBUG
@@ -1883,6 +1893,12 @@ private struct DoubanListView: View {
         .toolbar(.hidden, for: .navigationBar)
         #else
         .navigationTitle(feed.title)
+        #if os(iOS)
+        // This page is painted dark whatever the system setting. Without a dark toolbar scheme the title and
+        // back button use the system's light-mode ink, invisible against the dark scroll-edge background until
+        // a scroll gives the bar an opaque one; dark mode happened to work because its ink was already light.
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        #endif
         #endif
         .background { DiscoverCanvas(poster: items.first?.cover) }
         .foregroundStyle(.white).preferredColorScheme(.dark)

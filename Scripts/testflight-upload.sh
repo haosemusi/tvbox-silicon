@@ -21,8 +21,8 @@
 # first. Without it the app still signs in with Telegram.
 # TF_PLATFORMS picks the apps, by default "iOS tvOS Beta Pro"; e.g. "tvOS" for a release of the Apple TV app only, or
 # "Beta Pro" to add a build to the extra apps later. Beta and Pro are the iOS app under their own bundle ID, App Store
-# profile ("Yingxia Beta/Pro iOS App Store") and name ("Yingxia Beta", "映匣 Beta"...), always without Sign in with
-# Apple (the accounts Worker only accepts the original bundle ID's Apple tokens).
+# profile ("Yingxia Beta/Pro iOS App Store") and name ("Yingxia Beta", "映匣 Beta"...); they sign in with Apple like the
+# iOS app (their App IDs and profiles have the capability since 12-01, and the accounts Worker's APPLE_AUDIENCES lists them).
 set -euo pipefail
 
 TESTFLIGHT_VERSION=${TESTFLIGHT_VERSION:-1.7.7}
@@ -36,7 +36,7 @@ case $ICLOUD$APPLE_SIGN_IN in
   10) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/iCloud.entitlements ;;
   11) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/iCloud-AppleSignIn.entitlements ;;
   01) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS=Config/AppleSignIn.entitlements ;;
-  00) ICLOUD_SETTING=ICLOUD_ENTITLEMENTS= ;;
+  00) ICLOUD_SETTING= ;;
   *) echo "ICLOUD and APPLE_SIGN_IN must be 1 or 0: $ICLOUD $APPLE_SIGN_IN" >&2; exit 1 ;;
 esac
 APPLE_SIGN_IN_SETTING=APPLE_SIGN_IN=$([ "$APPLE_SIGN_IN" = 1 ] && echo YES || echo NO)
@@ -85,12 +85,10 @@ for platform in ${TF_PLATFORMS:-iOS tvOS Beta Pro}; do
       bundle=com.jo32.yingxia.ios.$(printf %s "$platform" | tr '[:upper:]' '[:lower:]')
       profile="Yingxia $platform iOS App Store"; type=ios
       case $platform in Beta) apple_id=6838344462 ;; Pro) apple_id=6838347717 ;; esac
-      settings=(APPLE_SIGN_IN=NO "${TRAKT_SETTINGS[@]}")
-      [ "$ICLOUD" = 1 ] && settings+=(ICLOUD_ENTITLEMENTS=Config/iCloud.entitlements)
+      settings=(PRODUCT_BUNDLE_IDENTIFIER="$bundle" ${ICLOUD_SETTING:+"$ICLOUD_SETTING"} "$APPLE_SIGN_IN_SETTING" "${TRAKT_SETTINGS[@]}")
       ;;
     *) echo "unknown TF_PLATFORMS entry: $platform (iOS, tvOS, Beta or Pro)" >&2; exit 1 ;;
   esac
-  settings+=(PRODUCT_BUNDLE_IDENTIFIER="$bundle" ICLOUD_KVSTORE_BUNDLE_IDENTIFIER=com.jo32.yingxia.ios)
   destination=$([ "$platform" = tvOS ] && echo tvOS || echo iOS)
   archive=$OUT/TVBox-$platform.xcarchive
 
