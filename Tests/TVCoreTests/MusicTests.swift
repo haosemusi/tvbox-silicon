@@ -58,8 +58,8 @@ private func flacHeader(rate: Int = 44100, depth: Int = 16, seconds: Double) -> 
     return Data(bytes) + Data(count: 4096)
 }
 
-/// A constant-bit-rate MP3 frame header at 320 kbps, 44.1 kHz.
-private func mp3Header() -> Data { Data([0xFF, 0xFB, 0xE0, 0xC4]) + Data(count: 4096) }
+/// A constant-bit-rate MP3 frame header at 44.1 kHz, 320 kbps by default.
+private func mp3Header(rateByte: UInt8 = 0xE0) -> Data { Data([0xFF, 0xFB, rateByte, 0xC4]) + Data(count: 4096) }
 
 /// Audio served by URL: /flac/<depth>/<rate>/<seconds> or /mp3/<seconds>.
 private func audioTransport() -> FakeTransport {
@@ -70,10 +70,15 @@ private func audioTransport() -> FakeTransport {
             let values = parts.dropFirst().map { Double($0)! }
             let body = flacHeader(rate: Int(values[1]), depth: Int(values[0]), seconds: values[2])
             return MusicHTTPResponse(status: 206, headers: ["content-range": "bytes 0-\(body.count - 1)/31646511"], body: body)
-        case "mp3":
+        case "mp3", "mp3-128", "mp3-64":
             let seconds = Double(parts.dropFirst().first!)!
-            let total = Int(seconds * 40_000)
-            return MusicHTTPResponse(status: 206, headers: ["content-range": "bytes 0-4099/\(total)"], body: mp3Header())
+            let (rateByte, bitrate): (UInt8, Double) = switch parts.first {
+            case "mp3-128": (0x90, 128)
+            case "mp3-64": (0x50, 64)
+            default: (0xE0, 320)
+            }
+            let total = Int(seconds * bitrate * 125)
+            return MusicHTTPResponse(status: 206, headers: ["content-range": "bytes 0-4099/\(total)"], body: mp3Header(rateByte: rateByte))
         default:
             return MusicHTTPResponse(status: 404, body: Data())
         }
@@ -418,6 +423,52 @@ private struct SourcesProvider: MusicStreamAlternatives {
     let standard = try await resolver([flac]).select(track, preference: .standard)
     #expect(standard.candidate.provider == .vkeys && standard.probe.format.isLossless && !standard.degraded)
     #expect(log.qualities.last == .standard)
+}
+
+@Test func musicDownloadQualityRequestsLowerTiersWhenTheProviderRejectsHigherOnes() async throws {
+    let track = qqTrack("晴天", ["周杰伦"], duration: 269.75)
+    let log = QualityLog()
+    let provider = QualityProvider(id: .account, platforms: [.qq], log: log) { quality in
+        switch quality {
+        case .lossless: throw MusicProviderError.noResource
+        case .high: return stream("/mp3/30")
+        case .standard: return stream("/mp3-128/269.75")
+        }
+    }
+    let selection = try await resolver([provider]).selectForDownload(track, quality: .lossless)
+    #expect(log.qualities == [.lossless, .high, .standard])
+    #expect(selection.probe.format.bitrate == 128)
+}
+
+@Test func musicDownloadQualityLooksForHighWhenAnotherChannelServesStandard() async throws {
+    let track = qqTrack("晴天", ["周杰伦"], duration: 269.75)
+    let log = QualityLog()
+    let standard = QualityProvider(id: .vkeys, platforms: [.qq], log: log) { _ in stream("/mp3-128/269.75") }
+    let high = QualityProvider(id: .hyw, platforms: [.qq], log: log) { _ in stream("/mp3/269.75") }
+    let selection = try await resolver([standard, high]).selectForDownload(track, quality: .high)
+    #expect(selection.candidate.provider == .hyw)
+    #expect(selection.probe.format.bitrate == 320)
+    #expect(log.qualities == [.high, .high])
+
+    let fallback = try await resolver([standard]).selectForDownload(track, quality: .high)
+    #expect(fallback.probe.format.bitrate == 128)
+}
+
+@Test func musicDownloadQualityPrefersStandardAndCanFallBackBelowIt() async throws {
+    let track = qqTrack("晴天", ["周杰伦"], duration: 269.75)
+    let log = QualityLog()
+    let provider = QualityProvider(id: .vkeys, platforms: [.qq], log: log) { _ in stream("/mp3/269.75") }
+    await #expect(throws: MusicProviderError.noResource) {
+        try await resolver([provider]).selectForDownload(track, quality: .standard)
+    }
+    #expect(log.qualities == [.standard])
+
+    let lower = QualityProvider(id: .vkeys, platforms: [.qq], log: log) { _ in stream("/mp3-64/269.75") }
+    let standard = QualityProvider(id: .hyw, platforms: [.qq], log: log) { _ in stream("/mp3-128/269.75") }
+    let selection = try await resolver([lower, standard]).selectForDownload(track, quality: .standard)
+    #expect(selection.probe.format.bitrate == 128)
+    let fallback = try await resolver([lower]).selectForDownload(track, quality: .standard)
+    #expect(fallback.probe.format.bitrate == 64)
 }
 
 @Test func channelsAskForTheChosenTier() {

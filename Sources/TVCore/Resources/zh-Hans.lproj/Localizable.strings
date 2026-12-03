@@ -514,6 +514,8 @@
 "Couldn’t switch playback mode" = "无法切换播放方式";
 "This playback mode is no longer available." = "此播放方式已不可用。";
 "Audio Quality" = "音质";
+"Playback Quality" = "播放音质";
+"Download Quality" = "下载音质";
 "Auto" = "自动";
 "LIVE" = "直播";
 
@@ -570,6 +572,8 @@
 "Play %@" = "播放 %@";
 "Cache Episodes" = "缓存剧集";
 "Select All" = "全选";
+"Select Songs" = "选择歌曲";
+"Download Selected" = "下载所选";
 "Deselect All" = "取消全选";
 "Download Chapters" = "下载章节";
 "Select Chapters to Download" = "选择要下载的章节";
@@ -3355,3 +3359,43 @@
 "This Plex account has no servers to browse." = "这个 Plex 账户没有可浏览的服务器。";
 "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex." = "%@在它的所有地址上都没有响应。请确认它已开启并已登录 Plex。";
 "plex.tv didn't return a code. Try again." = "plex.tv 没有返回代码。请重试。";
+
+/* Music platform accounts */
+"Kugou Music" = "酷狗音乐";
+"Qishui Music" = "汽水音乐";
+"Bodian Music" = "波点音乐";
+"Music Account" = "音乐账号";
+"Music Platform Accounts" = "音乐平台账号";
+"Daily Recommendations" = "每日推荐";
+"Personal Radio" = "私人漫游";
+"Collected Playlists" = "收藏的歌单";
+"Unable to Load Playlists" = "无法载入歌单";
+"Scan with %@" = "使用 %@ 扫码";
+"New QR Code" = "换一个二维码";
+"QR Code Expired" = "二维码已过期";
+"Confirm the sign-in in the music app." = "请在对应的 App 中确认登录。";
+"Sign in to this music platform again." = "请重新登录此音乐平台。";
+"No Songs" = "暂无歌曲";
+"Sign In with QR Code" = "扫码登录";
+"Sign In with Phone Number" = "手机号登录";
+"Calling Code" = "区号";
+"Change Phone Number" = "更换手机号";
+"Send Again in %lld s" = "%lld 秒后可重发";
+"Enter a valid phone number and calling code." = "请输入有效的手机号和区号。";
+"The verification code is incorrect or expired." = "验证码错误或已过期。";
+"NetEase could not send a verification code." = "网易云音乐暂时无法发送验证码。";
+"NetEase could not finish the phone sign-in." = "网易云音乐未能完成手机号登录。";
+"Complete verification in the music app, then try again." = "请在音乐 App 完成安全验证后重试。";
+"Choose a Kugou Account" = "选择酷狗账号";
+"Enter an 11-digit mainland China mobile number." = "请输入中国大陆的 11 位手机号。";
+"Kugou could not complete phone sign-in. You can sign in with a QR code." = "酷狗未能完成手机号登录，可以改用扫码登录。";
+"Kugou did not sign in to the account you selected." = "酷狗未登录到你选择的账号。";
+
+"Select Items" = "多选";
+"Delete Selected Playlists" = "删除所选歌单";
+"Remove Selected Songs" = "移除所选歌曲";
+"Unlike Selected Songs" = "取消喜欢所选歌曲";
+"Songs for You" = "专属好歌";
+"New Song Releases" = "新歌速递";
+"Hidden Gems" = "小众宝藏";
+"No Charts" = "暂无排行榜";

@@ -514,6 +514,8 @@
 "Couldn’t switch playback mode" = "無法切換播放方式";
 "This playback mode is no longer available." = "此播放方式已無法使用。";
 "Audio Quality" = "音質";
+"Playback Quality" = "播放音質";
+"Download Quality" = "下載音質";
 "Auto" = "自動";
 "LIVE" = "直播";
 
@@ -570,6 +572,8 @@
 "Play %@" = "播放 %@";
 "Cache Episodes" = "快取劇集";
 "Select All" = "全選";
+"Select Songs" = "選擇歌曲";
+"Download Selected" = "下載所選";
 "Deselect All" = "取消全選";
 "Download Chapters" = "下載章節";
 "Select Chapters to Download" = "選擇要下載的章節";
@@ -3355,3 +3359,43 @@
 "This Plex account has no servers to browse." = "這個 Plex 帳號沒有可瀏覽的伺服器。";
 "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex." = "%@在它的所有位址上都沒有回應。請確認它已開啟且已登入 Plex。";
 "plex.tv didn't return a code. Try again." = "plex.tv 沒有回傳代碼。請再試一次。";
+
+/* Music platform accounts */
+"Kugou Music" = "酷狗音樂";
+"Qishui Music" = "汽水音樂";
+"Bodian Music" = "波點音樂";
+"Music Account" = "音樂帳號";
+"Music Platform Accounts" = "音樂平台帳號";
+"Daily Recommendations" = "每日推薦";
+"Personal Radio" = "私人漫遊";
+"Collected Playlists" = "收藏的歌單";
+"Unable to Load Playlists" = "無法載入歌單";
+"Scan with %@" = "使用 %@ 掃碼";
+"New QR Code" = "換一個 QR 碼";
+"QR Code Expired" = "QR 碼已過期";
+"Confirm the sign-in in the music app." = "請在對應的 App 中確認登入。";
+"Sign in to this music platform again." = "請重新登入此音樂平台。";
+"No Songs" = "暫無歌曲";
+"Sign In with QR Code" = "掃碼登入";
+"Sign In with Phone Number" = "手機號碼登入";
+"Calling Code" = "區碼";
+"Change Phone Number" = "更換手機號碼";
+"Send Again in %lld s" = "%lld 秒後可重發";
+"Enter a valid phone number and calling code." = "請輸入有效的手機號碼和區碼。";
+"The verification code is incorrect or expired." = "驗證碼錯誤或已過期。";
+"NetEase could not send a verification code." = "網易雲音樂暫時無法傳送驗證碼。";
+"NetEase could not finish the phone sign-in." = "網易雲音樂未能完成手機號碼登入。";
+"Complete verification in the music app, then try again." = "請在音樂 App 完成安全驗證後再試。";
+"Choose a Kugou Account" = "選擇酷狗帳號";
+"Enter an 11-digit mainland China mobile number." = "請輸入中國大陸的 11 位手機號碼。";
+"Kugou could not complete phone sign-in. You can sign in with a QR code." = "酷狗未能完成手機號碼登入，可以改用掃碼登入。";
+"Kugou did not sign in to the account you selected." = "酷狗未登入你選擇的帳號。";
+
+"Select Items" = "多選";
+"Delete Selected Playlists" = "刪除所選歌單";
+"Remove Selected Songs" = "移除所選歌曲";
+"Unlike Selected Songs" = "取消喜歡所選歌曲";
+"Songs for You" = "專屬好歌";
+"New Song Releases" = "新歌速遞";
+"Hidden Gems" = "小眾寶藏";
+"No Charts" = "暫無排行榜";

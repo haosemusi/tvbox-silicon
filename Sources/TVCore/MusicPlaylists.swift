@@ -51,8 +51,12 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func remove(_ track: MusicTrack, from id: String) {
+        removeTracks([track.id], from: id)
+    }
+
+    public func removeTracks(_ trackIDs: Set<String>, from id: String) {
         guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
-        playlists[index].tracks.removeAll { $0.id == track.id }
+        playlists[index].tracks.removeAll { trackIDs.contains($0.id) }
         save()
     }
 
@@ -65,7 +69,11 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
     }
 
     public func delete(_ id: String) {
-        playlists.removeAll { $0.id == id }
+        deletePlaylists([id])
+    }
+
+    public func deletePlaylists(_ ids: Set<String>) {
+        playlists.removeAll { ids.contains($0.id) }
         save()
     }
 

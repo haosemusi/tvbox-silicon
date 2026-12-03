@@ -508,6 +508,8 @@
 "Bilibili Live could not be reached. Try again later." = "Bilibili 라이브에 연결할 수 없습니다. 나중에 다시 시도하세요.";
 "Quality" = "화질";
 "Audio Quality" = "음질";
+"Playback Quality" = "재생 음질";
+"Download Quality" = "다운로드 음질";
 "Auto" = "자동";
 "LIVE" = "라이브";
 
@@ -564,6 +566,8 @@
 "Play %@" = "%@ 재생";
 "Cache Episodes" = "회차 캐시";
 "Select All" = "모두 선택";
+"Select Songs" = "노래 선택";
+"Download Selected" = "선택한 노래 다운로드";
 "Deselect All" = "모두 선택 해제";
 "Download Chapters" = "챕터 다운로드";
 "Select Chapters to Download" = "다운로드할 챕터 선택";
@@ -3321,3 +3325,43 @@
 "This Plex account has no servers to browse." = "이 Plex 계정에는 둘러볼 수 있는 서버가 없습니다.";
 "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex." = "%@이(가) 어느 주소에서도 응답하지 않았습니다. 켜져 있고 Plex에 로그인되어 있는지 확인하세요.";
 "plex.tv didn't return a code. Try again." = "plex.tv가 코드를 보내지 않았습니다. 다시 시도하세요.";
+
+/* Music platform accounts */
+"Kugou Music" = "쿠거우 뮤직";
+"Qishui Music" = "치수이 뮤직";
+"Bodian Music" = "보디엔 뮤직";
+"Music Account" = "음악 계정";
+"Music Platform Accounts" = "음악 플랫폼 계정";
+"Daily Recommendations" = "일일 추천";
+"Personal Radio" = "개인 라디오";
+"Collected Playlists" = "저장한 플레이리스트";
+"Unable to Load Playlists" = "플레이리스트를 불러올 수 없음";
+"Scan with %@" = "%@(으)로 스캔";
+"New QR Code" = "새 QR 코드";
+"QR Code Expired" = "QR 코드 만료";
+"Confirm the sign-in in the music app." = "음악 앱에서 로그인을 확인하세요.";
+"Sign in to this music platform again." = "이 음악 플랫폼에 다시 로그인하세요.";
+"No Songs" = "곡이 없음";
+"Sign In with QR Code" = "QR 코드로 로그인";
+"Sign In with Phone Number" = "휴대전화 번호로 로그인";
+"Calling Code" = "국가 번호";
+"Change Phone Number" = "휴대전화 번호 변경";
+"Send Again in %lld s" = "%lld초 후 다시 보내기";
+"Enter a valid phone number and calling code." = "올바른 휴대전화 번호와 국가 번호를 입력하세요.";
+"The verification code is incorrect or expired." = "인증 코드가 잘못되었거나 만료되었습니다.";
+"NetEase could not send a verification code." = "NetEase Music에서 인증 코드를 보내지 못했습니다.";
+"NetEase could not finish the phone sign-in." = "NetEase Music의 휴대전화 로그인을 완료하지 못했습니다.";
+"Complete verification in the music app, then try again." = "음악 앱에서 인증을 완료한 후 다시 시도하세요.";
+"Choose a Kugou Account" = "쿠거우 계정 선택";
+"Enter an 11-digit mainland China mobile number." = "중국 본토의 11자리 휴대전화 번호를 입력하세요.";
+"Kugou could not complete phone sign-in. You can sign in with a QR code." = "쿠거우가 휴대전화 로그인을 완료하지 못했습니다. QR 코드로 로그인할 수 있습니다.";
+"Kugou did not sign in to the account you selected." = "쿠거우가 선택한 계정으로 로그인하지 못했습니다.";
+
+"Select Items" = "다중 선택";
+"Delete Selected Playlists" = "선택한 플레이리스트 삭제";
+"Remove Selected Songs" = "선택한 곡 제거";
+"Unlike Selected Songs" = "선택한 곡의 좋아요 취소";
+"Songs for You" = "나를 위한 추천곡";
+"New Song Releases" = "신곡 소식";
+"Hidden Gems" = "숨은 명곡";
+"No Charts" = "차트 없음";

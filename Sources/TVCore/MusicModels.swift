@@ -6,6 +6,8 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
     case qq, netease, migu, kuwo
     /// Songs, albums and playlists from the music extensions the listener imported (MusicExtensions.swift).
     case ext
+    /// Account-backed catalogs.
+    case kugou, qishui, bodian
     public var name: String {
         switch self {
         case .qq: L10n.text("QQ Music")
@@ -13,6 +15,9 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
         case .migu: L10n.text("Migu Music")
         case .kuwo: L10n.text("Kuwo Music")
         case .ext: L10n.text("Music Extensions")
+        case .kugou: L10n.text("Kugou Music")
+        case .qishui: L10n.text("Qishui Music")
+        case .bodian: L10n.text("Bodian Music")
         }
     }
 }
@@ -62,6 +67,8 @@ public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
     /// Its album's ID in each catalog that listed one (QQ's album mid, NetEase's album ID), for Go to Album (#3862).
     /// Nil in songs saved before it was kept: those find their album by a search (`MusicAlbumLookup`).
     public var albumIDs: [MusicPlatform: String]?
+    /// Additional song identifiers required by the account's own playback service.
+    public var accountMedia: MusicAccountMedia?
 
     public init(platform: MusicPlatform, songID: String, title: String, artists: [String], album: String? = nil,
                 duration: Double? = nil, artwork: URL? = nil) {
@@ -175,11 +182,13 @@ public struct MusicProviderID: RawRepresentable, Codable, Sendable, Hashable {
     public static let `extension` = MusicProviderID(rawValue: "extension")
     /// The LX Music sources the listener imported (MusicLXSources.swift).
     public static let lx = MusicProviderID(rawValue: "lx")
+    public static let account = MusicProviderID(rawValue: "music-account")
 
     public var name: String {
         switch self {
         case .extension: L10n.text("Extension")
         case .lx: L10n.text("LX Music Sources")
+        case .account: L10n.text("Music Account")
         default: CloudMusic.current?.channel(self)?.name ?? rawValue
         }
     }
@@ -219,10 +228,20 @@ public struct ResolvedMusicStream: Hashable, Sendable {
 
 /// What a channel is asked for: its lossless audio, or lossy audio at 320 or 128 kbps, which
 /// costs far less data to stream.
-public enum MusicAudioQuality: String, Codable, Sendable, Equatable {
+public enum MusicAudioQuality: String, Codable, Sendable, CaseIterable {
     case lossless
     case high
     case standard
+
+    public var downloadName: String { downloadPreference.name }
+
+    var downloadPreference: MusicQualityPreference {
+        switch self {
+        case .lossless: .losslessPreferred
+        case .high: .high
+        case .standard: .standard
+        }
+    }
 }
 
 public enum MusicQualityPreference: String, Codable, Sendable, CaseIterable {
@@ -364,11 +383,16 @@ public enum MusicProviderError: LocalizedError, Hashable, Sendable {
 /// Viewer choices for music, kept in user defaults.
 public struct MusicPreferences: Equatable, Sendable {
     public var quality: MusicQualityPreference
+    public var downloadQuality: MusicAudioQuality
     public var disabled: Set<MusicProviderID>
     /// The keys the listener entered, by channel, for the channels that need one (`CloudMusic.Channel.keyLabel`).
     public var keys: [String: String]
-    public init(quality: MusicQualityPreference = .losslessPreferred, disabled: Set<MusicProviderID> = [], keys: [String: String] = [:]) {
-        self.quality = quality; self.disabled = disabled; self.keys = keys
+    public init(quality: MusicQualityPreference = .losslessPreferred, downloadQuality: MusicAudioQuality = .lossless,
+                disabled: Set<MusicProviderID> = [], keys: [String: String] = [:]) {
+        self.quality = quality
+        self.downloadQuality = downloadQuality
+        self.disabled = disabled
+        self.keys = keys
     }
 
     public func key(_ provider: MusicProviderID) -> String { (keys[provider.rawValue] ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -382,13 +406,19 @@ public struct MusicPreferences: Equatable, Sendable {
     public static func load(_ defaults: UserDefaults = .standard) -> MusicPreferences { load(defaults, keys: keysVault) }
     static func load(_ defaults: UserDefaults, keys vault: SecretVault) -> MusicPreferences {
         MusicPreferences(quality: defaults.string(forKey: "musicQuality").flatMap(MusicQualityPreference.init(rawValue:)) ?? .losslessPreferred,
+                         downloadQuality: loadDownloadQuality(defaults),
                          disabled: Set((defaults.stringArray(forKey: "musicDisabledProviders") ?? []).map(MusicProviderID.init(rawValue:))),
                          keys: vault.decoded([String: String].self) ?? [:])
+    }
+
+    static func loadDownloadQuality(_ defaults: UserDefaults = .standard) -> MusicAudioQuality {
+        defaults.string(forKey: "musicDownloadQuality").flatMap(MusicAudioQuality.init(rawValue:)) ?? .lossless
     }
 
     public func save(_ defaults: UserDefaults = .standard) { save(defaults, keys: Self.keysVault) }
     func save(_ defaults: UserDefaults, keys vault: SecretVault) {
         defaults.set(quality.rawValue, forKey: "musicQuality")
+        defaults.set(downloadQuality.rawValue, forKey: "musicDownloadQuality")
         defaults.set(disabled.map(\.rawValue).sorted(), forKey: "musicDisabledProviders")
         let keys = keys.filter { !$0.value.isEmpty }
         guard keys != vault.decoded([String: String].self) ?? [:] else { return }

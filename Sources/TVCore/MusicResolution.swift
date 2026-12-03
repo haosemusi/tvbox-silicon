@@ -307,6 +307,10 @@ public struct MusicResolver: Sendable {
     /// The providers the viewer left on.
     public init(preferences: MusicPreferences, transport: MusicTransport = URLSessionMusicTransport(), health: MusicHealth = .shared) {
         var list: [any MusicStreamProvider] = []
+        let accountPlatforms = Set(MusicPlatform.accountPlatforms.filter { (try? MusicAccountVault.shared.account($0)) != nil })
+        if !accountPlatforms.isEmpty {
+            list.append(MusicAccountStreamProvider(platforms: accountPlatforms, client: .shared))
+        }
         if preferences.enabled(.extension), let extensions = MusicExtensionProvider() { list.append(extensions) }
         if let listing = CloudMusic.current {
             for channel in listing.channels where preferences.enabled(channel.id) {
@@ -320,7 +324,11 @@ public struct MusicResolver: Sendable {
     }
 
     public func candidates(for track: MusicTrack) -> [MusicCandidate] {
-        let listed = routes.order.compactMap { route -> MusicCandidate? in
+        let accountCandidates = MusicPlatform.accountPlatforms.compactMap { platform -> MusicCandidate? in
+            guard let songID = track.ids[platform], providers[.account]?.platforms.contains(platform) == true else { return nil }
+            return MusicCandidate(platform: platform, songID: songID, provider: .account)
+        }
+        let listed = accountCandidates + routes.order.compactMap { route -> MusicCandidate? in
             let platform = route.platform, provider = route.provider
             guard let songID = track.ids[platform], let resolver = providers[provider], resolver.platforms.contains(platform) else { return nil }
             return MusicCandidate(platform: platform, songID: songID, provider: provider)
@@ -340,11 +348,20 @@ public struct MusicResolver: Sendable {
 
     public func select(_ track: MusicTrack, preference: MusicQualityPreference, excluding: Set<String> = [],
                        cache: MusicStreamCache = MusicStreamCache()) async throws -> MusicPlaybackSelection {
+        try await select(track, preference: preference, excluding: excluding, cache: cache, downloadQuality: nil)
+    }
+
+    func selectForDownload(_ track: MusicTrack, quality: MusicAudioQuality) async throws -> MusicPlaybackSelection {
+        try await select(track, preference: quality.downloadPreference, excluding: [], cache: MusicStreamCache(), downloadQuality: quality)
+    }
+
+    private func select(_ track: MusicTrack, preference: MusicQualityPreference, excluding: Set<String>,
+                        cache: MusicStreamCache, downloadQuality: MusicAudioQuality?) async throws -> MusicPlaybackSelection {
         let deadline = Date().addingTimeInterval(budget)
         let quality = preference.requested
         var (queue, cooling) = await pending(for: track, asked: excluding)
         guard !queue.isEmpty else {
-            if !channelsListed { throw MusicProviderError.noChannels }
+            if !channelsListed, downloadQuality == nil || !hasChannels { throw MusicProviderError.noChannels }
             throw providers.isEmpty ? MusicProviderError.authRequired : MusicProviderError.noResource
         }
         var attempts: [MusicAttempt] = [], found: [Found] = [], order = 0
@@ -378,13 +395,18 @@ public struct MusicResolver: Sendable {
             if !found.isEmpty, let first = queue.first, cooling.contains(first) { break }
             // Each catalog's primary channel runs alongside the other's; a fallback, or a channel
             // cooling down, only runs alone, after what came before it failed.
-            let together = queue.prefix(parallel).prefix { routes.isPrimary($0) && !cooling.contains($0) }
+            let together = queue.prefix(parallel).prefix { ($0.provider == .account || routes.isPrimary($0)) && !cooling.contains($0) }
             let wave = together.isEmpty ? [queue[0]] : Array(together)
             queue.removeFirst(wave.count)
             let asking = current
-            let winner: Found? = await withTaskGroup(of: (MusicCandidate, Result<(ResolvedMusicStream, MusicProbeResult), MusicProviderError>, Double).self) { group in
+            let winner: Found? = await withTaskGroup(of: AttemptResult.self) { group in
                 for candidate in wave {
-                    group.addTask { await self.attempt(candidate, track: asking, quality: quality, timeout: remaining, cache: cache) }
+                    group.addTask {
+                        if let downloadQuality {
+                            return await self.attemptDownload(candidate, track: asking, quality: downloadQuality, deadline: deadline, cache: cache)
+                        }
+                        return await self.attempt(candidate, track: asking, quality: quality, timeout: remaining, cache: cache)
+                    }
                 }
                 for await (candidate, result, seconds) in group {
                     switch result {
@@ -393,7 +415,8 @@ public struct MusicResolver: Sendable {
                         let item = Found(candidate: candidate, stream: stream, probe: probe, order: order); order += 1
                         found.append(item)
                         // The wanted kind of audio, complete: nothing left to compare.
-                        let wanted = preference.wantsLossless ? probe.format.isLossless : !probe.format.isLossless
+                        let wanted = downloadQuality.map { Self.matchesDownloadQuality($0, probe.format) }
+                            ?? (preference.wantsLossless ? probe.format.isLossless : !probe.format.isLossless)
                         if wanted && probe.completeness == .complete { group.cancelAll(); return item }
                     case .failure(let error):
                         attempts.append(MusicAttempt(candidate: candidate, outcome: .failed(error), seconds: seconds))
@@ -420,7 +443,7 @@ public struct MusicResolver: Sendable {
             attempts.append(MusicAttempt(candidate: candidate, outcome: .skipped(found.isEmpty ? .timeout : .cancelled), seconds: 0))
         }
         let usable = Self.usable(found, for: preference)
-        guard let best = usable.min(by: { Self.better($0, than: $1, preference: preference) }) else {
+        guard let best = usable.min(by: { Self.better($0, than: $1, preference: preference, forDownload: downloadQuality != nil) }) else {
             if !found.isEmpty { throw MusicProviderError.notLossless }
             let failures = attempts.compactMap { attempt -> MusicProviderError? in
                 if case .failed(let error) = attempt.outcome { return error }
@@ -429,7 +452,8 @@ public struct MusicResolver: Sendable {
             // A channel that only ran out of requests answers again soon: say so, so the player waits rather than
             // skipping, here or in the other catalog's channels (#1309).
             if let limited = Self.soonestLimit(failures) { throw limited }
-            if !channelsListed { throw MusicProviderError.noChannels }
+            if !channelsListed, !attempts.contains(where: { $0.candidate.provider == .account }),
+               downloadQuality == nil || !hasChannels { throw MusicProviderError.noChannels }
             throw Self.summary(failures, budgetSpent: !queue.isEmpty)
         }
         return selection(current, best, degraded: preference.wantsLossless && !best.probe.format.isLossless, attempts: attempts, untried: queue)
@@ -480,7 +504,7 @@ public struct MusicResolver: Sendable {
     }
 
     /// Complete first, then the kind of audio asked for, then the best within it, then what answered first.
-    private static func better(_ a: Found, than b: Found, preference: MusicQualityPreference) -> Bool {
+    private static func better(_ a: Found, than b: Found, preference: MusicQualityPreference, forDownload: Bool) -> Bool {
         func key(_ found: Found) -> [Int] {
             let format = found.probe.format
             let complete = found.probe.completeness == .complete ? 0 : 1
@@ -488,12 +512,12 @@ public struct MusicResolver: Sendable {
             case .losslessPreferred, .losslessOnly:
                 return [complete, format.isLossless ? 0 : 1,
                         -(format.bitDepth ?? 0), -(format.sampleRate ?? 0), -(format.bitrate ?? 0), found.order]
-            case .high:
-                return [complete, format.isLossless ? 1 : 0,
-                        -(format.bitrate ?? 0), -(format.sampleRate ?? 0), found.order]
-            case .standard:
+            case .standard where !forDownload:
                 // The lightest stream wins, and one whose rate the header stated beats an unknown one.
                 return [complete, format.isLossless ? 1 : 0, format.bitrate == nil ? 1 : 0, format.bitrate ?? 0, found.order]
+            case .high, .standard:
+                return [complete, format.isLossless ? 1 : 0,
+                        -(format.bitrate ?? 0), -(format.sampleRate ?? 0), found.order]
             }
         }
         return key(a).lexicographicallyPrecedes(key(b))
@@ -524,13 +548,58 @@ public struct MusicResolver: Sendable {
         return budgetSpent ? .timeout : .noResource
     }
 
+    private typealias AttemptResult = (MusicCandidate, Result<(ResolvedMusicStream, MusicProbeResult), MusicProviderError>, Double)
+
+    /// A provider may reject a tier outright, or serve a lower format in its place.
+    private func attemptDownload(_ candidate: MusicCandidate, track: MusicTrack, quality: MusicAudioQuality,
+                                 deadline: Date, cache: MusicStreamCache) async -> AttemptResult {
+        let started = Date()
+        let tiers = MusicAudioQuality.allCases.drop(while: { $0 != quality })
+        var best: Found?
+        var failures: [MusicProviderError] = []
+        tiersLoop: for tier in tiers {
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0.5, !Task.isCancelled else { break }
+            if let best, best.probe.completeness == .complete, Self.matchesDownloadQuality(tier, best.probe.format) { break }
+
+            let (_, result, _) = await attempt(candidate, track: track, quality: tier, timeout: remaining, cache: cache)
+            switch result {
+            case .success(let (stream, probe)):
+                // Some services ignore the request and serve a higher tier.
+                if quality != .lossless && probe.format.isLossless { continue }
+                if quality == .standard && (probe.format.bitrate ?? 0) > 128 { continue }
+                let found = Found(candidate: candidate, stream: stream, probe: probe, order: 0)
+                if let previous = best, !Self.better(found, than: previous, preference: quality.downloadPreference, forDownload: true) { continue }
+                best = found
+                if probe.completeness == .complete, Self.matchesDownloadQuality(tier, probe.format) { break tiersLoop }
+            case .failure(let error):
+                failures.append(error)
+                switch error {
+                case .noMatch, .noResource, .notLossless, .preview, .differentRecording, .unsupportedFormat: continue
+                default: break tiersLoop
+                }
+            }
+        }
+        let elapsed = Date().timeIntervalSince(started)
+        if let best { return (candidate, .success((best.stream, best.probe)), elapsed) }
+        let failure: MusicProviderError = Task.isCancelled ? .cancelled : Self.summary(failures, budgetSpent: deadline.timeIntervalSinceNow <= 0.5)
+        return (candidate, .failure(failure), elapsed)
+    }
+
+    private static func matchesDownloadQuality(_ quality: MusicAudioQuality, _ format: MusicAudioFormat) -> Bool {
+        switch quality {
+        case .lossless: format.isLossless
+        case .high: !format.isLossless && (format.bitrate ?? 0) >= 320
+        case .standard: !format.isLossless && (format.bitrate ?? 128) == 128
+        }
+    }
+
     private func attempt(_ candidate: MusicCandidate, track: MusicTrack, quality: MusicAudioQuality, timeout: TimeInterval,
-                         cache: MusicStreamCache) async
-        -> (MusicCandidate, Result<(ResolvedMusicStream, MusicProbeResult), MusicProviderError>, Double) {
+                         cache: MusicStreamCache) async -> AttemptResult {
         let start = Date()
         // Each quality gets its own address: a lossless resolution is no stand-in for a 128 kbps request.
         let cacheKey = candidate.id + "|" + quality.rawValue
-        if let cached = await cache.get(cacheKey) { return (candidate, .success((cached.stream, cached.probe)), 0) }
+        if candidate.provider != .account, let cached = await cache.get(cacheKey) { return (candidate, .success((cached.stream, cached.probe)), 0) }
         let key = MusicHealth.key(candidate.provider.rawValue, candidate.platform, .resolve)
         do {
             guard let provider = providers[candidate.provider] else { throw MusicProviderError.authRequired }
@@ -562,7 +631,7 @@ public struct MusicResolver: Sendable {
                     stream = next
                 }
             }
-            await cache.put(cacheKey, .init(stream: stream, probe: probe))
+            if candidate.provider != .account { await cache.put(cacheKey, .init(stream: stream, probe: probe)) }
             Diagnostics.shared.record(.info, "music", "\(candidate.provider.rawValue) \(candidate.platform.rawValue) host=\(stream.url.host() ?? "-") \(probe.format.label) \(probe.completeness.rawValue) in \(String(format: "%.1f", Date().timeIntervalSince(start)))s")
             return (candidate, .success((stream, probe)), Date().timeIntervalSince(start))
         } catch {

@@ -19,6 +19,8 @@ public struct MusicDownload: Codable, Identifiable, Hashable, Sendable {
     /// Bytes on disk once finished.
     public internal(set) var size: Int64 = 0
     public internal(set) var finished: Date?
+    /// The choice saved with the queue entry, including across retries and relaunches.
+    public internal(set) var requestedQuality: MusicAudioQuality?
 
     public var id: String { track.id }
     /// 0...1 by bytes; 0 until the size is known.
@@ -32,8 +34,7 @@ public struct MusicDownload: Codable, Identifiable, Hashable, Sendable {
     public var isPending: Bool { status != .completed }
 }
 
-/// An album or playlist downloaded as a whole: its songs in their order, so Downloaded Songs can
-/// list it again. A song kept by two of them is saved once.
+/// An album or playlist with downloaded songs in collection order. A song kept by two of them is saved once.
 public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var collection: MusicCollection
     public internal(set) var trackIDs: [String]
@@ -41,9 +42,8 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
     public var id: String { collection.id }
 }
 
-/// Downloaded songs and the queue that fetches them, beside the episode downloads. Each song is
-/// resolved as playing it would be (best channel, lossless first) and saved by the same transfer
-/// as an episode, so a stopped download continues and an expired link is resolved again.
+/// The device's downloaded songs from every platform and the queue that fetches them. Songs use
+/// the same transfer as episodes, so a stopped download continues and an expired link is resolved again.
 @MainActor @Observable public final class MusicDownloadLibrary {
     public static let shared = MusicDownloadLibrary()
     /// A song is one file, so a couple at a time is enough to keep the connection busy.
@@ -97,22 +97,40 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
 
     // MARK: Queue
 
-    /// Queues the songs not saved yet, in order; failed and paused ones are tried again. Songs from an
-    /// album's or playlist's page remember it, so Downloaded Songs lists it with them.
-    public func download(_ tracks: [MusicTrack], from collection: MusicCollection? = nil) {
+    /// Queues new songs with the chosen quality, and continues paused or failed songs from their existing plans.
+    /// Pass the full song order when adding a selection to a collection across multiple batches.
+    public func download(_ tracks: [MusicTrack], from collection: MusicCollection? = nil,
+                         quality: MusicAudioQuality? = nil, collectionOrder: [String]? = nil) {
+        guard !tracks.isEmpty else { return }
+        let quality = quality ?? MusicPreferences.loadDownloadQuality()
         if let collection {
+            var trackIDs = tracks.map(\.id)
+            if let collectionOrder {
+                let previous = self.collection(id: collection.id)?.trackIDs ?? []
+                var remainingIDs = Set(trackIDs).union(previous)
+                trackIDs = (collectionOrder + previous + trackIDs).filter { remainingIDs.remove($0) != nil }
+            }
             collections.removeAll { $0.id == collection.id }
-            collections.insert(MusicDownloadedCollection(collection: collection, trackIDs: tracks.map(\.id), added: Date()), at: 0)
-            saveCollections()
+            collections.insert(MusicDownloadedCollection(collection: collection, trackIDs: trackIDs, added: Date()), at: 0)
+        }
+        var indices = [String: Int]()
+        for index in items.indices where indices[items[index].id] == nil {
+            indices[items[index].id] = index
         }
         for track in tracks {
-            if let existing = item(for: track) {
-                if existing.status == .failed || existing.status == .paused { update(existing.id) { $0.status = .queued; $0.failure = nil } }
+            if let index = indices[track.id] {
+                if items[index].status == .failed || items[index].status == .paused {
+                    items[index].status = .queued
+                    items[index].failure = nil
+                }
                 continue
             }
-            items.append(MusicDownload(track: track, created: Date()))
+            indices[track.id] = items.count
+            items.append(MusicDownload(track: track, created: Date(), requestedQuality: quality))
         }
-        save(); schedule()
+        save()
+        if collection != nil { saveCollections() }
+        schedule()
     }
 
     /// Puts a failed download back in the queue.
@@ -233,16 +251,22 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
         onStart?()
     }
 
-    /// Finds the song's channel now, as playing it would, and remembers which it was. The
-    /// transfer asks again when the address expires.
+    /// Resolves the queued quality and records the stream's actual format. Older entries without a
+    /// choice pick up the download preference when their stream is resolved.
     private func resolve(_ id: String, run: UUID) async throws -> Channel {
-        guard let track = item(id: id)?.track else { throw CancellationError() }
+        guard let item = item(id: id) else { throw CancellationError() }
         let preferences = MusicPreferences.load()
-        let selection = try await MusicResolver(preferences: preferences).select(track, preference: preferences.quality)
+        let quality = item.requestedQuality ?? preferences.downloadQuality
+        let selection = try await MusicResolver(preferences: preferences).selectForDownload(item.track, quality: quality)
         guard running[id]?.run == run else { throw CancellationError() }
-        update(id) { $0.candidate = selection.candidate; $0.probe = selection.probe }
+        update(id) {
+            $0.requestedQuality = quality
+            $0.candidate = selection.candidate
+            $0.probe = selection.probe
+        }
+        save()
         Diagnostics.shared.record(.info, "music", "download \(selection.candidate.provider.rawValue) \(selection.probe.format.label)")
-        return Channel(name: track.title, url: selection.stream.url, headers: selection.stream.headers)
+        return Channel(name: item.track.title, url: selection.stream.url, headers: selection.stream.headers)
     }
 
     private func apply(_ note: TransferNote, to id: String, run: UUID) {

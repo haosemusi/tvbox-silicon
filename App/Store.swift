@@ -12,6 +12,7 @@ import TVCore
     let musicSearch = MusicSearchModel(catalogs: MusicSearchModel.defaultCatalogs() + [MusicExtensionCatalog()])
     #endif
     let music = MusicPlaybackSession()
+    let musicAccounts = MusicAccounts()
     /// The Music page's charts, playlists and new albums; fetched when that page first shows.
     /// The music extensions' library groups come after the catalogs' shelves.
     let musicBrowse = MusicBrowseModel(sources: MusicBrowseModel.defaultSources() + [MusicExtensionCatalog()])
@@ -225,7 +226,8 @@ import TVCore
     var hiddenSections: [AppSection] {
         // Cloud Files is part of Sources now: a signed-in drive's tile there opens its files. The section stays so saved
         // tab orders and launch pages still read; it is never listed.
-        var hidden: [AppSection] = extrasUnlocked ? [.files] : [.music, .files]
+        // Direct installs can sign in to a music platform without adding a video subscription first.
+        var hidden: [AppSection] = !Distribution.isAppStore || extrasUnlocked ? [.files] : [.music, .files]
         if MangaStore.shared.repositories.isEmpty { hidden.append(.manga) }
         if NovelStore.shared.lists.isEmpty { hidden.append(.novels) }
         return hidden

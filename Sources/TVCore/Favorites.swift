@@ -328,6 +328,17 @@ struct FavoriteDocument: Codable {
         items.compactMap { if case .music(let track) = $0 { liked(track) } else { nil } }
     }
 
+    public func unlikeMusicTracks(_ ids: Set<String>) {
+        let count = items.count
+        items.removeAll { item in
+            if case .music(let track) = item { return ids.contains(track.id) }
+            return false
+        }
+        guard items.count != count else { return }
+        persist()
+        onChange?()
+    }
+
     /// A liked song with the cover and IDs found for it since it was liked (#3865); any other song as it is.
     public func liked(_ track: MusicTrack) -> MusicTrack { widened[track.id] ?? track }
 

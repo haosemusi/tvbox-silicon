@@ -503,6 +503,7 @@ struct MusicChannelsView: View {
 /// Quality preference and the channels to use.
 struct MusicSettingsView: View {
     @Environment(Store.self) private var store
+    @State private var accountPlatform: MusicPlatform?
 
     /// The channels the recommended sources list, each with the services it plays from; none are part of the app.
     private static var channels: [CloudMusic.Channel] { CloudMusic.current?.channels ?? [] }
@@ -519,10 +520,21 @@ struct MusicSettingsView: View {
         // A page like Settings' own, over the whole screen: a tvOS sheet is a small card that cut the
         // channels off. Quality steps through its choices; Menu closes the page.
         TVSettingsSubpage(symbol: "slider.horizontal.3", title: L10n.text("Music Settings")) {
+            TVSettingsSection(title: L10n.text("Music Platform Accounts")) {
+                ForEach(MusicPlatform.accountPlatforms, id: \.self) { platform in
+                    TVSettingsAction(title: platform.name, value: accountLabel(platform)) { accountPlatform = platform }
+                }
+            }
             TVSettingsSection(footer: Self.qualityNote) {
-                TVSettingsAction(title: L10n.text("Audio Quality"), value: music.preferences.quality.name) {
+                TVSettingsAction(title: L10n.text("Playback Quality"), value: music.preferences.quality.name) {
                     let choices = MusicQualityPreference.allCases
                     music.preferences.quality = choices[((choices.firstIndex(of: music.preferences.quality) ?? 0) + 1) % choices.count]
+                }
+            }
+            TVSettingsSection {
+                TVSettingsAction(title: L10n.text("Download Quality"), value: music.preferences.downloadQuality.downloadName) {
+                    let choices = MusicAudioQuality.allCases
+                    music.preferences.downloadQuality = choices[((choices.firstIndex(of: music.preferences.downloadQuality) ?? 0) + 1) % choices.count]
                 }
             }
             if !Self.channels.isEmpty {
@@ -538,15 +550,30 @@ struct MusicSettingsView: View {
             MusicLXSourcesSection()
             MusicExtensionsSection()
         }
+        .fullScreenCover(item: $accountPlatform) { MusicAccountSettingsPage(platform: $0) }
         #else
         MusicSheet(title: L10n.text("Music Settings"), symbol: "slider.horizontal.3") {
             Form {
+                Section(L10n.text("Music Platform Accounts")) {
+                    ForEach(MusicPlatform.accountPlatforms, id: \.self) { platform in
+                        Button { accountPlatform = platform } label: {
+                            LabeledContent(platform.name, value: accountLabel(platform))
+                        }
+                        .tint(.primary)
+                        .accessibilityIdentifier("music.account." + platform.rawValue)
+                    }
+                }
                 Section {
-                    Picker(L10n.text("Audio Quality"), selection: $music.preferences.quality) {
+                    Picker(L10n.text("Playback Quality"), selection: $music.preferences.quality) {
                         ForEach(MusicQualityPreference.allCases, id: \.self) { Text($0.name).tag($0) }
                     }
                 } footer: {
                     Text(Self.qualityNote)
+                }
+                Section {
+                    Picker(L10n.text("Download Quality"), selection: $music.preferences.downloadQuality) {
+                        ForEach(MusicAudioQuality.allCases, id: \.self) { Text($0.downloadName).tag($0) }
+                    }
                 }
                 if !Self.channels.isEmpty {
                     Section {
@@ -581,7 +608,12 @@ struct MusicSettingsView: View {
             .formStyle(.grouped)
             #endif
         }
+        .sheet(item: $accountPlatform) { MusicAccountSettingsPage(platform: $0) }
         #endif
+    }
+
+    private func accountLabel(_ platform: MusicPlatform) -> String {
+        store.musicAccounts.accounts[platform]?.nickname ?? L10n.text("Not Signed In")
     }
 
     private func key(_ provider: MusicProviderID, music: MusicPlaybackSession) -> Binding<String> {

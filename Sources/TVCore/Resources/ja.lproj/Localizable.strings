@@ -514,6 +514,8 @@
 "Couldn’t switch playback mode" = "再生方式を切り替えられませんでした";
 "This playback mode is no longer available." = "この再生方式は利用できなくなりました。";
 "Audio Quality" = "音質";
+"Playback Quality" = "再生音質";
+"Download Quality" = "ダウンロード音質";
 "Auto" = "自動";
 "LIVE" = "配信中";
 
@@ -570,6 +572,8 @@
 "Play %@" = "%@ を再生";
 "Cache Episodes" = "エピソードをキャッシュ";
 "Select All" = "すべて選択";
+"Select Songs" = "曲を選択";
+"Download Selected" = "選択した曲をダウンロード";
 "Deselect All" = "選択をすべて解除";
 "Download Chapters" = "章をダウンロード";
 "Select Chapters to Download" = "ダウンロードする章を選択";
@@ -3355,3 +3359,43 @@
 "This Plex account has no servers to browse." = "この Plex アカウントには閲覧できるサーバがありません。";
 "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex." = "%@ はどのアドレスでも応答しませんでした。起動して Plex にサインインしているか確かめてください。";
 "plex.tv didn't return a code. Try again." = "plex.tv からコードが返ってきませんでした。もう一度お試しください。";
+
+/* Music platform accounts */
+"Kugou Music" = "Kugou Music";
+"Qishui Music" = "Qishui Music";
+"Bodian Music" = "Bodian Music";
+"Music Account" = "音楽アカウント";
+"Music Platform Accounts" = "音楽サービスのアカウント";
+"Daily Recommendations" = "毎日のおすすめ";
+"Personal Radio" = "パーソナルラジオ";
+"Collected Playlists" = "保存したプレイリスト";
+"Unable to Load Playlists" = "プレイリストを読み込めません";
+"Scan with %@" = "%@ でスキャン";
+"New QR Code" = "新しいQRコード";
+"QR Code Expired" = "QRコードの有効期限切れ";
+"Confirm the sign-in in the music app." = "音楽アプリでログインを確認してください。";
+"Sign in to this music platform again." = "この音楽サービスにもう一度ログインしてください。";
+"No Songs" = "曲がありません";
+"Sign In with QR Code" = "QRコードでログイン";
+"Sign In with Phone Number" = "電話番号でログイン";
+"Calling Code" = "国番号";
+"Change Phone Number" = "電話番号を変更";
+"Send Again in %lld s" = "%lld 秒後に再送信";
+"Enter a valid phone number and calling code." = "有効な電話番号と国番号を入力してください。";
+"The verification code is incorrect or expired." = "認証コードが正しくないか、有効期限が切れています。";
+"NetEase could not send a verification code." = "NetEase Music は認証コードを送信できませんでした。";
+"NetEase could not finish the phone sign-in." = "NetEase Music の電話番号ログインを完了できませんでした。";
+"Complete verification in the music app, then try again." = "音楽アプリで認証を完了してから、もう一度お試しください。";
+"Choose a Kugou Account" = "Kugou アカウントを選択";
+"Enter an 11-digit mainland China mobile number." = "中国本土の11桁の携帯電話番号を入力してください。";
+"Kugou could not complete phone sign-in. You can sign in with a QR code." = "Kugou の電話番号ログインを完了できませんでした。QRコードでログインできます。";
+"Kugou did not sign in to the account you selected." = "Kugou で選択したアカウントにログインできませんでした。";
+
+"Select Items" = "複数選択";
+"Delete Selected Playlists" = "選択したプレイリストを削除";
+"Remove Selected Songs" = "選択した曲を削除";
+"Unlike Selected Songs" = "選択した曲のお気に入りを解除";
+"Songs for You" = "あなたへのおすすめ";
+"New Song Releases" = "新着の曲";
+"Hidden Gems" = "隠れた名曲";
+"No Charts" = "ランキングがありません";

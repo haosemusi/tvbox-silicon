@@ -84,7 +84,9 @@ struct MusicDownloadsView: View {
                         SectionHeader(title: L10n.text(library.collections.isEmpty ? "Cached" : "Songs")).padding(.top, 24).padding(.bottom, 8)
                     }
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                        MusicTrackRow(track: track) { store.music.play(MusicQueue(tracks: tracks, start: index, source: Self.title)) }
+                        MusicTrackRow(track: track, showsCachedDetails: true) {
+                            store.music.play(MusicQueue(tracks: tracks, start: index, source: Self.title))
+                        }
                     }
                 }
             }
@@ -399,7 +401,7 @@ private struct MusicPendingRow: View {
     }
 }
 
-/// The way to saved songs, at the top of the Music page and on the Downloads page.
+/// Opens the device's shared music cache from the Music and Downloads pages.
 struct MusicDownloadsLink: View {
     /// On the Downloads page it sits among cards, so it is one too.
     var card = false
@@ -430,6 +432,7 @@ struct MusicDownloadsLink: View {
             .contentShape(Rectangle())
         }
         .glassRow()
+        .accessibilityIdentifier("music.downloads")
     }
 
     private func details(_ library: MusicDownloadLibrary) -> String {
@@ -457,7 +460,32 @@ struct MusicDownloadMenuItems: View {
                 Label(L10n.text(saved.allSatisfy { $0.status == .completed } ? "Remove from Cache" : "Cancel Caching"), systemImage: "trash")
             }
         } else {
-            Button { library.download(tracks) } label: { Label(L10n.text("Cache"), systemImage: "arrow.down.circle") }
+            Menu {
+                MusicDownloadQualityChoices(tracks: tracks)
+            } label: {
+                Label(L10n.text("Cache"), systemImage: "arrow.down.circle")
+            }
+        }
+    }
+}
+
+private struct MusicDownloadQualityChoices: View {
+    @Environment(Store.self) private var store
+    let tracks: [MusicTrack]
+    var collection: MusicCollection?
+
+    var body: some View {
+        let preferred = store.music.preferences.downloadQuality
+        Button {
+            MusicDownloadLibrary.shared.download(tracks, from: collection)
+        } label: {
+            Text(L10n.text("Default") + " · " + preferred.downloadName)
+        }
+        Divider()
+        ForEach(MusicAudioQuality.allCases.filter { $0 != preferred }, id: \.self) { quality in
+            Button(quality.downloadName) {
+                MusicDownloadLibrary.shared.download(tracks, from: collection, quality: quality)
+            }
         }
     }
 }
@@ -478,13 +506,21 @@ struct MusicDownloadButton: View {
         let queued = kept && !tracks.isEmpty && items.count == tracks.count && !items.contains { $0.status == .failed }
         let done = queued && items.allSatisfy { $0.status == .completed }
         let label = L10n.text(done ? "Cached" : queued ? "Caching" : "Cache")
-        Button { library.download(tracks, from: collection) } label: {
+        Menu {
+            MusicDownloadQualityChoices(tracks: tracks, collection: collection)
+        } label: {
             Label(label, systemImage: done ? "checkmark.circle" : queued ? "arrow.down.circle.dotted" : "arrow.down.circle")
                 #if !os(tvOS)
                 .labelStyle(.iconOnly)
                 #endif
                 .frame(width: side, height: side)
         }
+        #if os(macOS) || os(tvOS)
+        .menuStyle(.button)
+        #endif
+        #if os(macOS)
+        .menuIndicator(.hidden)
+        #endif
         .disabled(tracks.isEmpty || queued)
         .help(label).accessibilityLabel(label)
     }

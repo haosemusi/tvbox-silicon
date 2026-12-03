@@ -218,6 +218,27 @@ private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath
     #expect(defaults.object(forKey: "musicChannelKeys") != nil)
 }
 
+@Test func musicPlaybackAndDownloadQualityPreferencesAreIndependent() throws {
+    let suite = "music-quality-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let vault = SecretVault(store: MemorySecretStore(), account: "music-channel-keys", legacyFile: nil)
+    defaults.set(MusicQualityPreference.losslessOnly.rawValue, forKey: "musicQuality")
+
+    var preferences = MusicPreferences.load(defaults, keys: vault)
+    #expect(preferences.quality == .losslessOnly)
+    #expect(preferences.downloadQuality == .lossless)
+
+    preferences.downloadQuality = .standard
+    preferences.save(defaults, keys: vault)
+    #expect(MusicPreferences.loadDownloadQuality(defaults) == .standard)
+    #expect(MusicPreferences.load(defaults, keys: vault) == preferences)
+
+    preferences.quality = .high
+    preferences.save(defaults, keys: vault)
+    #expect(MusicPreferences.load(defaults, keys: vault) == preferences)
+}
+
 @Test func nativeTelegramLeftoversAreRemoved() throws {
     let root = try folder()
     defer { try? FileManager.default.removeItem(at: root) }

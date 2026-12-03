@@ -126,8 +126,8 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     let album = MusicCollection(kind: .album, platform: .qq, collectionID: "a1", title: "Album")
     let playlist = MusicCollection(kind: .playlist, platform: .qq, collectionID: "p1", title: "Mix")
     let library = MusicDownloadLibrary(root: root)
-    library.download(Array(songs.prefix(2)), from: album)
-    library.download([songs[2], songs[0]], from: playlist)
+    library.download(Array(songs.prefix(2)), from: album, quality: .lossless)
+    library.download([songs[2], songs[0]], from: playlist, quality: .standard)
     // Most recent first, each in its own order; a song in both is saved once.
     #expect(library.collections.map(\.id) == [playlist.id, album.id])
     #expect(library.items(in: try #require(library.collection(id: playlist.id))).map(\.id) == [songs[2].id, songs[0].id])
@@ -143,6 +143,7 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     let reopened = MusicDownloadLibrary(root: root)
     #expect(reopened.items.allSatisfy { $0.status == .paused })
     #expect(reopened.collections.map(\.id) == [playlist.id, album.id])
+    #expect(reopened.items.map(\.requestedQuality) == [.lossless, .lossless, .standard])
 
     // Removing the album keeps the song the playlist shares.
     library.remove(collection: album.id)
@@ -152,6 +153,28 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     #expect(!library.isPaused)
     library.remove(library.items.map(\.id))
     #expect(library.collections.isEmpty)
+}
+
+@MainActor @Test func musicPlaylistDownloadBatchesAccumulateInPlaylistOrder() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "music-downloads-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let tracks = (1...4).map { MusicTrack(platform: .kugou, songID: "s\($0)", title: "Song \($0)", artists: ["A"]) }
+    let playlist = MusicCollection(kind: .playlist, platform: .kugou, collectionID: "p1", title: "Mix")
+    let order = tracks.map(\.id)
+    let library = MusicDownloadLibrary(root: root)
+
+    library.download([tracks[2]], from: playlist, quality: .standard, collectionOrder: order)
+    library.download([tracks[0], tracks[2]], from: playlist, quality: .high, collectionOrder: order)
+    #expect(library.collection(id: playlist.id)?.trackIDs == [tracks[0].id, tracks[2].id])
+    #expect(library.items.count == 2)
+
+    let preferred = MusicPreferences.loadDownloadQuality()
+    library.download(tracks, from: playlist, collectionOrder: order)
+    library.pauseAll()
+    let reopened = MusicDownloadLibrary(root: root)
+    let entry = try #require(reopened.collection(id: playlist.id))
+    #expect(entry.trackIDs == order)
+    #expect(reopened.items(in: entry).map(\.requestedQuality) == [.high, preferred, .standard, preferred])
 }
 
 @MainActor @Test func downloadsWhoseFilesWereDeletedOrMovedAreForgotten() async throws {
@@ -211,8 +234,16 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
 @MainActor @Test func savedSongsWhoseFilesAreGoneAreForgotten() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "music-downloads-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let songs = (1...2).map { MusicTrack(platform: .qq, songID: "s\($0)", title: "Song \($0)", artists: ["A"]) }
-    let items = songs.map { MusicDownload(track: $0, created: Date(), status: .completed, media: "audio.flac") }
+    let platforms: [MusicPlatform] = [.qq, .netease, .kugou]
+    let songs = platforms.map {
+        MusicTrack(platform: $0, songID: "shared-id", title: $0.rawValue, artists: ["A"])
+    }
+    let probe = MusicProbeResult(format: MusicAudioFormat(codec: .flac), duration: nil, evidence: [.header])
+    let items = zip(platforms, songs).map { platform, track in
+        MusicDownload(track: track, created: Date(), status: .completed,
+                      candidate: MusicCandidate(platform: platform, songID: "shared-id", provider: .account),
+                      probe: probe, media: "audio.flac")
+    }
     for item in items {
         let folder = root.appending(path: item.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -220,11 +251,13 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     }
     try JSONEncoder().encode(items).write(to: root.appending(path: "music-downloads.json"))
     let library = MusicDownloadLibrary(root: root)
-    #expect(library.completed.count == 2)
+    #expect(library.completed.map(\.id) == songs.map(\.id))
+    #expect(library.completed.allSatisfy { $0.requestedQuality == nil })
+    #expect(songs.allSatisfy { library.localSelection(for: $0)?.stream.url.isFileURL == true })
     try FileManager.default.removeItem(at: root.appending(path: items[0].id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!))
     #expect(library.localSelection(for: songs[0]) == nil)
     library.forgetMissing()
-    #expect(library.items.map(\.id) == [songs[1].id])
+    #expect(library.items.map(\.id) == Array(songs.dropFirst().map(\.id)))
 }
 
 @MainActor @Test func startingADownloadIsAnnounced() async throws {

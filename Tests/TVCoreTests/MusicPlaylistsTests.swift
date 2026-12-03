@@ -39,4 +39,9 @@ private func song(_ title: String, _ id: String) -> MusicTrack {
     let reopened = MusicPlaylists(defaults: defaults)
     #expect(reopened.playlists.map(\.name) == ["Road", "Evening"])
     #expect(reopened.playlist(first.id)?.tracks == [a, c])
+
+    reopened.removeTracks([a.id, c.id], from: first.id)
+    #expect(MusicPlaylists(defaults: defaults).playlist(first.id)?.tracks == [])
+    reopened.deletePlaylists([first.id, named.id])
+    #expect(MusicPlaylists(defaults: defaults).playlists.isEmpty)
 }

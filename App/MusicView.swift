@@ -8,7 +8,11 @@ import UIKit
 /// found. With no search, the page offers to continue where listening stopped, then shelves of
 /// charts, playlists and new albums as Discover has for video, then what played recently.
 struct MusicView: View {
+    private static let pageTop = "music.top"
+
     @Environment(Store.self) private var store
+    private var search: MusicSearchModel { store.musicSearch }
+    @State private var platform: MusicPlatform?
     @State private var query = ""
     /// The query Return was pressed for: its direct hit plays once the search knows it. Typing
     /// something else clears it.
@@ -36,40 +40,18 @@ struct MusicView: View {
     /// The searches this profile ran, one tap each: a song found yesterday is found again without
     /// typing it (#1362). Shown while the field is empty, above the page's own shelves.
     @ViewBuilder private var recentSearches: some View {
-        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.musicSearch.query.isEmpty {
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, search.query.isEmpty {
             RecentSearches(history: history, clear: { historyData = Data() }) { item in
                 query = item
                 remember(item)
-                store.musicSearch.search(item, kind: Self.searchKind, immediately: true)
+                search.search(item, immediately: true)
             }
         }
     }
 
     var body: some View {
-        let search = store.musicSearch
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
-                #if os(tvOS)
-                let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !typed.isEmpty, typed != search.query {
-                    SearchQueryButton(query: typed) { remember(typed); search.search(typed, immediately: true) }
-                        .padding(.bottom, 12)
-                } else if typed.isEmpty {
-                    MusicNowPlayingButton()
-                }
-                #endif
-                recentSearches
-                #if !os(macOS)
-                if !search.query.isEmpty { kinds(search) }
-                #endif
-                if !search.query.isEmpty { filters(search) }
-                content(search)
-            }
-            .glassRowInsets()
-            .pageContainer()
-        }
+        searchableContent
         .screenBackdrop()
-        .catalogSearchable(text: $query, prompt: L10n.text("Song, artist, album or playlist"))
         #if os(macOS)
         .searchBackButton(!search.query.isEmpty) { query = ""; search.clear() }
         #endif
@@ -80,13 +62,13 @@ struct MusicView: View {
             // submitted. Results replaced under the keyboard took focus away from the letters.
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { search.clear() }
             #else
-            search.search(text, kind: Self.searchKind)
+            search.search(text)
             #endif
         }
         .onSearchSubmit {
             autoPlayQuery = search.kind == .songs || search.kind == .top ? query.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             remember(query)
-            search.search(query, kind: Self.searchKind, immediately: true); playDirectHitIfReady()
+            search.search(query, immediately: true); playDirectHitIfReady()
         }
         .onChange(of: search.busy) {
             playDirectHitIfReady()
@@ -129,12 +111,18 @@ struct MusicView: View {
         .onPlayPauseCommand { store.music.toggle() }
         #endif
         // The shelves load the first time the page shows with nothing searched, not at launch.
-        .task(id: search.query.isEmpty) { if search.query.isEmpty { await store.musicBrowse.load() } }
+        .task(id: platform == nil && search.query.isEmpty) {
+            if platform == nil, search.query.isEmpty { await store.musicBrowse.load() }
+        }
+        .onChange(of: store.musicAccounts.platforms) { _, accounts in
+            if let platform, !accounts.contains(platform) { self.platform = nil }
+        }
         .tabTitle(L10n.text("Music"))
         #if !os(tvOS)
         .toolbar {
             Button { showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel(L10n.text("Music Settings"))
+                .accessibilityIdentifier("music.settings")
         }
         #endif
         #if os(tvOS)
@@ -143,8 +131,8 @@ struct MusicView: View {
         .sheet(isPresented: $showsSettings) { MusicSettingsView() }
         #endif
         .task {
+            store.musicAccounts.reload()
             if query.isEmpty, !search.query.isEmpty { query = search.query }
-            if let kind = Self.searchKind, search.kind != kind { search.search(search.query, kind: kind) }
             #if DEBUG
             // `-qaMusicDecade 2000 -qaMusicGenre pop -qaMusicLanguage mandarin` turns search filters on first.
             let qaFilter = MusicSearchFilter(
@@ -164,26 +152,72 @@ struct MusicView: View {
         }
     }
 
-    /// Apple TV leads with All, its results in rows; a phone or iPad has only the kinds.
+    @ViewBuilder private var searchableContent: some View {
+        if platform == nil {
+            scrollContent(search).catalogSearchable(text: $query, prompt: L10n.text("Song, artist, album or playlist"))
+        } else {
+            scrollContent(search)
+        }
+    }
+
+    private func scrollContent(_ search: MusicSearchModel) -> some View {
+        let library = store.music.library
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                    #if os(tvOS)
+                    let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !typed.isEmpty, typed != search.query {
+                        SearchQueryButton(query: typed) { remember(typed); search.search(typed, immediately: true) }
+                            .padding(.bottom, 12)
+                    } else if typed.isEmpty {
+                        MusicNowPlayingButton()
+                    }
+                    Button { showsSettings = true } label: { Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3") }
+                        .glassPill()
+                        .accessibilityIdentifier("music.settings")
+                        .padding(.bottom, 12)
+                    #endif
+                    platforms
+                    if let platform, let account = store.musicAccounts.accounts[platform] {
+                        Group {
+                            if platform == .kugou {
+                                MusicKugouHome(account: account) { showsSettings = true }
+                            } else {
+                                MusicPlatformLibrary(account: account) { showsSettings = true }
+                            }
+                        }
+                        .id(account.id)
+                    } else {
+                        recentSearches
+                        if !search.query.isEmpty {
+                            kinds(search)
+                            filters(search)
+                        }
+                        content(search)
+                    }
+                }
+                .glassRowInsets()
+                .pageContainer()
+                .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.pageTop) }
+            }
+            // Removing the history section can leave the lazy stack scrolled below the remaining content.
+            .onChange(of: library.history.isEmpty) { _, empty in
+                if empty, search.query.isEmpty { proxy.scrollTo(Self.pageTop, anchor: .top) }
+            }
+        }
+    }
+
+    /// Apple TV and the Mac lead with All, its results in rows; a phone or iPad has only the kinds.
     private static var chips: [MusicSearchKind] {
-        #if os(tvOS)
+        #if os(tvOS) || os(macOS)
         [.top] + MusicSearchKind.filters
         #else
         MusicSearchKind.filters
         #endif
     }
 
-    /// The Mac shows every kind at once, in rows, with no chips; elsewhere the chips choose one.
-    private static var searchKind: MusicSearchKind? {
-        #if os(macOS)
-        .top
-        #else
-        nil
-        #endif
-    }
-
     private func playDirectHitIfReady() {
-        let search = store.musicSearch
         guard let wanted = autoPlayQuery, wanted == search.query, !search.busy else { return }
         autoPlayQuery = nil
         var hit = search.directHit
@@ -192,6 +226,30 @@ struct MusicView: View {
         if hit == nil, UserDefaults.standard.bool(forKey: "qaMusicPlay") { hit = search.results.first }
         #endif
         if let hit, store.music.track?.id != hit.id { playResults(from: hit) }
+    }
+
+    private var platforms: some View {
+        ChipRow {
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    platformChip(nil)
+                    ForEach(store.musicAccounts.platforms, id: \.self) { platformChip($0) }
+                }
+            }.padding(.vertical, 4)
+        }
+        .padding(.bottom, 12)
+        .tvFocusSection()
+    }
+
+    private func platformChip(_ platform: MusicPlatform?) -> some View {
+        Chip(title: platform?.name ?? L10n.text("All Sources"), selected: self.platform == platform) {
+            guard self.platform != platform else { return }
+            autoPlayQuery = nil
+            query = ""
+            search.clear()
+            self.platform = platform
+        }
+        .accessibilityIdentifier("music.platform." + (platform?.rawValue ?? "all"))
     }
 
     private func kinds(_ search: MusicSearchModel) -> some View {
@@ -258,7 +316,7 @@ struct MusicView: View {
         // and the results stay, so the next song is still one tap away.
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
-        let results = store.musicSearch.results
+        let results = search.results
         guard let index = results.firstIndex(of: track) else { store.music.play(track); return }
         store.music.play(MusicQueue(tracks: results, start: index))
     }
@@ -345,28 +403,12 @@ private struct MusicHome: View {
         let library = store.music.library
         let browse = store.musicBrowse
         let resumable = store.music.track == nil ? library.resumePoint : nil
-        let downloads = !MusicDownloadLibrary.shared.items.isEmpty
-        let empty = library.history.isEmpty && resumable == nil && !downloads && browse.sections.isEmpty && !browse.loading && store.playlists.playlists.isEmpty
-        #if os(tvOS)
-        // Apple TV has no toolbar button for Music Settings (where music sources are added), so the page offers it
-        // here once there is something to show; the empty page below has its own (#1024).
-        if !empty {
-            Button(action: openSettings) { Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3") }
-                .glassPill()
-                .accessibilityIdentifier("music.settings")
-                .padding(.bottom, 20)
-        }
-        #endif
         if let point = resumable, let track = point.queue.current {
             MusicContinueCard(point: point, track: track).padding(.bottom, 20)
         }
-        let liked = store.favorites.musicTracks.count
-        if liked > 0 { MusicLikedLink(count: liked).padding(.bottom, 20) }
         let likedCollections = store.favorites.musicCollections.count
         if likedCollections > 0 { MusicLikedCollectionsLink(count: likedCollections).padding(.bottom, 20) }
-        let playlists = store.playlists.playlists.count
-        if playlists > 0 { MusicPlaylistsLink(count: playlists).padding(.bottom, 20) }
-        if downloads { MusicDownloadsLink().padding(.bottom, 20) }
+        MusicPlaylistsLink(count: store.playlists.playlists.count).padding(.bottom, 20)
         if !browse.sections.isEmpty {
             MusicBrowseShelves(sections: browse.sections).padding(.bottom, 28)
         } else if browse.loading {
@@ -417,7 +459,7 @@ private struct MusicHome: View {
                 .tvFocusSection()
                 .accessibilityIdentifier("music.recentlyPlayed.all")
             }
-        } else if empty {
+        } else if resumable == nil, browse.sections.isEmpty, !browse.loading, !browse.incomplete {
             EmptyPage(symbol: "music.note", title: L10n.text("Search for a Song"),
                       message: L10n.text("Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first."),
                       action: L10n.text("Music Settings"), actionSymbol: "slider.horizontal.3", perform: openSettings)
@@ -460,16 +502,26 @@ struct MusicTrackRow: View {
     var number: Int?
     /// Off when a heart beside the row removes the favorite, so the row does not show a second heart.
     var showsFavoriteMark = true
+    /// The cache list shows which platform supplied the file and its measured audio format.
+    var showsCachedDetails = false
     /// In Recently Played: takes this song out of it, from the row's menu.
     var removeFromHistory: (() -> Void)?
     /// On a playlist's page: takes this song out of the playlist, from the row's menu.
     var removeFromPlaylist: (() -> Void)?
+    var isSelected: Bool?
+    var artistOnly = false
     let action: () -> Void
 
     var body: some View {
         let current = store.music.track?.id == track.id
+        let title = rowTitle
+        let saved = MusicDownloadLibrary.shared.item(for: track)
+        let cachedDetails = showsCachedDetails
+            ? [saved?.candidate?.platform.name, saved?.probe?.format.label].compactMap { $0 }.joined(separator: " · ")
+            : ""
         Button(action: action) {
             HStack(spacing: MusicLayout.gap) {
+                if let isSelected { MusicSelectionMark(selected: isSelected) }
                 if let number {
                     Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                         .frame(width: MusicLayout.art * 0.6, alignment: .trailing)
@@ -477,10 +529,13 @@ struct MusicTrackRow: View {
                     MusicArtwork(url: track.artwork, size: MusicLayout.art)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title).font(.headline).lineLimit(1)
+                    Text(title).font(.headline).lineLimit(1)
                         .foregroundStyle(current ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.primary))
-                    Text([track.artistLine, number == nil ? track.album : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([track.artistLine, number == nil && !artistOnly ? track.album : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    if !cachedDetails.isEmpty {
+                        Text(cachedDetails).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 8)
                 ForEach(track.tags.sorted(), id: \.self) { tag in Pill(text: tag.name) }
@@ -488,7 +543,7 @@ struct MusicTrackRow: View {
                 // A slot for the download state on every row, saved or not, and lengths at least as wide
                 // as "00:00", trailing: the marks and the lengths each stay in a column.
                 Group {
-                    if let saved = MusicDownloadLibrary.shared.item(for: track) { DownloadState(status: saved.status, fraction: saved.fraction) }
+                    if let saved { DownloadState(status: saved.status, fraction: saved.fraction) }
                 }
                 .frame(width: DownloadState.size * 1.2)
                 if showsFavoriteMark, store.favorites.contains(.music(track)) {
@@ -511,22 +566,32 @@ struct MusicTrackRow: View {
         .glassRow()
         // On Apple TV, a long press.
         .contextMenu {
-            FavoriteMenuButton(item: .music(track), name: track.title)
-            Button { store.music.playNext([track]) } label: { Label(L10n.text("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
-            Button { store.music.addToUpNext([track]) } label: { Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward") }
-            MusicPlaylistMenu(tracks: [track])
-            MusicArtistMenu(track: track)
-            MusicAlbumMenu(track: track)
-            MusicVideoMenuItem(track: track)
-            Divider()
-            MusicDownloadMenuItems(tracks: [track])
-            if let removeFromHistory { MusicRemoveFromHistoryButton(action: removeFromHistory) }
-            if let removeFromPlaylist {
+            if isSelected == nil {
+                FavoriteMenuButton(item: .music(track), name: track.title)
+                Button { store.music.playNext([track]) } label: { Label(L10n.text("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+                Button { store.music.addToUpNext([track]) } label: { Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward") }
+                MusicPlaylistMenu(tracks: [track])
+                MusicArtistMenu(track: track)
+                MusicAlbumMenu(track: track)
+                MusicVideoMenuItem(track: track)
                 Divider()
-                Button(role: .destructive, action: removeFromPlaylist) { Label(L10n.text("Remove from Playlist"), systemImage: "minus.circle") }
+                MusicDownloadMenuItems(tracks: [track])
+                if let removeFromHistory { MusicRemoveFromHistoryButton(action: removeFromHistory) }
+                if let removeFromPlaylist {
+                    Divider()
+                    Button(role: .destructive, action: removeFromPlaylist) { Label(L10n.text("Remove from Playlist"), systemImage: "minus.circle") }
+                }
             }
         }
-        .accessibilityLabel(Text([track.title, track.artistLine].joined(separator: ", ")))
+        .accessibilityLabel(Text([title, track.artistLine, cachedDetails].filter { !$0.isEmpty }.joined(separator: ", ")))
+        .accessibilityAddTraits(isSelected == true ? .isSelected : [])
+    }
+
+    private var rowTitle: String {
+        guard track.ids[.kugou] != nil else { return track.title }
+        let parts = track.title.components(separatedBy: " - ")
+        guard parts.count > 1, parts[0] == track.artistLine || track.artists.contains(parts[0]) else { return track.title }
+        return parts.dropFirst().joined(separator: " - ")
     }
 }
 
@@ -1004,13 +1069,24 @@ struct MusicLikedView: View {
     static var title: String { L10n.text("Liked Songs") }
     /// Narrows the list by title, artist or album (#1854); Play and Shuffle then take what shows.
     @State private var filter = ""
+    @State private var selection = MusicBatchSelection()
 
     var body: some View {
         let liked = store.favorites.musicTracks
         let tracks = filter.isEmpty ? liked : liked.filter { $0.matches(filter) }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
-                header(tracks).padding(.bottom, 20)
+                if selection.active {
+                    let ids = Set(tracks.map(\.id))
+                    let chosen = tracks.filter { selection.ids.contains($0.id) }
+                    MusicBatchActions(selection: $selection, available: ids, tracks: chosen,
+                                      deleteTitle: "Unlike Selected Songs", confirmTitle: "Unlike") {
+                        store.favorites.unlikeMusicTracks(Set(chosen.map(\.id)))
+                    }
+                    .padding(.bottom, 20)
+                } else {
+                    header(tracks).padding(.bottom, 20)
+                }
                 if liked.isEmpty {
                     EmptyResults(symbol: "heart", title: L10n.text("No Liked Songs"),
                                  message: L10n.text("Like a song from its menu, and it waits here, ready to play as one list."))
@@ -1019,14 +1095,17 @@ struct MusicLikedView: View {
                 }
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                     HStack(spacing: 10) {
-                        MusicTrackRow(track: track, showsFavoriteMark: false) {
-                            store.music.play(MusicQueue(tracks: tracks, start: index, source: Self.title))
+                        MusicTrackRow(track: track, showsFavoriteMark: false,
+                                      isSelected: selection.active ? selection.ids.contains(track.id) : nil, artistOnly: true) {
+                            if selection.active { selection.toggle(track.id) }
+                            else { store.music.play(MusicQueue(tracks: tracks, start: index, source: Self.title)) }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // The row's own menu has Unlike, which is how the remote removes it.
                         #if !os(tvOS)
-                        FavoriteHeartButton(item: .music(track), name: track.title)
-                            .fixedSize()
+                        if !selection.active {
+                            FavoriteHeartButton(item: .music(track), name: track.title).fixedSize()
+                        }
                         #endif
                     }
                 }
@@ -1043,6 +1122,9 @@ struct MusicLikedView: View {
         #elseif !os(tvOS)
         .catalogSearchable(text: $filter, prompt: L10n.text("Search Liked Songs"), endsWhenIdle: true)
         #endif
+        .onChange(of: filter) { _, _ in
+            selection.ids = []
+        }
         .screenBackdrop()
         .screenTitle(Self.title)
         #if os(macOS)
@@ -1082,6 +1164,8 @@ struct MusicLikedView: View {
             }
             .fixedSize()
             .tvFocusSection()
+            MusicSelectButton(selection: $selection).disabled(tracks.isEmpty)
+                .tvFocusSection()
         }
     }
 }
@@ -1170,26 +1254,32 @@ struct MusicRecentlyPlayedView: View {
 
     var body: some View {
         let library = store.music.library
+        let empty = library.history.isEmpty
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
                 HStack {
                     SectionHeader(title: L10n.text("Recently Played"))
                     Spacer()
-                    Button(L10n.text("Clear")) { library.clearHistory() }.controlButton()
+                    if !empty { Button(L10n.text("Clear")) { library.clearHistory() }.controlButton() }
                 }
                 .padding(.bottom, 8)
                 .tvFocusSection()
-                ForEach(library.history) { entry in
-                    if let collection = entry.collection {
-                        MusicCollectionRow(collection: collection) { library.remove(entry) }
-                    } else if let track = entry.track {
-                        MusicTrackRow(track: track, removeFromHistory: { library.remove(entry) }) { store.music.play(track) }
+                if empty {
+                    EmptyResults(symbol: "clock", title: L10n.text("No Playback History Yet"))
+                } else {
+                    ForEach(library.history) { entry in
+                        if let collection = entry.collection {
+                            MusicCollectionRow(collection: collection) { library.remove(entry) }
+                        } else if let track = entry.track {
+                            MusicTrackRow(track: track, removeFromHistory: { library.remove(entry) }) { store.music.play(track) }
+                        }
                     }
                 }
             }
             .glassRowInsets()
             .pageContainer()
         }
+        .id(empty)
         .screenBackdrop()
         .screenTitle(L10n.text("Recently Played"))
         #if os(macOS)

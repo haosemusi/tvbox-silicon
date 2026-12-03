@@ -515,6 +515,8 @@
 "Couldn’t switch playback mode" = "Couldn’t switch playback mode";
 "This playback mode is no longer available." = "This playback mode is no longer available.";
 "Audio Quality" = "Audio Quality";
+"Playback Quality" = "Playback Quality";
+"Download Quality" = "Download Quality";
 "Auto" = "Auto";
 "LIVE" = "LIVE";
 
@@ -571,6 +573,8 @@
 "Play %@" = "Play %@";
 "Cache Episodes" = "Cache Episodes";
 "Select All" = "Select All";
+"Select Songs" = "Select Songs";
+"Download Selected" = "Download Selected";
 "Deselect All" = "Deselect All";
 "Download Chapters" = "Download Chapters";
 "Select Chapters to Download" = "Select Chapters to Download";
@@ -3355,3 +3359,43 @@
 "This Plex account has no servers to browse." = "This Plex account has no servers to browse.";
 "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex." = "%@ didn't answer at any of its addresses. Make sure it's on and signed in to Plex.";
 "plex.tv didn't return a code. Try again." = "plex.tv didn't return a code. Try again.";
+
+/* Music platform accounts */
+"Kugou Music" = "Kugou Music";
+"Qishui Music" = "Qishui Music";
+"Bodian Music" = "Bodian Music";
+"Music Account" = "Music Account";
+"Music Platform Accounts" = "Music Platform Accounts";
+"Daily Recommendations" = "Daily Recommendations";
+"Personal Radio" = "Personal Radio";
+"Collected Playlists" = "Collected Playlists";
+"Unable to Load Playlists" = "Unable to Load Playlists";
+"Scan with %@" = "Scan with %@";
+"New QR Code" = "New QR Code";
+"QR Code Expired" = "QR Code Expired";
+"Confirm the sign-in in the music app." = "Confirm the sign-in in the music app.";
+"Sign in to this music platform again." = "Sign in to this music platform again.";
+"No Songs" = "No Songs";
+"Sign In with QR Code" = "Sign In with QR Code";
+"Sign In with Phone Number" = "Sign In with Phone Number";
+"Calling Code" = "Calling Code";
+"Change Phone Number" = "Change Phone Number";
+"Send Again in %lld s" = "Send Again in %lld s";
+"Enter a valid phone number and calling code." = "Enter a valid phone number and calling code.";
+"The verification code is incorrect or expired." = "The verification code is incorrect or expired.";
+"NetEase could not send a verification code." = "NetEase could not send a verification code.";
+"NetEase could not finish the phone sign-in." = "NetEase could not finish the phone sign-in.";
+"Complete verification in the music app, then try again." = "Complete verification in the music app, then try again.";
+"Choose a Kugou Account" = "Choose a Kugou Account";
+"Enter an 11-digit mainland China mobile number." = "Enter an 11-digit mainland China mobile number.";
+"Kugou could not complete phone sign-in. You can sign in with a QR code." = "Kugou could not complete phone sign-in. You can sign in with a QR code.";
+"Kugou did not sign in to the account you selected." = "Kugou did not sign in to the account you selected.";
+
+"Select Items" = "Select Items";
+"Delete Selected Playlists" = "Delete Selected Playlists";
+"Remove Selected Songs" = "Remove Selected Songs";
+"Unlike Selected Songs" = "Unlike Selected Songs";
+"Songs for You" = "Songs for You";
+"New Song Releases" = "New Song Releases";
+"Hidden Gems" = "Hidden Gems";
+"No Charts" = "No Charts";
