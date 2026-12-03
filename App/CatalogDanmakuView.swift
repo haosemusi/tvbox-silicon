@@ -160,6 +160,13 @@ import UniformTypeIdentifiers
         let settings = Preferences.load()
         preferences = settings
         synchronizingPreferences = true; automatic = settings.automatic; synchronizingPreferences = false
+        #if DEBUG
+        if QADanmaku.rate > 0 {
+            nativeComments = QADanmaku.comments(rate: QADanmaku.rate)
+            revision = UUID()
+            return
+        }
+        #endif
         guard enabled, comments.isEmpty, context != nil || nativeURL != nil else { return }
         currentResolver = nil
         let active = generation
@@ -410,10 +417,25 @@ struct CatalogDanmakuSettingsView: View {
                     } header: { Text(L10n.text("Current Danmaku")) }
                     Section {
                         if servers.count > 1 {
+                            #if os(tvOS)
+                            // A form Picker pushes its own selection list on the TV, and pushing one over
+                            // the player's controls closed the whole overlay mid-choice (#3647). A row that
+                            // steps through the servers in place, as Settings > Danmaku does, stays put.
+                            Button {
+                                searchServer = servers[((servers.firstIndex(of: searchServer) ?? 0) + 1) % servers.count]
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(L10n.text("Search On"))
+                                    Text(DanmakuService.title(for: searchServer)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .accessibilityIdentifier("danmaku.searchServer")
+                            #else
                             Picker(L10n.text("Search On"), selection: $searchServer) {
                                 ForEach(servers, id: \.self) { Text(DanmakuService.title(for: $0)).tag($0) }
                             }
                             .accessibilityIdentifier("danmaku.searchServer")
+                            #endif
                         }
                         #if os(tvOS)
                         // On tvOS the row focuses as a unit, so the field never got its own focus and the
@@ -478,6 +500,12 @@ struct CatalogDanmakuSettingsView: View {
                 }
                 // Grouped forms scroll on Mac, including a show with thousands of episodes.
                 .formStyle(.grouped)
+                #if os(tvOS)
+                // Full screen, the screen's safe area keeps the rows in from the sides. The player's Find Danmaku tab
+                // has none, so the rows ran to its edges and a focused row's plate and first letters were cut off
+                // (12-03). contentMargins shifted the rows right instead of narrowing them, and hid the headers.
+                .safeAreaPadding(.horizontal, 60)
+                #endif
                 .navigationTitle(L10n.text("Danmaku"))
                 #if !os(tvOS)
                 // The remote's Back closes it on Apple TV.

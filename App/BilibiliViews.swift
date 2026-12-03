@@ -408,7 +408,12 @@ struct BilibiliActionBar: View {
         #if os(tvOS)
         .fullScreenCover(isPresented: $showsComments) { comments }
         #else
-        .sheet(isPresented: $showsComments) { comments }
+        // Half height over the video with the room to read on, as the page's comments sheet shows
+        // them (#3149): undetented, a sheet starts where the system puts it, which varied.
+        .sheet(isPresented: $showsComments) { comments
+            .presentationDetents([.medium, .large])
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
         #endif
     }
 
@@ -988,6 +993,118 @@ struct SourceCreditsRow: View {
     }
 }
 
+// MARK: The source's home
+
+/// The Bilibili source's home as its own apps lay it out: rows of what the account follows, what is live, what it
+/// saved for later, and what is popular, above the recommendations. Each row asks the source for the first page of
+/// one of its lists once the recommendations are in, so the page never waits for them; See All opens the list.
+struct BilibiliShelves: View {
+    @Environment(Store.self) private var store
+    let client: CatalogClient
+    /// The recommendations are in: the rows may ask the source now.
+    let ready: Bool
+    /// The Bilibili login the page loaded with: signing in or out reloads the rows with the account's or without (#3858).
+    var login = ""
+    let open: (String) -> Void
+    private struct Shelf: Identifiable { let id: String; let title: String; var videos: [Video] }
+    @State private var shelves: [Shelf] = []
+    /// The login `shelves` were loaded with.
+    @State private var loadedLogin: String?
+    @State private var live: [BilibiliAPI.LiveNow] = []
+
+    var body: some View {
+        #if os(tvOS)
+        tvBody
+        #else
+        // Watch Now's and Discover's rows: a heading that opens the whole list, then landscape covers running off the
+        // screen. The rows reach into the page's margin by Discover's gutter, so their headings line up with the page.
+        VStack(alignment: .leading, spacing: 26) {
+            if !live.isEmpty {
+                WatchNowPhoneShelf(title: L10n.text("Live Now")) {
+                    ForEach(live) { room in
+                        Button { if let channel = bilibiliLiveChannel(room: room.room, host: room.host) { store.playing = channel } } label: {
+                            BilibiliVideoTile(video: Video(id: "live_\(room.room)", name: room.title, poster: room.cover,
+                                                           posterHeaders: Bilibili.imageHeaders, remarks: room.host), live: true)
+                        }
+                        .cardButton()
+                    }
+                }
+            }
+            ForEach(shelves) { item in
+                if !item.videos.isEmpty {
+                    WatchNowPhoneShelf(title: item.title, action: { open(item.id) }) {
+                        ForEach(item.videos) { video in
+                            RouteLink { CatalogDestination(video: video, client: client) } label: { BilibiliVideoTile(video: video) }
+                                .cardButton()
+                        }
+                    }
+                    .accessibilityIdentifier("bilibili.shelf." + item.id)
+                }
+            }
+            if !shelves.filter({ !$0.videos.isEmpty }).isEmpty || !live.isEmpty {
+                WatchNowPhoneHeading(title: L10n.text("Recommendations"))
+            }
+        }
+        .padding(.horizontal, -DiscoverLayout.gutter)
+        .task(id: [ready ? "ready" : "", login]) { if ready { await load() } }
+        #endif
+    }
+
+    #if os(tvOS)
+    /// Watch Now's and Discover's rows: their covers (16:9 here), captions that move with the lift, and See All waiting
+    /// to the left of the first cover. The rows reach into the page's margin by Discover's gutter, so their covers line
+    /// up with the page and See All's sliver sits inside the row, where focus can reach it.
+    private var tvBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !live.isEmpty {
+                WatchNowTVRail(title: L10n.text("Live Now")) {
+                    ForEach(live) { room in
+                        Button { if let channel = bilibiliLiveChannel(room: room.room, host: room.host) { store.playing = channel } } label: {
+                            WatchNowTVCover(title: room.title, detail: room.host, poster: room.cover, headers: Bilibili.imageHeaders,
+                                            landscape: true, badge: (L10n.text("LIVE"), BilibiliMark.pink))
+                        }
+                        .cardButton()
+                    }
+                }
+            }
+            ForEach(shelves) { item in
+                if !item.videos.isEmpty {
+                    WatchNowTVRail(title: item.title, seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.landscapeHeight) { open(item.id) }) {
+                        ForEach(item.videos) { video in
+                            RouteLink { CatalogDestination(video: video, client: client) } label: {
+                                WatchNowTVCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders, landscape: true)
+                            }
+                            .cardButton()
+                        }
+                    }
+                }
+            }
+            if !shelves.filter({ !$0.videos.isEmpty }).isEmpty || !live.isEmpty {
+                WatchNowTVHeading(title: L10n.text("Recommendations"))
+            }
+        }
+        .padding(.horizontal, -DiscoverLayout.gutter)
+        .task(id: [ready ? "ready" : "", login]) { if ready { await load() } }
+    }
+    #endif
+
+    private func load() async {
+        guard shelves.isEmpty || loadedLogin != login else { return }
+        loadedLogin = login; live = []
+        let signedIn = BilibiliAPI.signedIn
+        var wanted: [(String, String)] = []
+        if signedIn { wanted += [("my_dynamic", L10n.text("Following")), ("my_later", L10n.text("Watch Later"))] }
+        wanted += [("popular", L10n.text("Popular")), ("rank_0", L10n.text("Rankings"))]
+        shelves = wanted.map { Shelf(id: $0.0, title: $0.1, videos: []) }
+        if signedIn { live = (try? await BilibiliAPI.followedLive()) ?? [] }
+        // One after another: the source answers one request at a time, and the page's own come first.
+        for (index, item) in wanted.enumerated() {
+            guard !Task.isCancelled else { return }
+            if let page = try? await client.list(category: item.0, query: "", page: 1) { shelves[index].videos = Array(page.videos.prefix(20)) }
+        }
+    }
+}
+
 #if os(iOS)
 // MARK: iPhone's video page
 
@@ -1286,7 +1403,18 @@ struct BilibiliMacVideoPage<Play: View, Parts: View, Status: View>: View {
         .sheet(isPresented: $showsSignIn, onDismiss: {
             Task { await actions.load(bvid, listedInWatchLater: listedInWatchLater); if let mid = creator?.mid { await maker.load(mid) } }
         }) {
-            NavigationStack { BilibiliAccountView() }.discoverSheetSize(width: 520, height: 640)
+            // A Mac sheet has no swipe-to-dismiss and no close control, and the window's close button is disabled
+            // while a sheet is attached: without this, the sign-in sheet traps the app (#3628).
+            NavigationStack {
+                BilibiliAccountView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(L10n.text("Cancel")) { showsSignIn = false }
+                                .keyboardShortcut(.cancelAction)
+                        }
+                    }
+            }
+            .discoverSheetSize(width: 520, height: 640)
         }
     }
 

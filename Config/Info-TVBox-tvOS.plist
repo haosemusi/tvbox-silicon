@@ -67,7 +67,7 @@
 		<string>_yingxia._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to the local media and subscription services you configure, and find JustSee on your other devices.</string>
+	<string>Connect to the local media and subscription services you configure, find JustSee on your other devices, and receive links you send from a phone.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

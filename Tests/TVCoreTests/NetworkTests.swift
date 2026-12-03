@@ -194,6 +194,9 @@ private func client() -> HTTPClient {
     #expect(highest.playbackModes?.currentName == "480P")
     let channel = try await api.resolvePlayback(plan, choice: plan.choices[0])
     #expect(channel.url.absoluteString == "https://example.com/360.mp4")
+    // The other qualities travel with it, for the player's Quality menu (#2371).
+    #expect(channel.qualities == ["480P", "360P"])
+    #expect(channel.quality == "360P")
     let fallback = try await api.playback(Episode(id: "a", name: "Episode", address: "broken-high", flag: ""))
     #expect(fallback.url == channel.url)
     #expect(fallback.playbackModes?.currentName == "360P")

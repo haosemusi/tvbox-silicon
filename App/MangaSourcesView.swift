@@ -48,6 +48,12 @@ struct MangaSourcesView: View {
                 TVSettingsAction(title: L10n.text("Install"), busy: working, action: installAddress)
                     .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || working)
             }
+            // The reader on the TV has no menu of its own. Split Wide Pages isn't here: a TV is never a portrait screen.
+            SettingsGroup(title: L10n.text("Comic Reader"), footer: L10n.text("Crops the blank paper around each page so the picture fills the screen.")
+                           + (MangaPageUpscaling.available ? " " + L10n.text("Upscale Pages sharpens pages smaller than the screen with Anime4K or Waifu2x.") : "")) {
+                TVSettingsToggle(title: L10n.text("Trim Margins"), isOn: $store.trimsMargins)
+                TVMangaUpscalingRow()
+            }
         }
         .onAppear { store.reloadSources() }
     }
@@ -97,6 +103,8 @@ struct MangaSourcesView: View {
                         }
                         #if !os(tvOS)
                         .contextMenu {
+                            // The repository's address to share or paste elsewhere (#3501).
+                            Button(L10n.text("Copy")) { copyToPasteboard(url.absoluteString) }
                             Button(L10n.text("Remove Source List"), role: .destructive) { store.removeRepository(url) }
                         }
                         #endif
@@ -590,3 +598,15 @@ extension MangaSources {
         url == veneraRepository ? L10n.text("Venera Source List") : (url.host() ?? url.absoluteString)
     }
 }
+
+/// Text on the pasteboard: the menus that use it are not compiled for tvOS, which has no pasteboard.
+#if !os(tvOS)
+private func copyToPasteboard(_ text: String) {
+    #if os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #else
+    UIPasteboard.general.string = text
+    #endif
+}
+#endif

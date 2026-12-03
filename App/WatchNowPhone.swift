@@ -4,6 +4,7 @@ import TVCore
 #if !os(tvOS)
 /// Watch Now on iPhone and Mac.
 struct WatchNowPhonePage: View {
+    @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
 
@@ -27,10 +28,17 @@ struct WatchNowPhonePage: View {
     }
 
     @ViewBuilder private var rows: some View {
-        if sections.contains(.recommendations) {
-            RecommendationsView(config: config, showsRecommendations: sections.contains(.recommendations))
-                .pageContainer()
+        ForEach(store.watchNowRows(config, shown: sections)) { row in
+            switch row {
+            case .section:
+                RecommendationsView(config: config, showsRecommendations: true)
+                    .pageContainer().id("recommendations")
+            case .source(let site):
+                WatchNowPhoneSourceRail(site: site, config: config)
+            }
         }
+        WatchNowEditButton()
+            .pageContainer()
     }
 }
 
@@ -58,6 +66,124 @@ struct WatchNowPhoneHeading: View {
         .disabled(route == nil && action == nil)
         .padding(.horizontal, DiscoverLayout.gutter)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A section as a row of covers under its name.
+struct WatchNowPhoneShelf<Content: View>: View {
+    let title: String
+    var route: Route? = nil
+    var action: (() -> Void)? = nil
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            WatchNowPhoneHeading(title: title, route: route, action: action)
+            WatchNowPhoneRow(content: content)
+        }
+    }
+}
+
+struct WatchNowPhoneRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        DiscoverRail {
+            LazyHStack(alignment: .top, spacing: DiscoverLayout.spacing) { content() }
+                .padding(.horizontal, DiscoverLayout.gutter)
+        }
+    }
+}
+
+/// A title as Discover shows one on iPhone: the cover over two lines of caption.
+struct WatchNowPhoneCover: View {
+    static let width = DiscoverLayout.posterWidth
+    let title: String
+    let detail: String
+    let poster: URL?
+    var headers: [String: String] = [:]
+    /// A source whose covers are wider than tall (`Site.landscapeCovers`): Discover's 16:9 card.
+    var landscape = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.aspectRatio(landscape ? 16.0 / 9 : 2.0 / 3, contentMode: .fit)
+                .overlay { PosterImage(url: poster, headers: headers) }
+                .posterClip(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
+            WatchNowPhoneCaption(title: title, detail: detail)
+        }
+        .frame(width: landscape ? DiscoverLayout.landscapeWidth : Self.width)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct WatchNowPhoneCaption: View {
+    let title: String
+    let detail: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.system(size: DiscoverLayout.caption)).lineLimit(1)
+            Text(detail.isEmpty ? " " : detail).font(.system(size: DiscoverLayout.secondary, design: .rounded))
+                .foregroundStyle(.primary.opacity(0.56)).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: DiscoverLayout.captionHeight)
+    }
+}
+
+/// Placeholders for a row still loading, as tall as the covers and captions that replace them.
+struct WatchNowPhoneSkeletonRow: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: DiscoverLayout.spacing) {
+            ForEach(0..<4, id: \.self) { _ in
+                SkeletonBlock(cornerRadius: 12)
+                    .frame(width: WatchNowPhoneCover.width, height: WatchNowPhoneCover.width * 1.5)
+                    .frame(height: WatchNowPhoneCover.width * 1.5 + DiscoverLayout.captionHeight, alignment: .top)
+            }
+        }
+        .padding(.horizontal, DiscoverLayout.gutter)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.text("Loading…"))
+    }
+}
+
+/// A row of a source's category on Watch Now: its first page, kept in `WatchNowRows` as on Apple TV.
+struct WatchNowPhoneCategoryRail: View {
+    @Environment(Store.self) private var store
+    let title: String
+    let category: String
+    let client: CatalogClient
+    let seeAll: Route
+    private var isIndex: Bool { (client.site.raw["indexs"]?.int ?? 0) == 1 }
+    private var key: String { WatchNowRows.key(category: category, client: client) }
+
+    var body: some View {
+        let row = WatchNowRows.shared.rows[key]
+        Group {
+            if let row, row.videos.isEmpty {
+                // An empty or failing category leaves no row behind.
+                Color.clear.frame(height: 0)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    WatchNowPhoneHeading(title: title, route: seeAll)
+                    if let row {
+                        WatchNowPhoneRow {
+                            ForEach(row.videos.prefix(20)) { video in
+                                let cover = WatchNowPhoneCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders,
+                                                              landscape: client.site.landscapeCovers)
+                                if isIndex && !video.isFolder {
+                                    Button { store.searchVideos(video.name) } label: { cover }.tmdbCardButton()
+                                } else {
+                                    RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.tmdbCardButton()
+                                }
+                            }
+                        }
+                    } else {
+                        WatchNowPhoneSkeletonRow()
+                    }
+                }
+            }
+        }
+        .task(id: key) { WatchNowRows.shared.load(category: category, client: client) }
     }
 }
 

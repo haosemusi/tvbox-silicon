@@ -15,14 +15,14 @@ export function SoonPill({ small = false }: { small?: boolean }) {
 }
 
 /** The current Mac release on download.getmegaportal.com (R2 bucket megaportal-downloads): Apple silicon, and Intel. */
-export const MAC_DOWNLOAD = "https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-macos-arm64.dmg";
-export const MAC_INTEL_DOWNLOAD = "https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-macos-x86_64.dmg";
+export const MAC_DOWNLOAD = "https://download.getmegaportal.com/yingxia/1.8.39/Yingxia-1.8.39-macos-arm64.dmg";
+export const MAC_INTEL_DOWNLOAD = "https://download.getmegaportal.com/yingxia/1.8.39/Yingxia-1.8.39-macos-x86_64.dmg";
 
 /** iPhone/iPad and Apple TV IPAs for sideloading, next to the Mac release. */
 export const DOWNLOADS = {
   mac: MAC_DOWNLOAD,
-  ios: "https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-ios.ipa",
-  tv: "https://download.getmegaportal.com/yingxia/1.8.38/Yingxia-1.8.38-tvos.ipa",
+  ios: "https://download.getmegaportal.com/yingxia/1.8.39/Yingxia-1.8.39-ios.ipa",
+  tv: "https://download.getmegaportal.com/yingxia/1.8.39/Yingxia-1.8.39-tvos.ipa",
 } as const;
 
 /** Public TestFlight invites (external testing), the recommended install for iPhone, iPad and Apple TV.
@@ -33,7 +33,7 @@ export const TESTFLIGHT = {
 } as const;
 
 /** Yingxia Beta's places: the public beta above is full, so new testers claim one of the day's places on the page
- * (or ask the bot with /tf <email>). The accounts Worker (Services/accounts) counts them and sends the invitations;
+ * (or ask the bot with /tf <email>). The accounts Worker (the private yingxia-accounts repo) counts them and sends the invitations;
  * VITE_TF_API points a QA build at another one. */
 export const TF_API: string = import.meta.env.VITE_TF_API ?? "https://yingxia-accounts.getmegaportal.com";
 export const TF_SLOTS = `${TF_API}/v1/tf/slots`;

@@ -145,7 +145,7 @@ struct LivePlatformView: View {
                     filterRow {
                         ForEach(groups) { group in
                             Chip(title: group.name, selected: group.id == groupID) {
-                                if group.id != groupID, let first = group.areas.first { select(first, in: group) }
+                                if group.id != groupID, let first = defaultArea(in: group) { select(first, in: group) }
                             }
                         }
                     }
@@ -160,7 +160,7 @@ struct LivePlatformView: View {
     private func filterRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ChipRow {
             GlassGroup(spacing: 8) {
-                HStack(spacing: 8) { content() }
+                LazyHStack(spacing: 8) { content() }
             }.padding(.vertical, 4)
         }.tvFocusSection()
     }
@@ -225,13 +225,13 @@ struct LivePlatformView: View {
                 guard !Task.isCancelled else { return }
                 groups = listing.groups; feed = listing.feed
                 var group = groups.first
-                var chosen = group?.areas.first
+                var chosen = group.flatMap(defaultArea(in:))
                 #if DEBUG
                 // `-qaLiveArea <name>` opens that area, for screenshots.
                 if let name = UserDefaults.standard.string(forKey: "qaLiveArea"),
                    let match = groups.first(where: { $0.name == name || $0.areas.contains { $0.name == name } }) {
                     group = match
-                    chosen = match.areas.first { $0.name == name } ?? match.areas.first
+                    chosen = match.areas.first { $0.name == name } ?? defaultArea(in: match)
                 }
                 #endif
                 loader = nil
@@ -265,6 +265,10 @@ struct LivePlatformView: View {
             return
         }
         more()
+    }
+
+    private func defaultArea(in group: LiveAreaGroup) -> LiveArea? {
+        group.areas.first { ["全部", "all", "全部直播"].contains($0.name.lowercased()) } ?? group.areas.first
     }
 
     /// The next page of the selected area.

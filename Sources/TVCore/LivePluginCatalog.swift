@@ -32,33 +32,77 @@ public enum LivePluginCatalog {
 
     private static func categoryGroups(_ plugin: String) async throws -> [LiveAreaGroup] {
         let reply = try await LivePluginRuntime.shared.call(plugin, "getCategories")
-        return categoryGroups(reply)
+        return parseAreaGroups(reply)
     }
 
-    static func categoryGroups(_ reply: JSONValue) -> [LiveAreaGroup] {
-        var seen = Set<String>()
-        return (reply.array ?? reply.object?["categories"]?.array ?? []).compactMap { group in
-            guard let group = group.object else { return nil }
-            let subs = group["subList"]?.array ?? group["children"]?.array ?? []
-            if subs.isEmpty {
-                guard let area = area(group, parent: ""), seen.insert(area.id).inserted else { return nil }
-                return LiveAreaGroup(area: area)
+    static func parseAreas(_ reply: JSONValue, includesHome: Bool = false) -> [LiveArea] {
+        let groups = parseAreaGroups(reply, includesHome: includesHome)
+        return groups.flatMap { group in
+            group.areas.map { area in
+                let isAll = ["全部", "all", "全部直播"].contains(area.name.lowercased())
+                guard group.isHierarchical, group.areas.count == 1 || isAll else { return area }
+                return LiveArea(id: area.id, name: group.areas.count == 1 ? group.name : group.name + " · " + area.name)
             }
-            let parent = text(group["id"])
-            let areas = subs.compactMap { $0.object.flatMap { area($0, parent: parent) } }.filter { seen.insert($0.id).inserted }
-            guard let first = areas.first else { return nil }
-            let name = title(group)
-            return LiveAreaGroup(id: first.id, name: name.isEmpty ? first.name : name, areas: areas)
         }
     }
 
-    private static func title(_ json: [String: JSONValue]) -> String {
-        let title = text(json["title"])
-        return title.isEmpty ? text(json["name"]) : title
+    static func categoryGroups(_ reply: JSONValue) -> [LiveAreaGroup] {
+        parseAreaGroups(reply)
+    }
+
+    static func areaGroups(_ plugin: String) async throws -> [LiveAreaGroup] {
+        let hasHome = await LivePluginRuntime.shared.has(plugin, "getHomeFeed")
+        let reply = try await LivePluginRuntime.shared.call(plugin, "getCategories")
+        return parseAreaGroups(reply, includesHome: hasHome)
+    }
+
+    /// Parse parent and child categories without flattening the hierarchy.
+    static func parseAreaGroups(_ reply: JSONValue, includesHome: Bool = false) -> [LiveAreaGroup] {
+        var result: [LiveAreaGroup] = []
+        if includesHome {
+            result.append(LiveAreaGroup(id: "home", name: L10n.text("Recommended"),
+                                        areas: [LiveArea(id: homeArea, name: L10n.text("Recommended"))], isHierarchical: false))
+        }
+        var seenAreas = Set<String>()
+        var groupIndices: [String: Int] = [:]
+        for value in reply.array ?? reply.object?["categories"]?.array ?? [] {
+            guard let group = value.object else { continue }
+            let parentID = text(group["id"])
+            let title = text(group["title"]).isEmpty ? text(group["name"]) : text(group["title"])
+            let children = group["subList"]?.array ?? group["children"]?.array ?? []
+            if children.isEmpty {
+                guard let leaf = area(group, parent: ""), seenAreas.insert(leaf.id).inserted else { continue }
+                let key = "flat:" + leaf.id
+                groupIndices[key] = result.count
+                result.append(LiveAreaGroup(id: key, name: leaf.name, areas: [leaf], isHierarchical: false))
+                continue
+            }
+
+            var childAreas: [LiveArea] = []
+            for child in children {
+                guard let object = child.object, let parsed = area(object, parent: parentID),
+                      seenAreas.insert(parsed.id).inserted else { continue }
+                childAreas.append(parsed)
+            }
+            guard !childAreas.isEmpty else { continue }
+            let identity = !parentID.isEmpty ? parentID : (!title.isEmpty ? title : childAreas.map(\.id).joined(separator: ","))
+            let key = "parent:" + identity
+            if let index = groupIndices[key] {
+                let previous = result[index]
+                result[index] = LiveAreaGroup(id: key, name: previous.name,
+                                              areas: previous.areas + childAreas, isHierarchical: true)
+            } else {
+                groupIndices[key] = result.count
+                result.append(LiveAreaGroup(id: key, name: title.isEmpty ? childAreas[0].name : title,
+                                            areas: childAreas, isHierarchical: true))
+            }
+        }
+        return result
     }
 
     private static func area(_ json: [String: JSONValue], parent: String) -> LiveArea? {
-        let id = text(json["id"]), title = title(json)
+        let id = text(json["id"])
+        let title = text(json["title"]).isEmpty ? text(json["name"]) : text(json["title"])
         guard !title.isEmpty else { return nil }
         let parentID = text(json["parentId"]).isEmpty ? parent : text(json["parentId"])
         return LiveArea(id: parentID.isEmpty ? id : parentID + "\u{1F}" + id, name: title)

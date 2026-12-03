@@ -96,6 +96,11 @@ public struct DanmakuHTTP: Sendable {
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
         if let referer { request.setValue(referer, forHTTPHeaderField: "Referer") }
         if let body { request.httpMethod = "POST"; request.httpBody = body; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        // A POST carries its page's origin, as a browser's does: Tencent Video's search answers `ret 20607` without
+        // it (#3839, #3841).
+        if body != nil, let referer, let page = URL(string: referer), let scheme = page.scheme, let host = page.host() {
+            request.setValue("\(scheme)://\(host)", forHTTPHeaderField: "Origin")
+        }
         let data = try await send(request)
         guard data.count <= CatalogDanmakuParser.maximumBytes, let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw TVError.invalidConfiguration }
         return root
@@ -125,10 +130,17 @@ public struct OfficialDanmakuCatalog: Sendable {
             let year = (album["year"] as? [String: Any])?["value"] as? String ?? album["superscript"] as? String
             return context.year == nil || year == context.year
         }
-        // Repeated templates for the same album are common; remakes remain ambiguous.
+        // Repeated templates for the same album are common; remakes remain ambiguous. Only an album with episodes (or a
+        // movie's page) counts: a short clip titled exactly like the show ("狂飙", 片花) made every search ambiguous,
+        // and the show found no comments (#3839, #3841).
         var seen = Set<String>()
         let unique = matches.filter { seen.insert(String(describing: $0["qipuId"] ?? $0["pageUrl"] ?? "")).inserted }
-        guard unique.count == 1, let album = unique.first else { return nil }
+            .map { (album: $0, tracks: iqiyiTracks($0)) }.filter { !$0.tracks.isEmpty }
+        guard unique.count == 1, let match = unique.first else { return nil }
+        return DanmakuMapping(provider: "iqiyi", title: HTMLText.plain(match.album["title"] as? String ?? ""),
+            year: (match.album["year"] as? [String: Any])?["value"] as? String, tracks: match.tracks)
+    }
+    private static func iqiyiTracks(_ album: [String: Any]) -> [DanmakuTrack] {
         let tracks = (album["videos"] as? [[String: Any]] ?? []).compactMap { row -> DanmakuTrack? in
             let label = (row["number"] as? String) ?? (row["number"] as? NSNumber)?.stringValue ?? ""
             guard let number = Int(label), number > 0, let address = row["pageUrl"] as? String,
@@ -136,19 +148,20 @@ public struct OfficialDanmakuCatalog: Sendable {
             return DanmakuTrack(number: number, title: row["title"] as? String ?? label, page: page)
         }
         // Movies may have a single official page but no numbered videos.
-        let movie = (album["channel"] as? String ?? "").hasPrefix("电影,")
-        let fallback = movie ? (album["pageUrl"] as? String).flatMap(iqiyiSearchPage).map { [DanmakuTrack(number: nil, title: "正片", page: $0)] } : nil
-        return DanmakuMapping(provider: "iqiyi", title: HTMLText.plain(album["title"] as? String ?? ""),
-            year: (album["year"] as? [String: Any])?["value"] as? String, tracks: tracks.isEmpty ? fallback ?? [] : tracks)
+        guard tracks.isEmpty, (album["channel"] as? String ?? "").hasPrefix("电影,") else { return tracks }
+        return (album["pageUrl"] as? String).flatMap(iqiyiSearchPage).map { [DanmakuTrack(number: nil, title: "正片", page: $0)] } ?? []
     }
     /// iQIYI search also lists official episodes on other platforms behind its own redirect page.
     private static func iqiyiSearchPage(_ address: String) -> URL? {
-        if let page = OfficialVideoPage.validated(address) { return page }
+        OfficialVideoPage.validated(iqiyiTarget(address))
+    }
+
+    static func iqiyiTarget(_ address: String) -> String {
         guard let parts = URLComponents(string: address), parts.scheme == "https", parts.host == "www.iqiyi.com",
               parts.user == nil, parts.password == nil, parts.port == nil, parts.path == "/common/redirect.html",
               let targets = parts.queryItems?.filter({ $0.name == "url" }), targets.count == 1,
-              let target = targets[0].value else { return nil }
-        return OfficialVideoPage.validated(target)
+              let target = targets[0].value else { return address }
+        return target
     }
     public func tencent(_ context: PlaybackHistoryContext) async throws -> DanmakuMapping? {
         let endpoint = URL(string: "https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2")!

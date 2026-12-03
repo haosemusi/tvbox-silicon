@@ -4,6 +4,7 @@ import TVCore
 #if os(tvOS)
 /// Watch Now on Apple TV.
 struct WatchNowTVPage: View {
+    @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
 
@@ -30,10 +31,17 @@ struct WatchNowTVPage: View {
     }
 
     @ViewBuilder private var rows: some View {
-        if sections.contains(.recommendations) {
-            RecommendationsView(config: config, showsRecommendations: sections.contains(.recommendations))
-                .pageContainer().id("recommendations")
+        ForEach(store.watchNowRows(config, shown: sections)) { row in
+            switch row {
+            case .section:
+                RecommendationsView(config: config, showsRecommendations: true)
+                    .pageContainer().id("recommendations")
+            case .source(let site):
+                WatchNowTVSourceRail(site: site, config: config)
+            }
         }
+        WatchNowEditButton()
+            .pageContainer()
     }
 }
 
@@ -181,4 +189,78 @@ struct WatchNowTVPlateStyle: ButtonStyle {
     }
 }
 
+/// what they loaded is kept in `WatchNowRows`: scrolling back shows it at once instead of loading it again.
+struct WatchNowTVCategoryRail: View {
+    @Environment(Store.self) private var store
+    let title: String
+    let category: String
+    let client: CatalogClient
+    let seeAll: Route
+    private var isIndex: Bool { (client.site.raw["indexs"]?.int ?? 0) == 1 }
+    private var key: String { WatchNowRows.key(category: category, client: client) }
+
+    var body: some View {
+        let row = WatchNowRows.shared.rows[key]
+        Group {
+            if let row, row.videos.isEmpty {
+                // An empty or failing category leaves no row behind.
+                Color.clear.frame(height: 0)
+            } else {
+                WatchNowTVRail(title: title, seeAll: row == nil ? nil : WatchNowTVSeeAll(height: WatchNowTVCover.height, route: seeAll)) {
+                    if let row {
+                        ForEach(row.videos.prefix(20)) { video in
+                            let cover = WatchNowTVCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders)
+                            if isIndex && !video.isFolder {
+                                Button { store.searchVideos(video.name) } label: { cover }.cardButton()
+                            } else {
+                                RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.cardButton()
+                            }
+                        }
+                    } else {
+                        // As tall as the covers and captions that replace them, so nothing below moves when they come.
+                        ForEach(0..<6, id: \.self) { _ in
+                            SkeletonBlock(cornerRadius: 12).frame(width: WatchNowTVCover.width, height: WatchNowTVCover.height)
+                                .frame(height: WatchNowTVCover.height + DiscoverLayout.captionHeight, alignment: .top)
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: key) { WatchNowRows.shared.load(category: category, client: client) }
+    }
+}
+
 #endif
+
+/// Watch Now's category rows, kept for the app's life. A row older than ten minutes loads again when it comes on
+/// screen, showing the old covers until the new ones arrive; a load runs to the end even if the row scrolls away. Apple TV and iPhone share it.
+@MainActor @Observable final class WatchNowRows {
+    static let shared = WatchNowRows()
+    struct Row { var videos: [Video]; var date: Date }
+    private(set) var rows: [String: Row] = [:]
+    @ObservationIgnored private var loading: Set<String> = []
+
+    static func key(category: String, client: CatalogClient) -> String { "\(client.origin)|\(client.site.key)|\(category)" }
+
+    func load(category: String, client: CatalogClient) {
+        let key = Self.key(category: category, client: client)
+        if let row = rows[key], Date().timeIntervalSince(row.date) < 600 { return }
+        guard loading.insert(key).inserted else { return }
+        Task {
+            defer { loading.remove(key) }
+            do {
+                // Rows of one plugin source start together (Discover starts four at once), and its queue turns
+                // away calls past the few it holds: wait and ask again, or the row would be gone for ten minutes.
+                let page = try await PluginQueue.retrying { try await client.list(category: category, query: "", page: 1) }
+                var seen = Set<String>()
+                let videos = page.videos.filter { seen.insert($0.id).inserted }
+                if rows[key]?.videos != videos { rows[key] = Row(videos: videos, date: Date()) } else { rows[key]?.date = Date() }
+            } catch {
+                Diagnostics.shared.failure("catalog", "watch now row \(client.reportContext)", error)
+                // Keep covers already shown; a row that never loaded goes away.
+                if rows[key] == nil { rows[key] = Row(videos: [], date: Date()) }
+            }
+            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key { rows[oldest] = nil }
+        }
+    }
+}

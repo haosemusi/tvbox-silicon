@@ -173,10 +173,12 @@ struct PlayerEpisodesSheet: View {
         tmdb.phase == .looking || (tmdb.phase == .idle && TMDBLookup.applies(to: catalog.client.site))
     }
 
-    private func grid(_ items: [Episode], tiles showsStills: Bool, labels: [Episode.ID: String], details: [Episode.ID: String],
+    private func grid(_ items: [Episode], tiles showsStills: Bool, labels: [Episode.ID: String], details: [Episode.ID: EpisodeFileInfo.Detail],
                       current: Episode.ID?) -> some View {
         let stills = tmdb.episodes(items)
-        let titles = Dictionary(items.map { ($0.id, labels[$0.id] ?? EpisodeRow.title($0.name)) }, uniquingKeysWith: { first, _ in first })
+        let titles = Dictionary(items.map {
+            ($0.id, EpisodeLabels.displayLabel(labels[$0.id] ?? EpisodeRow.title($0.name)))
+        }, uniquingKeysWith: { first, _ in first })
         // 第1集, 01, 4K国语: small tiles. Longer titles: two-line cards. File names a card would cut short: a row
         // each, the whole name, because what tells two files of a film apart (HDR, the audio, the subtitles) is at the
         // end of the name, where a card's … was (#897).
@@ -265,8 +267,8 @@ struct EpisodePageTabs: View {
 /// An episode without TMDB's still: the page's tile (iPhone watch page), the one playing filled with the accent.
 private struct EpisodeCell: View {
     let title: String
-    /// Resolution and size from the file name (4K · 5.2G), under the title.
-    let detail: String?
+    /// Resolution and size from the file name (4K · 5.2G), or its badges, under the title.
+    let detail: EpisodeFileInfo.Detail?
     let current: Bool
     let loading: Bool
     let compact: Bool
@@ -286,7 +288,7 @@ private struct EpisodeCell: View {
                 Text(whole ? Self.breakable(title) : title).lineLimit(whole ? 4 : compact || detail != nil ? 1 : 2)
                     .multilineTextAlignment(compact ? .center : .leading)
                     .fixedSize(horizontal: false, vertical: whole)
-                if let detail { EpisodeFileDetail(text: detail) }
+                if let detail { EpisodeFileDetail(detail: detail) }
             }
         }
         .font(.subheadline.weight(current ? .semibold : .regular))

@@ -39,9 +39,9 @@ public struct PlaybackHistoryContext: Codable, Hashable, Sendable {
     public var displayName: String { Self.displayName(video: videoName, episode: episodeName) }
 
     /// "video · episode", or one of them when the other is empty or the two are the same name.
-    public static func displayName(video: String, episode: String) -> String {
+    public static func displayName(video: String, episode: String, language: String? = nil) -> String {
         let video = video.trimmingCharacters(in: .whitespacesAndNewlines)
-        let episode = episode.trimmingCharacters(in: .whitespacesAndNewlines)
+        let episode = EpisodeLabels.displayLabel(episode.trimmingCharacters(in: .whitespacesAndNewlines), language: language)
         guard !episode.isEmpty else { return video }
         guard video.lowercased() != episode.lowercased() else { return video }
         return video.isEmpty ? episode : "\(video) · \(episode)"
@@ -50,8 +50,31 @@ public struct PlaybackHistoryContext: Codable, Hashable, Sendable {
     public init(origin: URL, sourceKey: String, sourceName: String, videoID: String, videoName: String,
                 poster: URL? = nil, episodeID: String, episodeName: String, episodeFlag: String) {
         self.origin = origin; self.sourceKey = sourceKey; self.sourceName = sourceName
-        self.videoID = videoID; self.videoName = videoName; self.poster = poster
+        self.videoID = videoID; self.videoName = videoName; self.poster = poster.map(MediaServerArtwork.stripped)
         self.episodeID = episodeID; self.episodeName = episodeName; self.episodeFlag = episodeFlag
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case origin, sourceKey, sourceName, videoID, videoName, poster, episodeID, episodeName, episodeFlag, year, officialPage,
+             posterHeaders
+    }
+
+    /// As saved, except a media server's token in the poster's address (Emby's `api_key`, kept by history saved before
+    /// #3673's review): it is dropped as the entry is read, so it stays out when the history is saved and synced again.
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        origin = try saved.decode(URL.self, forKey: .origin)
+        sourceKey = try saved.decode(String.self, forKey: .sourceKey)
+        sourceName = try saved.decode(String.self, forKey: .sourceName)
+        videoID = try saved.decode(String.self, forKey: .videoID)
+        videoName = try saved.decode(String.self, forKey: .videoName)
+        poster = try saved.decodeIfPresent(URL.self, forKey: .poster).map(MediaServerArtwork.stripped)
+        episodeID = try saved.decode(String.self, forKey: .episodeID)
+        episodeName = try saved.decode(String.self, forKey: .episodeName)
+        episodeFlag = try saved.decode(String.self, forKey: .episodeFlag)
+        year = try saved.decodeIfPresent(String.self, forKey: .year)
+        officialPage = try saved.decodeIfPresent(URL.self, forKey: .officialPage)
+        posterHeaders = try saved.decodeIfPresent([String: String].self, forKey: .posterHeaders)
     }
 
     public init(origin: URL, site: Site, video: Video, episode: Episode) {
@@ -113,8 +136,12 @@ public struct PlaybackHistoryEntry: Identifiable, Codable, Hashable, Sendable {
     public let position: Double
     public let duration: Double
     public let updatedAt: Date
+    /// Marked as watched as a whole (#3833): finished, and out of Continue Watching until it is played again. Absent
+    /// when false, so entries read and write as before.
+    public var watched: Bool?
     public var id: String { context.id }
     public var completed: Bool { duration > 0 && position >= duration - 1 }
+    public var isWatched: Bool { watched == true && completed }
     public var resumePosition: Double { completed ? 0 : position }
     public var progress: Double { duration > 0 ? min(1, max(0, position / duration)) : 0 }
 
@@ -218,6 +245,11 @@ extension PlaybackHistoryEntry {
         guard Self.valid(entry) else { return }
         if let old = previous, old.context == context,
            abs(old.position - entry.position) < 0.25, old.duration == duration { return }
+        insert(entry)
+    }
+
+    /// `entry` as the newest line of its title, within the limit.
+    private func insert(_ entry: PlaybackHistoryEntry) {
         entries.removeAll { $0.id == entry.id }
         entries.insert(entry, at: 0)
         let dropped = entries.dropFirst(Self.limit)
@@ -246,9 +278,37 @@ extension PlaybackHistoryEntry {
         var seen = Set<String>()
         entries = entries.map { entry in
             guard entry.context.origin.absoluteString == old.absoluteString else { return entry }
-            return PlaybackHistoryEntry(context: entry.context.moved(to: new), position: entry.position,
-                                        duration: entry.duration, updatedAt: entry.updatedAt)
+            var moved = PlaybackHistoryEntry(context: entry.context.moved(to: new), position: entry.position,
+                                             duration: entry.duration, updatedAt: entry.updatedAt)
+            moved.watched = entry.watched
+            return moved
         }.filter { seen.insert($0.id).inserted }
+        persist(); onChange?()
+    }
+
+    /// Mark as Watched (#3833): `context`'s episode as played to its end. The title has one entry, so this episode becomes
+    /// the one it is at, and its page goes on with the next one, as after playing it through. `title` marks the whole
+    /// title watched as well, which takes it out of Continue Watching until it is played again. A known length is kept;
+    /// else one second stands for it, enough for `completed`.
+    public func markWatched(_ context: PlaybackHistoryContext, title: Bool = false, now: Date = Date()) {
+        guard incognito.remembers else { return }
+        refreshPendingEntries()
+        let previous = entries.first { $0.id == context.id }
+        let known = previous.flatMap { $0.context.episodeID == context.episodeID && $0.context.episodeFlag == context.episodeFlag ? $0.duration : nil } ?? 0
+        let length = known.isFinite && known >= 1 ? known : 1
+        var entry = PlaybackHistoryEntry(context: context, position: length, duration: length,
+                                         updatedAt: previous.map { max(now, $0.updatedAt.addingTimeInterval(0.001)) } ?? now)
+        entry.watched = title ? true : nil
+        guard Self.valid(entry) else { return }
+        insert(entry)
+    }
+
+    /// Mark as Unwatched (#3833): forgets where the title stopped, under every address it was watched at, as Remove does,
+    /// but keeps its skip times and cached content, which are about the title rather than how far it was watched.
+    public func markUnwatched(_ id: String) {
+        refreshPendingEntries()
+        guard let title = entries.first(where: { $0.id == id })?.context.titleKey else { return }
+        entries.removeAll { $0.id == id || $0.context.titleKey == title }
         persist(); onChange?()
     }
 

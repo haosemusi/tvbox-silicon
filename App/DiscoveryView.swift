@@ -9,6 +9,107 @@ private struct SearchSourceItem: Identifiable {
     var dot: Color? = nil
 }
 
+/// The funnel's menu of the sources a search asks (#3307, #3400). An open SwiftUI menu was rebuilt each time a source
+/// answered and jumped back to its top, so a source lower down could not be picked while a search ran (#3759, #3570).
+/// On iPhone and iPad it is UIKit's menu, built as it opens and left alone while it is open.
+private struct SearchScopeMenu: View, Equatable {
+    struct Source: Equatable {
+        let id: String
+        let name: String
+    }
+    let sources: [Source]
+    /// The one source asked, or nil while every source is.
+    let chosen: String?
+    let pick: (String?) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.sources == rhs.sources && lhs.chosen == rhs.chosen }
+
+    var body: some View {
+        let title = L10n.text(chosen != nil ? "Search every source" : "Search the chosen source only")
+        #if os(iOS)
+        // The pill as drawn; the UIKit button over it takes the taps.
+        Button {} label: { icon }
+            .searchAction()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .overlay { SourceMenuButton(sources: sources, chosen: chosen, pick: pick, title: title) }
+        #else
+        Menu {
+            Button { pick(nil) } label: {
+                Label {
+                    Text(L10n.text("All Sources"))
+                } icon: {
+                    if chosen == nil { Image(systemName: "checkmark") }
+                }
+            }
+            ForEach(sources, id: \.id) { source in
+                Button { pick(source.id) } label: {
+                    Label {
+                        Text(source.name)
+                    } icon: {
+                        if chosen == source.id { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+        } label: { icon }
+        .searchAction()
+        .accessibilityLabel(title).help(title)
+        .accessibilityIdentifier("search.restrict")
+        #endif
+    }
+
+    private var icon: some View {
+        Image(systemName: chosen != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            .font(.footnote.weight(.semibold))
+            .frame(minWidth: 16)
+    }
+}
+
+#if os(iOS)
+/// `SearchScopeMenu`'s button: its menu's items are made each time it opens, from the latest sources, and updates to
+/// the page never touch an open menu.
+private struct SourceMenuButton: UIViewRepresentable {
+    let sources: [SearchScopeMenu.Source]
+    let chosen: String?
+    let pick: (String?) -> Void
+    let title: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = true
+        let coordinator = context.coordinator
+        button.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak coordinator] done in
+            MainActor.assumeIsolated { done(coordinator?.items() ?? []) }
+        }])
+        button.accessibilityIdentifier = "search.restrict"
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        context.coordinator.sources = sources
+        context.coordinator.chosen = chosen
+        context.coordinator.pick = pick
+        button.accessibilityLabel = title
+    }
+
+    @MainActor final class Coordinator {
+        var sources: [SearchScopeMenu.Source] = []
+        var chosen: String?
+        var pick: (String?) -> Void = { _ in }
+
+        func items() -> [UIMenuElement] {
+            let pick = pick
+            let all = UIAction(title: L10n.text("All Sources"), state: chosen == nil ? .on : .off) { _ in pick(nil) }
+            return [all] + sources.map { source in
+                UIAction(title: source.name, state: chosen == source.id ? .on : .off) { _ in pick(source.id) }
+            }
+        }
+    }
+}
+#endif
+
 struct SearchPoster: Identifiable {
     let site: Site
     let video: Video
@@ -52,6 +153,13 @@ struct GlobalSearchView: View {
     /// The cards last built, and what they were built from: the summary, the chips and the grid all read them, and
     /// grouping every result once per redraw is plenty (#910).
     @State private var cardCache = SearchCardCache()
+    /// The results' cover shape (#3622): wide covers (one source's, or most results') make the grid landscape.
+    @State private var covers = CoverShapes()
+    private var coverKey: String { [model.keyword, model.selectedSource ?? "*"].joined(separator: "\u{1}") }
+    private var resultShape: Double {
+        let chosen = model.selectedSource.flatMap { id in model.matches.first { $0.id == id }?.site.coverRatio }
+        return chosen ?? covers.sampled ?? CoverShape.poster
+    }
     #if !os(tvOS)
     /// Results as rows of a small cover beside the whole title, instead of the poster grid: long or similar titles
     /// are cut to one line under a poster (#426).
@@ -62,6 +170,8 @@ struct GlobalSearchView: View {
     /// Titles iQiyi suggests for the draft, and 360kan's chart for an empty field (`SearchSuggestions`).
     @State private var suggested: [String] = []
     @State private var trending: [String] = []
+    /// The viewer turned the chart off (#3556). Per profile, like the searches themselves.
+    @AppStorage("discover.search.trending.off", store: Profiles.shared.currentDefaults) private var trendingOff = false
     #if os(tvOS)
     /// The keyboard's own screen, opened from the search field.
     @State private var entering = false
@@ -119,20 +229,27 @@ struct GlobalSearchView: View {
         return (Array(cards.dropLast(hidden)), listing.others + hidden)
     }
 
-    /// Built-in sources can be selected while their first search is still in flight. One the viewer
-    /// hid, or one paused for failing, isn't asked and gets no chip.
+    /// Every source a search can ask, read from the subscription itself: the scope chips and menu are all
+    /// there before any answer comes in, so a scope is chosen first instead of chasing a row that grew as
+    /// sources answered and was empty again on re-entering the page (#3527). A source's count fills in once
+    /// it answers. One the viewer hid is never searched; one paused for failing gets no chip, as the search
+    /// itself skips it.
     private var sourceItems: [SearchSourceItem] {
-        let builtins = (store.subscription?.sites ?? []).filter(\.isBuiltIn).filter { site in
-            model.total > 0 && (model.results.contains { $0.site.key == site.key } ||
-                (model.busy && model.asking.contains(site.key)))
-        }.map { site in
-            SearchSourceItem(id: site.key, name: site.name,
-                             count: model.results.contains { $0.site.key == site.key } ? uniqueVideos(model.videos(for: site.key)).count : nil)
+        let all = SearchSourceItem(id: "", name: L10n.text("All Sources"), count: model.videoCount)
+        guard let config = store.subscription else { return [all] }
+        let sites = SearchModel.eligible(config.sites, jarURL: config.spiderURL) {
+            store.hiddenSources.contains($0, origin: config.origin)
+        }.filter { !SourceHealth.shared.paused($0, origin: config.origin, now: Date()) }
+        let answered = Set(model.results.map(\.id))
+        // The viewer's own order, while it is on: the search asks sources in it, so the chips show it too (#3565).
+        // Otherwise built-in sources first, as the search asks them; the rest in the subscription's own order.
+        let ordered = store.sourceOrder.enabled ? store.sourceOrder.arrange(sites, origin: config.origin)
+            : sites.filter(\.isBuiltIn) + sites.filter { !$0.isBuiltIn }
+        return [all] + ordered.map { site in
+            SearchSourceItem(id: site.id, name: site.name,
+                             count: answered.contains(site.id) ? uniqueVideos(model.videos(for: site.id)).count : nil,
+                             dot: store.health(of: site).warning)
         }
-        return [.init(id: "", name: L10n.text("All Sources"), count: model.videoCount)]
-            + builtins
-            + model.matches.filter { !$0.site.isBuiltIn }.map { .init(id: $0.id, name: $0.site.name, count: uniqueVideos(model.videos(for: $0.id)).count,
-                                                                       dot: store.health(of: $0.site).warning) }
     }
 
     var body: some View {
@@ -156,16 +273,36 @@ struct GlobalSearchView: View {
         #else
         searchResults
             .scrollPosition(id: $model.scrollID)
+            // Switching sources used to keep the old scroll offset: `select` clears `scrollID`, which scrolls
+            // nowhere, so a source with one result showed a blank page after a source with many (#3561).
+            .onChange(of: model.selectedSource) { _, _ in model.scrollID = displayed.cards.first?.id }
             // A hard edge: the summary, the activity and the source chips are a tall bar, and results showed through it.
             .topBar(hardEdge: true) { if let config = store.subscription, showsHeader { searchHeader(config) } }
             .screenBackdrop()
             .screenTitle(L10n.text("Global Search"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // A tab's root page has no system back button, so search opened in place from another tab
+            // showed no way back but the tab bar and a hidden edge swipe (#3349). The edge swipe's return
+            // (#3242) already exists and is accepted — this only makes it visible, as a chevron with the
+            // tab it returns to. Hidden when search was opened from its own tab.
+            .toolbar {
+                if let back = swipeBackTo {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { store.section = back } label: {
+                            Label(back.title, systemImage: "chevron.left")
+                        }
+                        .accessibilityIdentifier("search.back")
+                    }
+                }
+            }
             #endif
             // The system search field, as on Sources and Live TV: under the title on iPhone and iPad, in the toolbar on
             // the Mac. Only Return or the keyboard's Search key searches; clearing the field goes back to the recent searches.
             .catalogSearchable(text: $model.draft, prompt: L10n.text("Search videos"))
+            #if os(macOS)
+            .searchBackButton(!model.keyword.isEmpty) { model.draft = ""; model.reset() }
+            #endif
             .searchFieldFocused($inputFocused)
             .onSearchSubmit { if let config = store.subscription { submit(config) } }
             .onChange(of: model.draft) { _, draft in if draft.isEmpty && !model.keyword.isEmpty { model.reset() } }
@@ -182,7 +319,7 @@ struct GlobalSearchView: View {
                 if model.keyword.isEmpty { inputFocused = true }
                 #endif
                 #if os(iOS)
-                if isTabRoot { swipeBackTo = store.sectionBeforeSearch }
+                if isTabRoot && store.section != .more { swipeBackTo = store.sectionBeforeSearch }
                 #endif
                 if let config = store.subscription { model.resumeSuspended(config: config) }
             }
@@ -270,10 +407,11 @@ struct GlobalSearchView: View {
                                 emptyResults(config)
                             }
                         } else {
-                            LazyVGrid(columns: listed ? Self.rowColumns : Layout.posterColumns,
+                            LazyVGrid(columns: listed ? Self.rowColumns : Layout.coverColumns(resultShape),
                                       spacing: listed ? Layout.gridSpacing : Layout.gridRowSpacing) {
                                 resultLinks(display.cards, config)
                             }.scrollTargetLayout()
+                            .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
                             // A single row of results leaves nothing under the right of the rows above; as a section the
                             // remote still moves Down onto it (#481).
                             .tvFocusSection()
@@ -618,40 +756,16 @@ struct GlobalSearchView: View {
         // #3400: a funnel that was disabled until a chip was picked looked broken and gave no hint how to filter.
         // Make it a menu that picks the source itself: choose one to ask only that source, or All Sources to ask
         // everyone again. The chip strip stays as the quick filter over the results already on the page.
-        let restrictTitle = L10n.text(restrictsToSource ? "Search every source" : "Search the chosen source only")
-        Menu {
-            Button {
-                model.select(nil)
-                restrictsToSource = false
-                submit(config)
-            } label: {
-                Label {
-                    Text(L10n.text("All Sources"))
-                } icon: {
-                    if !restrictsToSource || model.selectedSource == nil { Image(systemName: "checkmark") }
-                }
-            }
-            ForEach(sourceItems.filter { !$0.id.isEmpty }) { item in
-                Button {
-                    model.select(item.id)
-                    restrictsToSource = true
-                    submit(config)
-                } label: {
-                    Label {
-                        Text(item.name)
-                    } icon: {
-                        if restrictsToSource && model.selectedSource == item.id { Image(systemName: "checkmark") }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: restrictsToSource && model.selectedSource != nil ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                .font(.footnote.weight(.semibold))
-                .frame(minWidth: 16)
+        // Its own view, redrawn only when its list or its tick changes (#3759, #3570).
+        SearchScopeMenu(sources: sourceItems.filter { !$0.id.isEmpty }.map { .init(id: $0.id, name: $0.name) },
+                        chosen: restrictsToSource ? model.selectedSource : nil) { id in
+            model.select(id)
+            restrictsToSource = id != nil
+            // A running search of the same words went on asking every source: the choice only filtered it.
+            if model.busy { model.stop() }
+            submit(config)
         }
-        .searchAction()
-        .accessibilityLabel(restrictTitle).help(restrictTitle)
-        .accessibilityIdentifier("search.restrict")
+        .equatable()
         if model.busy {
             Button { model.stop() } label: { searchActionLabel(L10n.text("Stop"), symbol: "stop.fill") }.searchAction()
             let title = L10n.text(showsActivity ? "Hide Details" : "Show Details")
@@ -740,7 +854,9 @@ struct GlobalSearchView: View {
 
     private func searchPoster(_ card: SearchCard) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            PosterCard(name: card.title, poster: card.cover.poster, headers: card.cover.posterHeaders, remarks: card.best.video.remarks)
+            let key = coverKey, listed = displayed.cards.count, covers = covers
+            PosterCard(name: card.title, poster: card.cover.poster, headers: card.cover.posterHeaders, remarks: card.best.video.remarks,
+                       shape: resultShape) { aspect in covers.add(aspect, id: card.id, listed: listed, key: key) }
             Text(card.caption).font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
         }
     }
@@ -780,11 +896,24 @@ struct GlobalSearchView: View {
                     }
                     queryList(history.map { ($0, "clock.arrow.circlepath") }, removable: true)
                 }
-                // What people are watching now (#1110), under the viewer's own searches.
-                if !trending.isEmpty {
-                    Text(L10n.text("Trending Searches")).font(.title3.weight(.bold))
-                        .frame(minHeight: 44).padding(.top, history.isEmpty ? 0 : 16)
+                // What people are watching now (#1110), under the viewer's own searches. The viewer can turn it
+                // off here and ask for it back in the same place (#3556).
+                if !trendingOff, !trending.isEmpty {
+                    HStack {
+                        Text(L10n.text("Trending Searches")).font(.title3.weight(.bold))
+                        Spacer()
+                        Button { trendingOff = true } label: { Image(systemName: "eye.slash") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).frame(minHeight: 44).padding(.leading, 12)
+                            .accessibilityLabel(L10n.text("Hide Trending Searches"))
+                    }
+                    .padding(.top, history.isEmpty ? 0 : 16)
                     queryList(trending.enumerated().map { (index, title) in (title, "\(index + 1).circle") }, removable: false)
+                }
+                if trendingOff {
+                    Button { trendingOff = false } label: { Label(L10n.text("Show Trending Searches"), systemImage: "eye") }
+                        .buttonStyle(.plain).font(.subheadline).foregroundStyle(.secondary).frame(minHeight: 44)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, history.isEmpty ? 0 : 16)
                 }
             }
             #endif
@@ -915,7 +1044,7 @@ struct GlobalSearchView: View {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else {
             suggested = []
-            if trending.isEmpty { trending = await SearchSuggestions.trending() }
+            if trending.isEmpty, !trendingOff { trending = await SearchSuggestions.trending() }
             return
         }
         try? await Task.sleep(for: .milliseconds(250))
@@ -1255,6 +1384,7 @@ struct RecommendationsView: View {
     @FocusState private var focusedTab: Tab?
     #endif
     private var watchNow: WatchNowState { store.watchNow }
+    @State private var covers = CoverShapes()
     private var model: RecommendationModel { store.recommendationModel }
     private var sites: [Site] { showsRecommendations ? store.recommendationSites(config) : [] }
     /// Until the user picks a source, default to the first in strategy order, so opening the app
@@ -1451,18 +1581,19 @@ struct RecommendationsView: View {
                     if case .detail(let video) = item.destination { return video.id }
                     return nil
                 }
-                SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID) { landscape in
+                let shape = loadedSite.coverRatio ?? covers.sampled ?? CoverShape.poster
+                SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID, shape: shape) { landscape in
                     ForEach(model.items) { item in
+                        let cover = PosterCard(recommendation: item, remarks: posterRemarks(item.remarks), shape: shape, measured: measure(item.id, listed: model.items.count))
                         switch item.destination {
                         case .search(let keyword):
-                            Button { store.searchVideos(keyword) } label: {
-                                PosterCard(recommendation: item, remarks: posterRemarks(item.remarks))
-                            }.cardButton()
+                            Button { store.searchVideos(keyword) } label: { cover }.cardButton()
                         case .detail(let video):
-                            CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks))
+                            CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks), shape: shape, measured: measure(item.id, listed: model.items.count))
                         }
                     }
                 }
+                .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .tvFocusSection()
             }
@@ -1520,6 +1651,7 @@ struct RecommendationsView: View {
     /// A long press on the source name opens actions for the current recommendation source.
     @ViewBuilder private func sourceActions(_ candidate: Site) -> some View {
         HideSourceButton(site: candidate, origin: config.origin)
+        WatchNowRowButton(site: candidate, origin: config.origin)
         Button { openSite(candidate) } label: { Label(L10n.text("Search This Source"), systemImage: "magnifyingglass") }
             .accessibilityIdentifier("source.search." + candidate.key)
         Button { store.section = .sites } label: { Label(L10n.text("Manage Sources"), systemImage: AppSection.sites.icon) }
@@ -1613,6 +1745,18 @@ struct RecommendationsView: View {
         watchNow.filters = nil
     }
 
+    /// The shown list, for `covers` (#3622): the source's picks or one of its categories.
+    private var coverKey: String { [config.origin.absoluteString, site?.key ?? "", category?.id ?? ""].joined(separator: "\u{1}") }
+    /// A category's cover shape: what the source gives it, its answer or itself, else what its first covers showed.
+    private func categoryShape(_ loadedSite: Site, category: String, browser: CatalogBrowser) -> Double {
+        let given = model.categories.first { $0.id == category }?.coverRatio
+        return given ?? browser.coverRatio ?? loadedSite.coverRatio ?? covers.sampled ?? CoverShape.poster
+    }
+    private func measure(_ id: String, listed: Int) -> (Double) -> Void {
+        let key = coverKey, covers = covers
+        return { aspect in covers.add(aspect, id: id, listed: listed, key: key) }
+    }
+
     private func selectCategory(_ id: String) {
         showsFilters = false
         let tab = Tab.category(id)
@@ -1640,12 +1784,14 @@ struct RecommendationsView: View {
         } else if let browser, browser.loaded, browser.videos.isEmpty {
             EmptyResults(symbol: "film", title: L10n.text("No Videos"), message: L10n.text("Try selecting a category or searching."))
         } else if let browser, !browser.videos.isEmpty {
-            if isIndex {
+            if isIndex && browser.videos.contains(where: { !$0.isFolder }) {
                 Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
             }
-            SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id) { landscape in
+            let shape = categoryShape(loadedSite, category: category, browser: browser)
+            SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id, shape: shape) { landscape in
                 ForEach(browser.videos) { video in
                     CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks),
+                                     shape: shape, measured: measure(video.id, listed: browser.videos.count),
                                      listedInWatchLater: loadedSite.isBilibili && category == BilibiliAPI.watchLaterCategory)
                         .onAppear {
                             // The last cover appends the next page. A failed page waits for the footer's Retry.
@@ -1656,6 +1802,7 @@ struct RecommendationsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .opacity(browser.busy ? 0.55 : 1)
+            .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
             .tvFocusSection()
             // A focus section, so moving down from a cover in any column reaches Load More or Try Again.
             Group {
