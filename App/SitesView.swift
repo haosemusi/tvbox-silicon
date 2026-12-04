@@ -967,7 +967,7 @@ struct RecommendationSourcePicker: View {
                 dismiss()
             }
         } label: {
-            SiteCard(site: site, chosen: checked, compact: twoColumns, selecting: selecting)
+            SiteCard(site: site, chosen: checked, compact: twoColumns, selecting: selecting, scrollsName: true)
         }
         .tileButton()
         .accessibilityAddTraits(checked ? .isSelected : [])
@@ -1362,6 +1362,7 @@ struct SiteCard: View {
     var inList = false
     var compact = false
     var selecting = false
+    var scrollsName = false
     #if os(tvOS)
     private var focused: Bool { isFocused }
     private var icon: CGFloat { compact ? 64 : 88 }
@@ -1394,8 +1395,15 @@ struct SiteCard: View {
                 }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(label.parts[0]).font(compact ? .subheadline.weight(.semibold) : .headline).lineLimit(1)
-                        .foregroundStyle(focused ? Color.black : runs ? Color.primary : Color.secondary)
+                    Group {
+                        if scrollsName {
+                            RecommendationSourceName(name: label.parts[0])
+                        } else {
+                            Text(label.parts[0]).lineLimit(1)
+                        }
+                    }
+                    .font(compact ? .subheadline.weight(.semibold) : .headline)
+                    .foregroundStyle(focused ? Color.black : runs ? Color.primary : Color.secondary)
                     if runs { SourceHealthDot(status: store.health(of: site)) }
                     if dimmed { Text(L10n.text("Hidden")).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
@@ -1425,6 +1433,61 @@ struct SiteCard: View {
 
     /// Which engine runs a source is an implementation detail; only built-in sources say so.
     private var engine: String? { site.isBuiltIn ? L10n.text("Recommended") : nil }
+}
+
+private struct RecommendationSourceName: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var nameWidth: CGFloat = 0
+    let name: String
+
+    private var title: Text {
+        Text(verbatim: name.split(whereSeparator: \.isNewline).joined(separator: " "))
+    }
+    private var singleLine: some View { title.lineLimit(1).fixedSize() }
+
+    var body: some View {
+        if reduceMotion {
+            title.fixedSize(horizontal: false, vertical: true)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                singleLine
+                // Reserve one line of height and let the overlay use only the space beside the icon and badges.
+                title.lineLimit(1).hidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay {
+                        GeometryReader { viewport in
+                            scrollingTitle(distance: max(0, nameWidth - viewport.size.width))
+                                .frame(width: viewport.size.width, alignment: .leading)
+                        }
+                    }
+                    .clipped()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+        }
+    }
+
+    private func scrollingTitle(distance: CGFloat) -> some View {
+        Group {
+            if distance > 0 {
+                let duration = Double(distance) / 18
+                singleLine.keyframeAnimator(initialValue: CGFloat.zero, repeating: true) { view, offset in
+                    view.offset(x: offset)
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        LinearKeyframe(0, duration: 1.5)
+                        LinearKeyframe(-distance, duration: duration)
+                        LinearKeyframe(-distance, duration: 1.5)
+                        LinearKeyframe(0, duration: duration)
+                    }
+                }
+                .id(distance)
+            } else {
+                singleLine
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { nameWidth = $0 }
+    }
 }
 
 /// A launcher tile's own surface (source cards, live playlists).
