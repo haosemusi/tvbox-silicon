@@ -40,7 +40,7 @@ struct WatchNowTVPage: View {
                 WatchNowTVSourceRail(site: site, config: config)
             }
         }
-        WatchNowEditButton()
+        WatchNowEditButton().focusSection()
             .pageContainer()
     }
 }

@@ -30,9 +30,6 @@ struct AccountView: View {
         page {
             if let account = accounts.account {
                 cardSection(account)
-                #if !os(tvOS)
-                avatarSection
-                #endif
                 messages
                 if accounts.proAvailable, !accounts.isLifetime { redeemSection(account) }
                 #if !os(tvOS)
@@ -117,7 +114,8 @@ struct AccountView: View {
         }
         #else
         SettingsPage(title: L10n.text("Account"), symbol: "person.crop.circle",
-                     subtitle: accounts.account?.displayName ?? L10n.text("Sign in to count your feedback"), content: content)
+                     subtitle: accounts.account?.displayName ?? L10n.text("Sign in to count your feedback"),
+                     glassCards: true, content: content)
         #endif
     }
 
@@ -127,35 +125,6 @@ struct AccountView: View {
     }
 
     #if !os(tvOS)
-    /// The viewer's own picture on the Settings row (#4038), with the ways to set it and take it away.
-    private var avatarSection: some View {
-        SettingsGroup {
-            HStack(spacing: 12) {
-                if let avatar {
-                    Image(decorative: avatar, scale: 1).resizable().scaledToFill()
-                        .frame(width: 44, height: 44).clipShape(Circle())
-                        .accessibilityHidden(true)
-                } else {
-                    Image(systemName: "person.crop.circle").resizable().scaledToFit()
-                        .foregroundStyle(.secondary).frame(width: 44, height: 44)
-                        .accessibilityHidden(true)
-                }
-                Spacer(minLength: 0)
-                Button { choosingPhoto = true } label: {
-                    Text(L10n.text(ProfileAvatar.exists(profileID: Profiles.shared.current.id) ? "Change Image…" : "Choose Image…"))
-                }.settingsButton()
-                if avatar != nil {
-                    Button(role: .destructive) {
-                        ProfileAvatar.remove(profileID: Profiles.shared.current.id)
-                        avatar = nil
-                    } label: { Image(systemName: "trash") }
-                        .accessibilityLabel(L10n.text("Remove"))
-                }
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
     private func setAvatar(_ data: Data?) {
         guard let data, let jpeg = ProfileAvatar.prepare(data) else { return }
         let id = Profiles.shared.current.id
@@ -279,7 +248,28 @@ struct AccountView: View {
         return MemberCard(name: account.displayName, providers: account.identities.map(\.provider),
                           points: account.points?.total ?? account.feedback.points, tier: tier,
                           memberSince: account.identities.map(\.created).min().map { Date(timeIntervalSince1970: $0) },
-                          avatarURL: account.telegramAvatar)
+                          avatarURL: account.telegramAvatar, customAvatar: customAvatar, avatarActions: avatarActions)
+    }
+
+    /// Long-pressing the card's picture sets the viewer's own (#4038); not on Apple TV, which has no photos to pick.
+    private var avatarActions: MemberCard.AvatarActions? {
+        #if os(tvOS)
+        nil
+        #else
+        MemberCard.AvatarActions(choose: { choosingPhoto = true },
+                                 remove: avatar == nil ? nil : {
+                                     ProfileAvatar.remove(profileID: Profiles.shared.current.id)
+                                     avatar = nil
+                                 })
+        #endif
+    }
+
+    private var customAvatar: CGImage? {
+        #if os(tvOS)
+        nil
+        #else
+        avatar
+        #endif
     }
 
     @ViewBuilder private func cardSection(_ account: Account) -> some View {
@@ -507,16 +497,18 @@ struct AccountView: View {
         if !account.feedback.issues.isEmpty {
             // One summary row: the list of messages opens on its own page, so a member with many
             // feedback items doesn't scroll past the whole list to reach the rest of the account (#2419).
-            SettingsLinkRow(symbol: "paperplane.fill", title: L10n.text("Your Feedback"),
-                            subtitle: L10n.text("%lld sent · %lld adopted", account.feedback.sent, account.feedback.used)) {
-                feedbackPage(account.feedback)
+            SettingsGroup {
+                SettingsLinkRow(symbol: "paperplane.fill", title: L10n.text("Your Feedback"),
+                                subtitle: L10n.text("%lld sent · %lld adopted", account.feedback.sent, account.feedback.used)) {
+                    feedbackPage(account.feedback)
+                }
             }
         }
     }
 
     private func feedbackPage(_ feedback: Account.Feedback) -> some View {
         SettingsPage(title: L10n.text("Your Feedback"), symbol: "paperplane.fill",
-                     subtitle: L10n.text("%lld sent · %lld adopted", feedback.sent, feedback.used)) {
+                     subtitle: L10n.text("%lld sent · %lld adopted", feedback.sent, feedback.used), glassCards: true) {
             SettingsGroup {
                 ForEach(feedback.issues) { issue in
                     issueRow(issue)
@@ -772,11 +764,19 @@ struct AccountHeaderRow: View {
         }
         .accessibilityIdentifier("settings.account")
         .task {
-            let id = Profiles.shared.current.id
-            customAvatar = await Task.detached(priority: .userInitiated) { ProfileAvatar.load(profileID: id) }.value
+            await loadCustomAvatar()
             await accounts.refresh()
         }
+        // Set or taken away on the Account page (a long press on the card's picture).
+        .onReceive(NotificationCenter.default.publisher(for: ProfileAvatar.changed)) { _ in
+            Task { await loadCustomAvatar() }
+        }
         .task { await accounts.checkAppTransaction() }
+    }
+
+    private func loadCustomAvatar() async {
+        let id = Profiles.shared.current.id
+        customAvatar = await Task.detached(priority: .userInitiated) { ProfileAvatar.load(profileID: id) }.value
     }
 
     /// The viewer's own picture when they set one (#4038); else the signed-in person's Telegram picture or

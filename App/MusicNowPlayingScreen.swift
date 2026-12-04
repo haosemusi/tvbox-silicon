@@ -12,50 +12,46 @@ import TVCore
 struct MusicNowPlayingScreen: View {
     enum Panel: Hashable { case lyrics, queue }
     @Environment(Store.self) private var store
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var panel: Panel?
     @State private var tint = Color(white: 0.24)
     @State private var showsChannels = false
     @State private var showsSongInfo = false
     @State private var showsSkip = false
     @State private var showsLyricsPicker = false
+    /// The lyrics' timing over the lines, from the menu; it hides itself again.
+    @State private var showsTiming = false
     /// The song's music video, once found (#3715).
     @State private var video: MusicVideo?
     @Namespace private var cover
 
     var body: some View {
         let music = store.music
-        VStack(spacing: 0) {
-            if let panel {
-                header(music, compact: true)
-                Group {
-                    switch panel {
-                    case .lyrics:
-                        // Timing and other lyrics right under the lines, where a wrong or late line is seen (#3995).
-                        MusicNowPlayingLyrics()
-                            .overlay(alignment: .bottomTrailing) {
-                                MusicLyricsTools(music: music) { showsLyricsPicker = true }
-                                    .padding(.bottom, 2)
-                            }
-                    case .queue: MusicUpNext()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+        Group {
+            if sideways {
+                landscape(music)
             } else {
-                Spacer(minLength: 12)
-                Color.clear.aspectRatio(1, contentMode: .fit)
-                    .matchedGeometryEffect(id: "cover", in: cover)
-                Spacer(minLength: 12)
-                header(music, compact: false)
+                VStack(spacing: 0) {
+                    if let panel {
+                        header(music, compact: true)
+                        panelView(panel, music)
+                    } else {
+                        Spacer(minLength: 12)
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                            .matchedGeometryEffect(id: "cover", in: cover)
+                        Spacer(minLength: 12)
+                        header(music, compact: false)
+                    }
+                    controls(music)
+                }
             }
-            MusicScrubber().padding(.top, 16)
-            playbackStatus(music)
-            transport(music)
-            MusicVolumeSlider().padding(.top, 4)
-            bottomBar
         }
         .overlay { artwork(music) }
-        .padding(.horizontal, 28).padding(.top, 30).padding(.bottom, 6)
+        // The full-screen close button sits in the top overlay (8pt + 40pt). A sideways cover, or the small cover
+        // beside the title with a panel open, starts at the very top of the content, so both must clear that row:
+        // otherwise the button lands on the artwork (#4532). The upright large cover has a spacer above it and the
+        // sheet form has no such button.
+        .padding(.horizontal, 28).padding(.top, Self.coversScreen && (sideways || panel != nil) ? 56 : 30).padding(.bottom, 6)
         .foregroundStyle(.white)
         .tint(.white)
         .overlay(alignment: .top) {
@@ -100,21 +96,103 @@ struct MusicNowPlayingScreen: View {
         .musicVideoLookup(music.track, into: $video)
         #if DEBUG
         .onAppear {
+            // `-qaNowPlayingLandscape 1` turns the simulator's iPhone sideways, for the two-column layout (#4228).
+            if UserDefaults.standard.bool(forKey: "qaNowPlayingLandscape") {
+                Task { try? await Task.sleep(for: .seconds(1)); PlayerOrientation.set(landscape: true) }
+            }
             switch UserDefaults.standard.string(forKey: "qaNowPlaying") {
             case "lyrics": panel = .lyrics
             // `-qaNowPlaying choose-lyrics` opens Choose Lyrics over the lyrics (#3995).
             case "choose-lyrics":
                 panel = .lyrics
                 Task { try? await Task.sleep(for: .seconds(2)); showsLyricsPicker = true }
+            // `-qaNowPlaying lyrics-timing` opens the timing as the menu does; it shows once timed lyrics are there
+            // (with `-qaLyricsPick <n>`, after picking that entry in Choose Lyrics).
+            case "lyrics-timing":
+                panel = .lyrics
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    if UserDefaults.standard.integer(forKey: "qaLyricsPick") > 0 { showsLyricsPicker = true }
+                    withAnimation(.smooth) { showsTiming = true }
+                }
             case "queue": panel = .queue
             default: break
             }
         }
         #endif
+        .onChange(of: panel) { _, _ in showsTiming = false }
         .sheet(isPresented: $showsChannels) { MusicChannelsView() }
         .sheet(isPresented: $showsSongInfo) { MusicSongInfoView() }
         .sheet(isPresented: $showsLyricsPicker) { MusicLyricsPicker() }
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: music, book: true).preferredColorScheme(.dark) }
+    }
+
+    /// An iPhone turned sideways: in its few hundred points of height the portrait stack's controls alone left the
+    /// square cover a dot (#4228).
+    private var sideways: Bool { verticalSizeClass == .compact }
+
+    /// Sideways, two columns: the cover on the left at the full height, the title and controls on the right. Lyrics
+    /// and Up Next take the right column instead, with the title (and the small cover) above the controls on the left.
+    private func landscape(_ music: MusicPlaybackSession) -> some View {
+        HStack(spacing: 28) {
+            if let panel {
+                VStack(spacing: 0) {
+                    header(music, compact: true)
+                    Spacer(minLength: 0)
+                    controls(music)
+                }
+                .frame(maxWidth: .infinity)
+                panelView(panel, music)
+            } else {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .matchedGeometryEffect(id: "cover", in: cover)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    header(music, compact: false)
+                    controls(music)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    /// Lyrics or Up Next, in the cover's place: under the title upright, the right-hand column sideways.
+    private func panelView(_ panel: Panel, _ music: MusicPlaybackSession) -> some View {
+        Group {
+            switch panel {
+            case .lyrics:
+                // The timing over the lines only when asked for in the menu (#3995): a tap on the lines or a
+                // scroll puts it away.
+                MusicNowPlayingLyrics()
+                    .simultaneousGesture(TapGesture().onEnded { hideTiming() })
+                    .onUserScroll { hideTiming() }
+                    .overlay(alignment: .bottom) {
+                        if showsTiming, music.lyrics?.synced == true {
+                            MusicLyricsTimingBar(music: music, isPresented: $showsTiming)
+                                .padding(.bottom, 4)
+                                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+                        }
+                    }
+            case .queue: MusicUpNext()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+    }
+
+    /// The scrubber, the transport, the volume and Lyrics, AirPlay and Up Next: under the cover upright, beside it
+    /// sideways.
+    @ViewBuilder private func controls(_ music: MusicPlaybackSession) -> some View {
+        MusicScrubber().padding(.top, 16)
+        playbackStatus(music)
+        transport(music)
+        MusicVolumeSlider().padding(.top, 4)
+        bottomBar
+    }
+
+    private func hideTiming() {
+        guard showsTiming else { return }
+        withAnimation(.smooth) { showsTiming = false }
     }
 
     private var backdrop: some View {
@@ -180,6 +258,14 @@ struct MusicNowPlayingScreen: View {
                     if let video { MusicVideoButton(video: video, track: track) }
                     Button { showsLyricsPicker = true } label: {
                         Label(L10n.text("Choose Lyrics…"), systemImage: "text.magnifyingglass")
+                    }
+                    if music.lyrics?.synced == true {
+                        Button {
+                            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { panel = .lyrics }
+                            withAnimation(.smooth) { showsTiming = true }
+                        } label: {
+                            Label(L10n.text("Lyrics Timing…"), systemImage: "timer")
+                        }
                     }
                     // Traditional or Simplified, whatever the app is read in (#3987).
                     if music.lyricsHaveChinese {
@@ -407,6 +493,9 @@ struct MusicVolumeSlider: View {
         let system: SystemSlider
         func makeUIView(context: Context) -> MPVolumeView {
             let view = MPVolumeView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            // Since iOS 26 the slider's knob is Liquid Glass, which shows through the near-zero opacity as a faint
+            // capsule while the volume changes: in the middle of the player on every slide up or down. No knob, no capsule.
+            view.setVolumeThumbImage(UIImage(), for: .normal)
             system.slider = view.subviews.compactMap { $0 as? UISlider }.first
             return view
         }
@@ -461,6 +550,17 @@ struct NowPlayingZoomSource: ViewModifier {
             content.matchedTransitionSource(id: MusicNowPlayingScreen.zoomSource, in: zoom)
         } else {
             content
+        }
+    }
+}
+private extension View {
+    /// Runs `action` when a finger starts scrolling the scroll view in here, not when it follows the song. iOS 17
+    /// can't tell, so there only a tap or the time puts the lyrics' timing away.
+    @ViewBuilder func onUserScroll(_ action: @escaping () -> Void) -> some View {
+        if #available(iOS 18, *) {
+            onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
+        } else {
+            self
         }
     }
 }

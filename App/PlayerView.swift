@@ -2,8 +2,12 @@ import SwiftUI
 import AVKit
 import VideoToolbox
 import CoreImage
+import QuartzCore
 #if os(iOS)
 import Photos
+#endif
+#if os(macOS)
+import MediaPlayer
 #endif
 import TVCore
 
@@ -31,6 +35,9 @@ struct PlaybackView: View {
     }
     #else
     @State private var session = PlaybackSession()
+    #if os(macOS)
+    @State private var macRemote = MacNowPlaying()
+    #endif
     #endif
     @State private var showsChrome = true
     @State private var hideTask: Task<Void, Never>?
@@ -45,6 +52,8 @@ struct PlaybackView: View {
     @State private var showsSubtitleSettings = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
+    /// The live channel's program guide (#4170).
+    @State private var showsGuide = false
     #if os(iOS)
     @State private var showsErrorDetails = false
     #endif
@@ -234,6 +243,9 @@ struct PlaybackView: View {
         #endif
         #endif
         .onAppear {
+            #if os(macOS)
+            macRemote.start(session, title: channel.name)
+            #endif
             #if os(iOS)
             if watch == nil {
                 store.fullScreenPlayers += 1
@@ -318,7 +330,14 @@ struct PlaybackView: View {
         #endif
         .onChange(of: showsDanmaku) { _, value in session.catalogDanmaku.enabled = value }
         .onChange(of: session.catalogDanmaku.enabled) { _, value in showsDanmaku = value }
+        #if os(macOS)
+        .onChange(of: session.paused) { _, _ in macRemote.refresh(session, title: nil) }
+        .onChange(of: channel) { _, channel in macRemote.refresh(session, title: channel.name) }
+        #endif
         .onDisappear {
+            #if os(macOS)
+            macRemote.stop()
+            #endif
             hideTask?.cancel(); store.cancelEpisodeSelection()
             #if os(iOS)
             if watch == nil {
@@ -460,6 +479,7 @@ struct PlaybackView: View {
         .subtitleImport(files: $importsSubtitleFile, address: $asksSubtitleAddress, search: $searchesSubtitles, subtitles: session.externalSubtitles, slot: subtitleSlot)
         .playerEpisodesSheet(isPresented: $showsEpisodes, channel: channel)
         .playerChannelsSheet(isPresented: $showsChannels, channel: channel, session: session)
+        .playerGuideSheet(isPresented: $showsGuide, channel: channel, session: session)
         .sheet(isPresented: $showsDanmakuList) {
             DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
@@ -503,6 +523,14 @@ struct PlaybackView: View {
             }
             PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
                 Image(systemName: PlayerChannelsSheet.symbol).font(.headline).frame(width: 22, height: 22)
+            }
+            .chromeButton()
+            PlayerGuideButton(channel: channel, isPresented: $showsGuide) {
+                Image(systemName: PlayerGuideSheet.symbol).font(.headline).frame(width: 22, height: 22)
+            }
+            .chromeButton()
+            PlayerBackToLiveButton(channel: channel) {
+                Image(systemName: "dot.radiowaves.left.and.right").font(.headline).frame(width: 22, height: 22)
             }
             .chromeButton()
             CatalogPlaybackActions(channel: channel, session: session, offersSkip: true)
@@ -1218,6 +1246,8 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     var onReadyForDisplay: @MainActor (Bool) -> Void = { _ in }
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, @preconcurrency AVPlayerViewControllerDelegate {
         var host: UIHostingController<AnyView>?; var listed = ""; var criteria: DisplayCriteriaKeeper?
+        /// The info panel's Danmaku tab, kept so new comments only refresh its list (#4350).
+        var danmakuList: UIHostingController<AnyView>?; var danmakuListed = -1
         var exit: (() -> Void)?
         var subtitles: SubtitleCues?
         var transportBar: TransportBarVisibility?
@@ -1311,9 +1341,12 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         context.coordinator.back.isEnabled = exitWhileWaiting != nil
         context.coordinator.backPressed = backPressed
         // The episodes, the chapters and the comment list are tabs in the info panel (swipe down), beside the video's own info.
-        let listed = "\(revision):\(comments.count):\(liveDanmaku?.id.uuidString ?? ""):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? ""):\(findDanmaku != nil && !live)"
+        // Only whether there are comments decides the tabs: a live room's chat adds a comment at a time, and rebuilding
+        // every tab for each one reset the panel and lost its focus (#4350). New comments refresh the kept Danmaku tab below.
+        let listed = "\(revision):\(!comments.isEmpty):\(liveDanmaku?.id.uuidString ?? ""):\(chapters.map(\.start)):\(episodes?.key ?? ""):\(channels?.key ?? ""):\(findDanmaku != nil && !live)"
         if context.coordinator.listed != listed {
             context.coordinator.listed = listed
+            context.coordinator.danmakuList = nil
             var tabs: [UIViewController] = []
             if let channels {
                 let panel = UIHostingController(rootView: channels.panel())
@@ -1345,10 +1378,11 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 // Capped in the view as well: AVKit can size a tab by its content, and a scroll view's content is all of its
                 // rows, so the panel ran thousands of points past the top of the screen, its tabs and the focused row out of
                 // sight, and the remote seemed to do nothing (#1836).
-                let list = UIHostingController(rootView: DanmakuListView(player: player, comments: comments, live: liveDanmaku).frame(maxHeight: 480))
+                let list = UIHostingController(rootView: AnyView(DanmakuListView(player: player, comments: comments, live: liveDanmaku).frame(maxHeight: 480)))
                 list.title = L10n.text("Danmaku")
                 list.preferredContentSize = CGSize(width: 0, height: 480)
                 tabs.append(list)
+                context.coordinator.danmakuList = list; context.coordinator.danmakuListed = comments.count
             }
             if let findDanmaku, !live {
                 // Finding danmaku by hand used to open as a fullscreen modal over the player, which covered the video and,
@@ -1361,6 +1395,10 @@ private struct NativePlayerView: UIViewControllerRepresentable {
                 tabs.append(finder)
             }
             controller.customInfoViewControllers = tabs
+        } else if let list = context.coordinator.danmakuList, context.coordinator.danmakuListed != comments.count {
+            // Same tabs, more comments: a new root view of the same type keeps the list's state and focus.
+            list.rootView = AnyView(DanmakuListView(player: player, comments: comments, live: liveDanmaku).frame(maxHeight: 480))
+            context.coordinator.danmakuListed = comments.count
         }
         let binding = $showsDanmaku
         var items: [UIMenuElement] = []
@@ -1694,7 +1732,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             }
             if let subtitles { SubtitleOverlay(cues: subtitles, fills: fills.wrappedValue) }
             if let titleRow { titleRow }
-            if let waiting { waiting.view.transition(PlaybackWaitContent.transition) }
+            PlaybackWaitLayer(waiting: waiting) { $0.view } stall: { $0.view }
         }
         // In with a fade; out at once, so the first frame replaces the wait with no pause or crossfade.
         .animation(waiting == nil ? nil : .easeInOut(duration: 0.7), value: waiting == nil))
@@ -1880,6 +1918,7 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
         pipWindow.windowClosed()
         pip.reset()
         session.stop()
+        window?.volumeHUD.hide()
         window?.contentView = nil
         window = nil
         let callback = onClose
@@ -1890,6 +1929,7 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
 
 @MainActor final class PlaybackWindow: NSWindow {
     weak var session: PlaybackSession?
+    let volumeHUD = DesktopVolumeHUD()
 
     private var scroll = ScrollAxisLock()
     /// The second click of a double-click went to full screen: its mouse-up is not passed on either.
@@ -2165,6 +2205,30 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
         setFrame(target, display: true, animate: true)
     }
 
+    private func adjustVolume(by delta: Float) {
+        guard let session else { return }
+        let next = PlaybackKeyboard.adjustedVolume(current: session.player.volume, muted: session.muted, delta: delta)
+        if session.muted && !next.muted { session.player.isMuted = false }
+        if next.volume != session.player.volume { session.player.volume = next.volume }
+        volumeHUD.show(level: next.muted ? 0 : next.volume, muted: next.muted)
+    }
+
+    #if DEBUG
+    /// `-qaVolumeKeys <count>`: 18 s after the player opens (its controls hidden by then), Down that many times half a
+    /// second apart, so a `-qaWindowSnapshot` at 20 s shows the volume capsule.
+    func pressVolumeKeysForQA() {
+        let count = UserDefaults.standard.integer(forKey: "qaVolumeKeys")
+        guard count > 0 else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(18))
+            for _ in 0..<count {
+                self?.adjustVolume(by: -0.05)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+    #endif
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Preserve system commands and text/slider editing inside native controls.
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -2174,8 +2238,8 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
         case 123: session?.skip(event.modifierFlags.contains(.shift) ? -60 : -10)
         case 124:
             if event.modifierFlags.contains(.shift) { session?.skip(60) } else { arrowPressed(repeated: event.isARepeat) }
-        case 126: if let player = session?.player { player.volume = min(1, player.volume + 0.05) }
-        case 125: if let player = session?.player { player.volume = max(0, player.volume - 0.05) }
+        case 126: adjustVolume(by: 0.05)
+        case 125: adjustVolume(by: -0.05)
         case 53:
             if styleMask.contains(.fullScreen) { toggleFullScreen(nil) }
             else { return super.performKeyEquivalent(with: event) }
@@ -2294,6 +2358,98 @@ private struct DesktopBoostLabel: View {
     }
 }
 
+/// Drives the brief volume pill shown when Up/Down keys adjust volume while the controls overlay stays hidden (#2557).
+@MainActor @Observable final class DesktopVolumeHUD {
+    private(set) var visible = false
+    private(set) var level: Float = 1
+    private(set) var muted = false
+    @ObservationIgnored private var chromeVisible = true
+    @ObservationIgnored private var hideTask: Task<Void, Never>?
+
+    static func symbol(level: Float, muted: Bool) -> String {
+        if muted || level <= 0 { return "speaker.slash.fill" }
+        if level < 0.34 { return "speaker.wave.1.fill" }
+        if level < 0.67 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
+    }
+
+    func setChromeVisible(_ shown: Bool) {
+        chromeVisible = shown
+        if shown { hide() }
+    }
+
+    func show(level: Float, muted: Bool) {
+        self.level = min(1, max(0, level))
+        self.muted = muted
+        // The full controls overlay already shows the volume slider; avoid duplicating it.
+        guard !chromeVisible else { return }
+        if !visible { withAnimation(.smooth(duration: 0.2)) { visible = true } }
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            guard !Task.isCancelled, let self else { return }
+            withAnimation(.smooth(duration: 0.3)) { self.visible = false }
+        }
+    }
+
+    func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        if visible { withAnimation(.smooth(duration: 0.2)) { visible = false } }
+    }
+}
+
+/// Brief volume indicator over the picture when Up/Down keys change volume without waking the controls overlay.
+/// A view of its own, so repeated key presses redraw only this.
+private struct DesktopVolumeLabel: View {
+    let hud: DesktopVolumeHUD
+    let session: PlaybackSession
+    let saver: FrameSaver
+
+    /// Under the speed-boost capsule and the Save Frame notice when they show, so the three never cover each other.
+    private var top: CGFloat {
+        (session.boost == nil ? 56 : 104) + (saver.outcome == nil ? 0 : 72)
+    }
+
+    var body: some View {
+        ZStack {
+            if hud.visible {
+                let level = hud.muted ? 0 : hud.level
+                HStack(spacing: 10) {
+                    Image(systemName: DesktopVolumeHUD.symbol(level: level, muted: hud.muted))
+                        .frame(width: 20)
+                    Capsule()
+                        .fill(.white.opacity(0.28))
+                        .frame(width: 112, height: 5)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(.white)
+                                .frame(width: 112 * CGFloat(level), height: 5)
+                                .animation(.easeOut(duration: 0.1), value: level)
+                        }
+                    Text(Double(level), format: .percent.precision(.fractionLength(0)))
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 40, alignment: .trailing)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .glassSurface(.regular, in: Capsule())
+                .environment(\.colorScheme, .dark)
+                .padding(.top, top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.text("Volume"))
+                .accessibilityValue(Text(Double(level), format: .percent.precision(.fractionLength(0))))
+                .accessibilityIdentifier("player.volume")
+            }
+        }
+    }
+}
+
 private struct DesktopPlaybackRoot: View {
     let channel: Channel
     let session: PlaybackSession
@@ -2320,6 +2476,10 @@ private struct DesktopPlaybackView: View {
     private var speed: Float { session.chosenSpeed }
     @StoredSetting(SkipInterval.key) private var skipInterval = SkipInterval.standard
     @StoredSetting(PlaybackTags.key) private var showsTags = true
+    /// The time and battery in full screen, where the menu bar with its own is hidden (#3327).
+    @StoredSetting(PlayerStatusBadge.macKey) private var showsStatus = false
+    @StoredSetting(PlayerStatusBadge.alwaysKey) private var alwaysShowsStatus = false
+    @State private var fullScreen = false
     /// Save Frame in the options (#1342).
     @State private var frames = FrameSaver()
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
@@ -2329,6 +2489,8 @@ private struct DesktopPlaybackView: View {
     @State private var showsSkip = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
+    /// The live channel's program guide (#4170).
+    @State private var showsGuide = false
     @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
     /// Devices with Yingxia open, for the Play On button; and the one the video was sent to.
     @State private var tvBrowser = PlayOnBrowser()
@@ -2378,10 +2540,10 @@ private struct DesktopPlaybackView: View {
                 // click plays or pauses (PlaybackWindow).
                 Group {
                     EnhancedVideoSurface(enhancer: session.enhancer, fills: fillsFrame)
-                    if let waitContent { waitContent.view.transition(PlaybackWaitContent.transition) }
+                    PlaybackWaitLayer(waiting: waitContent) { $0.view } stall: { $0.view }
                 }
                 .allowsHitTesting(false)
-                // In with a fade; out at once, so the first frame replaces the wait with no pause or crossfade.
+                // In with a fade; out through the dots as the video comes in (DotLeave).
                 .animation(waitContent == nil ? nil : .easeInOut(duration: 0.7), value: waitContent == nil)
                 if showsDanmaku && session.hasDanmaku {
                     DanmakuOverlay(player: session.player, comments: session.timedDanmaku, opacity: session.danmakuOpacity,
@@ -2393,6 +2555,19 @@ private struct DesktopPlaybackView: View {
                 SourceSkipButton(session: session, bottom: showsChrome && showsTransport ? 176 : 40)
                     .animation(.smooth(duration: 0.25), value: showsChrome)
                 DesktopBoostLabel(session: session)
+                // With Always Show on, the time and battery stay in the corner while the controls are hidden; while they
+                // show, the top row has them (#3327, #3061).
+                Group {
+                    if fullScreen && showsStatus && alwaysShowsStatus && !showsChrome && !pip.active && playingOn == nil {
+                        PlayerStatusCorner()
+                            .padding(.top, 14).padding(.trailing, 16)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: showsChrome)
+                DesktopVolumeLabel(hud: window.volumeHUD, session: session, saver: frames)
                 FrameSaverNotice(saver: frames, top: 60)
                 // Under the top row of buttons, and with them: it goes when they do, so the picture is the viewer's
                 // again (#1446).
@@ -2449,13 +2624,25 @@ private struct DesktopPlaybackView: View {
                 if Task.isCancelled { return }
             }
         }
-        .onChange(of: showsChrome) { _, value in setTrafficLights(visible: value) }
+        .onChange(of: showsChrome) { _, value in
+            setTrafficLights(visible: value)
+            window.volumeHUD.setChromeVisible(value)
+            if !value, window.firstResponder is NSSlider { window.makeFirstResponder(nil) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification, object: window)) { _ in fullScreen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification, object: window)) { _ in fullScreen = false }
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification), perform: idle.menuBeganTracking)
         .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification), perform: idle.menuEndedTracking)
         // Fast-forwarding with the right arrow: keep the controls out of the way, as on iPad (#2557).
         .onChange(of: session.boost != nil) { _, boosting in if boosting { idle.hide() } }
         .onAppear {
-            floats = window.level == .floating; idle.attach(window); tvBrowser.start(); CastController.shared.refresh()
+            floats = window.level == .floating; idle.attach(window); window.volumeHUD.setChromeVisible(showsChrome); tvBrowser.start(); CastController.shared.refresh()
+            fullScreen = window.styleMask.contains(.fullScreen)
+            #if DEBUG
+            // `-qaPlayerFullScreen 1`: drawn as in full screen without taking over the screen, for window snapshots.
+            if UserDefaults.standard.bool(forKey: "qaPlayerFullScreen") { fullScreen = true }
+            window.pressVolumeKeysForQA()
+            #endif
             clock.attach(session.player)
             pip.subtitles = session.subtitles
             pip.enhancer = session.enhancer
@@ -2468,6 +2655,7 @@ private struct DesktopPlaybackView: View {
         }
         .playerEpisodesSheet(isPresented: $showsEpisodes, channel: channel)
         .playerChannelsSheet(isPresented: $showsChannels, channel: channel, session: session)
+        .playerGuideSheet(isPresented: $showsGuide, channel: channel, session: session)
         .sheet(isPresented: $showsDanmakuList) {
             DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
@@ -2479,7 +2667,7 @@ private struct DesktopPlaybackView: View {
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: session).environment(store) }
         // Do not stop PiP here: hiding the window for Picture in Picture (`orderOut`) must leave the floating window
         // playing (#2533, #2318). `PlayerWindowController.windowWillClose` stops PiP when the window actually closes.
-        .onDisappear { idle.detach(); tvBrowser.stop(); CastController.shared.detach(); clock.detach() }
+        .onDisappear { idle.detach(); window.volumeHUD.hide(); tvBrowser.stop(); CastController.shared.detach(); clock.detach() }
         .subtitleImport(files: $importsSubtitleFile, address: $asksSubtitleAddress, search: $searchesSubtitles, subtitles: session.externalSubtitles, slot: subtitleSlot)
         // A subtitle file dropped on the video shows on it (#576).
         .dropDestination(for: URL.self) { urls, _ in
@@ -2527,6 +2715,10 @@ private struct DesktopPlaybackView: View {
                 .padding(.leading, 86)
                 .allowsHitTesting(false)
             Spacer(minLength: 12)
+            // Full screen hides the menu bar and its clock and battery: the player shows its own, as on iPhone (#3327).
+            if fullScreen && showsStatus {
+                PlayerStatusBadge(grouped: false).shadow(color: .black.opacity(0.6), radius: 4)
+            }
             HStack(spacing: 2) {
                 // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay.
                 if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
@@ -2621,7 +2813,9 @@ private struct DesktopPlaybackView: View {
         } else if session.hasTimeline {
             // Held, the bar keeps the controls up (`ChromeIdle.hold`).
             SeekBar(clock: clock, moving: showsChrome && !session.paused, hold: { scrubbing = $0; idle.hold($0) }, sought: { idle.poke() },
-                    marks: session.chapters.map(\.start)) { accessory }
+                    marks: session.chapters.map(\.start),
+                    // Where the intro ends and the outro starts while skipping is on (#4420).
+                    skipMarks: session.canSkip ? session.skipSettings.barMarks(duration: clock.duration) : []) { accessory }
                 // Gone mid-drag (the next episode began): what made way for the frame comes back.
                 .onDisappear { scrubbing = false; idle.hold(false) }
         } else {
@@ -2639,9 +2833,11 @@ private struct DesktopPlaybackView: View {
         let next = store.step(back: false, from: channel, session: session)
         let episodes = PlayerEpisodesSheet.offered(for: channel, in: store)
         let channels = PlayerChannelsSheet.offered(for: channel, session: session, in: store)
+        let guide = PlayerGuideSheet.offered(for: channel, in: store)
+        let backToLive = PlayerBackToLiveButton<EmptyView>.offered(for: channel, in: store)
         return HStack(spacing: 12) {
             volumeControl
-            if seekable || previous != nil || next != nil || episodes || channels {
+            if seekable || previous != nil || next != nil || episodes || channels || guide || backToLive {
                 HStack(spacing: 0) {
                     if let previous {
                         Button { previous.go() } label: { Image(systemName: "backward.end.fill") }
@@ -2660,6 +2856,18 @@ private struct DesktopPlaybackView: View {
                     if channels {
                         PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
                             labeled(PlayerChannelsSheet.symbol, L10n.text("Channel List"))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if guide {
+                        PlayerGuideButton(channel: channel, isPresented: $showsGuide) {
+                            labeled(PlayerGuideSheet.symbol, L10n.text("Program Guide"))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if backToLive {
+                        PlayerBackToLiveButton(channel: channel) {
+                            labeled("dot.radiowaves.left.and.right", L10n.text("Back to Live"))
                         }
                         .buttonStyle(.plain)
                     }
@@ -2696,7 +2904,7 @@ private struct DesktopPlaybackView: View {
     private var volumeControl: some View {
         HStack(spacing: 0) {
             Button { session.player.isMuted.toggle() } label: {
-                Image(systemName: session.muted ? "speaker.slash.fill" : session.volume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+                Image(systemName: DesktopVolumeHUD.symbol(level: session.muted ? 0 : session.volume, muted: session.muted))
             }
             .buttonStyle(PlayerCircleStyle(size: 36))
             .help(L10n.text("Mute (M)"))
@@ -2843,6 +3051,9 @@ private struct DesktopOptionsMenu: View, Equatable {
     @AppStorage(VideoEnhancement.hdrKey) private var convertsToHDR = false
     @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
     @StoredSetting(PlaybackTags.key) private var showsTags = true
+    @StoredSetting(PlayerStatusBadge.macKey) private var showsStatus = false
+    @StoredSetting(BatteryPercentage.key) private var batteryPercentage = false
+    @StoredSetting(PlayerStatusBadge.alwaysKey) private var alwaysShowsStatus = false
 
     /// The bindings and settings reach the menu by themselves; only these decide what it is built from.
     nonisolated static func == (a: Self, b: Self) -> Bool {
@@ -2864,6 +3075,12 @@ private struct DesktopOptionsMenu: View, Equatable {
             Toggle(L10n.text("Float on Top"), isOn: $floats)
             Toggle(L10n.text("Show Video Info"), isOn: $showsPlaybackInfo)
             Toggle(L10n.text("Show Video Tags"), isOn: $showsTags)
+            // Only in full screen, where the menu bar's clock and battery are hidden (#3327).
+            Toggle(L10n.text("Show Time and Battery in Full Screen"), isOn: $showsStatus)
+            if showsStatus {
+                Toggle(L10n.text("Battery Percentage"), isOn: $batteryPercentage)
+                Toggle(L10n.text("Always Show"), isOn: $alwaysShowsStatus)
+            }
             if VideoEnhancement.canUpscale { PlayerUpscalerMenu() }
             if VideoEnhancement.canSmooth { Toggle(L10n.text("Smooth Motion (60 fps)"), isOn: $smoothsVideo) }
             if VideoEnhancement.canConvertHDR { PlayerHDRMenu() }
@@ -3864,8 +4081,19 @@ struct PlayerChaptersView: View {
         ])
         item.add(output)
         defer { item.remove(output) }
-        for attempt in 0..<20 {
+        // A freshly added output has nothing buffered yet, and item.currentTime() is the playhead, not a time
+        // the output can necessarily hand a frame back for — asking for it returns nil intermittently (#4195),
+        // especially while playing. Map the current host time onto the item's timeline instead, the way the
+        // enhancement renderer and the 27.x compatibility probe do, and only copy when a frame is ready.
+        for attempt in 0..<30 {
+            let mapped = output.itemTime(forHostTime: CACurrentMediaTime())
+            if mapped.isValid, output.hasNewPixelBuffer(forItemTime: mapped),
+               let buffer = output.copyPixelBuffer(forItemTime: mapped, itemTimeForDisplay: nil) { return buffer }
+            // The mapped time can run ahead of what a paused or just-seeked item has buffered. Fall back to
+            // the playhead, which is where that frame is timed, so neither timing loses the grab.
             if let buffer = output.copyPixelBuffer(forItemTime: item.currentTime(), itemTimeForDisplay: nil) { return buffer }
+            // A paused item decodes nothing new for a fresh output, so nudge the decoder once to make it
+            // produce the frame under the playhead.
             if attempt == 2, paused { await item.seek(to: item.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero) }
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -3985,6 +4213,77 @@ private extension View {
         font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.72))
             .padding(.horizontal, 14).padding(.vertical, 8)
             .glassSurface(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+    }
+}
+#endif
+
+
+#if os(macOS)
+/// The video on the Mac's Now Playing surface: the Control Centre module and the keyboard's play/pause key
+/// (#4310). iOS has `VideoNowPlaying`; macOS never registered any remote targets, so those keys did nothing.
+/// Only the transport commands are handled — artwork is left to the system — and the targets live exactly as
+/// long as the player screen does.
+@MainActor final class MacNowPlaying {
+    private var targets: [(MPRemoteCommand, Any)] = []
+    private var jumps: NSObjectProtocol?
+
+    func start(_ session: PlaybackSession, title: String) {
+        guard targets.isEmpty else { return }
+        let commands = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ action: @escaping @MainActor (PlaybackSession) -> Void) {
+            command.isEnabled = true
+            let target = command.addTarget { [weak self, weak session] _ in
+                MainActor.assumeIsolated {
+                    guard let session else { return .noActionableNowPlayingItem }
+                    action(session)
+                    self?.refresh(session, title: nil)
+                    return .success
+                }
+            }
+            targets.append((command, target))
+        }
+        on(commands.playCommand) { if $0.paused { $0.togglePlayback() } }
+        on(commands.pauseCommand) { $0.player.pause() }
+        on(commands.togglePlayPauseCommand) { $0.togglePlayback() }
+        commands.skipForwardCommand.preferredIntervals = [10]
+        commands.skipBackwardCommand.preferredIntervals = [10]
+        on(commands.skipForwardCommand) { $0.skip(10) }
+        on(commands.skipBackwardCommand) { $0.skip(-10) }
+        // A seek from the scrubber or the keyboard moves the clock the system extrapolates from the last rate.
+        jumps = NotificationCenter.default.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: nil, queue: .main) { [weak self, weak session] note in
+            let jumped = (note.object as? AVPlayerItem).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let session, let item = session.player.currentItem, jumped == ObjectIdentifier(item) else { return }
+                self?.refresh(session, title: nil)
+            }
+        }
+        refresh(session, title: title)
+    }
+
+    /// `title` nil keeps the one shown, as on iOS.
+    func refresh(_ session: PlaybackSession, title: String?) {
+        guard !targets.isEmpty else { return }
+        let center = MPNowPlayingInfoCenter.default()
+        var info = center.nowPlayingInfo ?? [:]
+        if let title { info[MPMediaItemPropertyTitle] = title }
+        info[MPNowPlayingInfoPropertyPlaybackRate] = session.paused ? 0.0 : Double(session.player.rate)
+        let elapsed = session.player.currentTime().seconds
+        if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
+        if session.hasTimeline, let duration = session.player.currentItem?.duration.seconds, duration.isFinite {
+            info[MPMediaItemPropertyPlaybackDuration] = duration
+        }
+        center.nowPlayingInfo = info
+        if #available(macOS 10.15, *) { center.playbackState = session.paused ? .paused : .playing }
+    }
+
+    func stop() {
+        for (command, target) in targets { command.removeTarget(target) }
+        targets = []
+        if let jumps { NotificationCenter.default.removeObserver(jumps) }
+        jumps = nil
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = nil
+        if #available(macOS 10.15, *) { center.playbackState = .stopped }
     }
 }
 #endif

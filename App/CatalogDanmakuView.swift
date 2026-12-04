@@ -129,7 +129,7 @@ import UniformTypeIdentifiers
             // not cancel an episode being loaded by hand while matching is off, or reset its state to idle.
             cancelAutomatic()
             if enabled, nativeURL != nil, comments.isEmpty, nativeComments.isEmpty { resumeAutomatic() }
-        } else if (!wasEnabled || !previous.automatic) && comments.isEmpty {
+        } else if ((enabled && !wasEnabled) || (automatic && !previous.automatic)) && comments.isEmpty {
             resumeAutomatic()
         }
     }
