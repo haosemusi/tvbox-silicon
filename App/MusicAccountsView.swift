@@ -324,14 +324,44 @@ struct MusicKugouHome: View {
             }
             .tvFocusSection()
 
+            playlists(charts: true)
+            playlists(charts: false)
             MusicKugouSongsSection(account: account, kind: .forYou)
             MusicKugouSongsSection(account: account, kind: .newSongs)
             MusicKugouSongsSection(account: account, kind: .hiddenGems)
-            MusicKugouCoverSection(account: account, charts: true)
-            MusicKugouCoverSection(account: account, charts: false)
+            MusicKugouShelf(title: L10n.text("New Albums"), empty: L10n.text("No Results"),
+                            load: { try await MusicAccountClient.shared.kugouNewAlbums() }) { album in
+                RouteLink { MusicAccountTracksPage(account: account, feed: .kugou(.album(album))) } label: {
+                    MusicKugouDiscoveryCard(title: album.title, subtitle: album.subtitle, artwork: album.artwork, isArtist: false)
+                }
+                .cardButton()
+            }
+            MusicKugouShelf(title: L10n.text("Recommended Artists"), empty: L10n.text("No Results"),
+                            load: { try await MusicAccountClient.shared.kugouRecommendedArtists() }) { artist in
+                RouteLink { MusicAccountTracksPage(account: account, feed: .kugou(.artist(artist))) } label: {
+                    MusicKugouDiscoveryCard(title: artist.name, artwork: artist.artwork, isArtist: true)
+                }
+                .cardButton(.circle)
+            }
             MusicPlatformLibrary(account: account, showsDiscovery: false, openSettings: openSettings)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func playlists(charts: Bool) -> some View {
+        MusicKugouShelf(title: L10n.text(charts ? "Top Charts" : "Recommended Playlists"),
+                        empty: L10n.text(charts ? "No Charts" : "No Playlists"), load: {
+            let client = MusicAccountClient.shared
+            if charts { return try await client.kugouCharts() }
+            return try await client.recommendedPlaylists(.kugou)
+        }) { item in
+            let feed: MusicAccountFeed = charts ? .kugou(.chart(item)) : .playlist(item)
+            RouteLink { MusicAccountTracksPage(account: account, feed: feed) } label: {
+                MusicPlaylistCover(title: item.name, artwork: item.artwork, count: item.count,
+                                   symbol: charts ? "chart.bar" : "music.note.list", size: MusicDownloadsView.tile)
+            }
+            .cardButton()
+        }
     }
 
     private func feature(_ feed: MusicAccountFeed, icon: String, tint: Color) -> some View {
@@ -363,15 +393,9 @@ private struct MusicKugouSongsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let tracks, !tracks.isEmpty {
-                RouteLink { MusicAccountTracksPage(account: account, feed: .kugou(kind), initialTracks: tracks) } label: {
-                    HStack(spacing: 8) {
-                        SectionHeader(title: kind.title)
-                        Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
+                MusicKugouSectionLink(title: kind.title) {
+                    MusicAccountTracksPage(account: account, feed: .kugou(kind), initialTracks: tracks)
                 }
-                .glassRow()
                 ForEach(Array(tracks.prefix(3).enumerated()), id: \.element.id) { index, track in
                     MusicTrackRow(track: track, artistOnly: true) {
                         store.music.play(MusicQueue(tracks: tracks, start: index, source: kind.title))
@@ -398,49 +422,105 @@ private struct MusicKugouSongsSection: View {
     }
 }
 
-private struct MusicKugouCoverSection: View {
-    let account: MusicAccount
-    let charts: Bool
-    @State private var items: [MusicAccountPlaylist]?
+private struct MusicKugouSectionLink<Destination: View>: View {
+    let title: String
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        RouteLink(destination: destination) {
+            HStack(spacing: 8) {
+                SectionHeader(title: title)
+                Image(systemName: "chevron.right")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.primary)
+            .contentShape(Rectangle())
+        }
+        .glassRow()
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct MusicKugouShelf<Item: Identifiable & Sendable, Card: View>: View {
+    let title: String
+    let empty: String
+    let load: () async throws -> [Item]
+    @ViewBuilder let card: (Item) -> Card
+    @State private var items: [Item]?
     @State private var failure: MusicProviderError?
     @State private var retry = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: L10n.text(charts ? "Top Charts" : "Recommended Playlists"))
             if let items, !items.isEmpty {
+                MusicKugouSectionLink(title: title) { directory(items) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: MusicDownloadsView.tileSpacing) {
-                        ForEach(items) { item in
-                            let feed: MusicAccountFeed = charts ? .kugou(.chart(item)) : .playlist(item)
-                            RouteLink { MusicAccountTracksPage(account: account, feed: feed) } label: {
-                                MusicPlaylistCover(title: item.name, artwork: item.artwork, count: item.count,
-                                                   symbol: charts ? "chart.bar" : "music.note.list", size: MusicDownloadsView.tile)
-                            }
-                            .cardButton()
-                        }
+                        ForEach(items, content: card)
                     }
                 }
                 .scrollClipDisabled()
-            } else if failure != nil || items != nil {
-                let empty = L10n.text(charts ? "No Charts" : "No Playlists")
-                MusicKugouShelfStatus(message: failure?.localizedDescription ?? empty) { retry += 1 }
             } else {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+                SectionHeader(title: title)
+                if failure != nil || items != nil {
+                    MusicKugouShelfStatus(message: failure?.localizedDescription ?? empty) {
+                        items = nil
+                        failure = nil
+                        retry += 1
+                    }
+                } else {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 16)
+                }
             }
         }
         .tvFocusSection()
         .task(id: retry) {
-            failure = nil
-            items = nil
-            let client = MusicAccountClient.shared
-            do {
-                if charts { items = try await client.kugouCharts() }
-                else { items = try await client.recommendedPlaylists(account.platform) }
-            } catch {
+            guard items == nil, failure == nil else { return }
+            do { items = try await load() }
+            catch {
                 if !Task.isCancelled { failure = MusicProviderError(error) }
             }
         }
+    }
+
+    private func directory(_ items: [Item]) -> some View {
+        let spacing = MusicDownloadsView.tileSpacing
+        let columns = [GridItem(.adaptive(minimum: MusicDownloadsView.tile), spacing: spacing, alignment: .topLeading)]
+        return ScrollView {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: spacing * 1.5) {
+                ForEach(items, content: card)
+            }
+            .tvFocusSection()
+            .glassRowInsets()
+            .pageContainer()
+        }
+        .screenTitle(title)
+        .screenBackdrop()
+        .musicPlayerInset()
+    }
+}
+
+private struct MusicKugouDiscoveryCard: View {
+    let title: String
+    var subtitle: String?
+    let artwork: URL?
+    let isArtist: Bool
+
+    var body: some View {
+        let size = MusicDownloadsView.tile
+        VStack(alignment: isArtist ? .center : .leading, spacing: 5) {
+            MusicArtwork(url: artwork, size: size, symbol: isArtist ? "person.fill" : "square.stack",
+                         cornerRadius: isArtist ? size / 2 : nil)
+                .accessibilityHidden(true)
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(isArtist ? 1 : 2)
+            if let subtitle {
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .frame(width: size, alignment: isArtist ? .top : .topLeading)
+        .contentShape(Rectangle())
     }
 }
 

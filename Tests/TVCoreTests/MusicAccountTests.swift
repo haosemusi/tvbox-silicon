@@ -53,6 +53,21 @@ private struct MusicAccountFixture: MusicTransport {
         case "/musicadservice/container/v1/newsong_publish":
             #expect(request.httpMethod == "POST")
             body = #"{"status":1,"data":[\#(track)]}"#
+        case "/musicadservice/v1/mobile_newalbum_sp":
+            #expect(request.httpMethod == "POST")
+            #expect(query.allSatisfy { $0.name != "token" })
+            body = #"{"status":1,"data":{"chn":[{"albumid":35,"albumname":"山海 EP","singername":"草东没有派对","imgurl":"//album.example/{size}/ep.png","songcount":1},{"albumid":36,"albumname":"华语新碟"}],"eur":[{"albumid":"37","albumname":"Another Album"},{"albumid":35,"albumname":"Duplicate"}],"jpn":[],"kor":[]}}"#
+        case "/ocean/v6/singer/list":
+            #expect(query.allSatisfy { $0.name != "token" })
+            body = #"{"status":1,"data":{"info":[{"singer":[{"singerid":88,"singername":"草东没有派对","imgurl":"https://artist.example/{size}/picture.png"},{"singerid":"88","singername":"Duplicate"}]}]}}"#
+        case "/v1/album_audio/lite":
+            #expect(request.value(forHTTPHeaderField: "x-router") == "openapi.kugou.com")
+            let payload = try JSONDecoder().decode(JSONValue.self, from: #require(request.httpBody))
+            #expect(payload["album_id"]?.int == 35)
+            body = #"{"status":1,"data":{"total":1,"songs":[{"base":{"album_id":35,"album_audio_id":319,"audio_name":"山海","author_name":"草东没有派对"},"audio_info":{"hash_128":"00000000000000000000000000000001","duration":247}},{"base":{"album_id":36,"album_audio_id":320,"audio_name":"Other album"},"audio_info":{"hash_128":"00000000000000000000000000000002"}}]}}"#
+        case "/openapi/kmr/v2/audio_group/author":
+            #expect(query.first(where: { $0.name == "author_id" })?.value == "88")
+            body = #"{"status":1,"data":{"total":1,"songs":[{"album_id":35,"album_audio_id":319,"audio_name":"山海","author_name":"草东没有派对","audio_info":{"hash":"00000000000000000000000000000001","timelength":247000},"album_info":{"album_name":"山海 EP","cover":"https://album.example/{size}/ep.png"}}]}}"#
         case "/rank/list":
             #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
             body = #"{"rank":{"list":[{"rankid":8888,"rankname":"TOP500","album_img_9":"https://album.example/{size}/cover.png"}]}}"#
@@ -125,6 +140,28 @@ private struct MusicAccountFixture: MusicTransport {
     try vault.signOut(.kugou)
     #expect(try vault.account(.kugou) == nil)
     await #expect(throws: MusicProviderError.authRequired) { try await client.playlists(.kugou) }
+}
+
+@Test func musicAccountKugouNewAlbumsAndArtistsOpenTheirTracks() async throws {
+    let client = MusicAccountClient(transport: MusicAccountFixture(), vault: MusicAccountVault(store: MemorySecretStore()))
+    _ = try client.save(["userid": "123", "token": "fixture-token"], for: .kugou)
+    let albums = try await client.kugouNewAlbums()
+    #expect(albums.map(\.collectionID) == ["35", "37", "36"])
+    let album = try #require(albums.first)
+    #expect(album.artwork?.absoluteString == "https://album.example/400/ep.png")
+    #expect(album.subtitle == "草东没有派对" && album.trackCount == 1)
+    let artists = try await client.kugouRecommendedArtists()
+    #expect(artists.map(\.id) == ["88"])
+    let artist = try #require(artists.first)
+    #expect(artist.artwork?.absoluteString == "https://artist.example/400/picture.png")
+
+    for feed in [MusicKugouFeed.album(album), .artist(artist)] {
+        let songs = try await client.tracks(.kugou(feed), platform: .kugou)
+        #expect(songs.map(\.title) == ["山海"])
+        let song = try #require(songs.first)
+        #expect(song.album == "山海 EP" && song.artistLine == "草东没有派对" && song.duration == 247)
+        #expect(song.accountMedia?.albumID == "35" && song.accountMedia?.secondaryID == "319")
+    }
 }
 
 private struct NeteaseSMSFixture: MusicTransport {

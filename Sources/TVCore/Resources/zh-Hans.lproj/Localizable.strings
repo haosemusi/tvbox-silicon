@@ -1480,6 +1480,7 @@
 "Top Charts" = "排行榜";
 "Recommended Playlists" = "推荐歌单";
 "New Albums" = "新碟上架";
+"Recommended Artists" = "推荐歌手";
 "More Charts" = "更多榜单";
 "Add from File…" = "从文件添加…";
 "A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider." = "TVBox JSON 订阅、M3U / TXT 直播列表，或单个 Python（.py）或 JavaScript（.js）爬虫。";

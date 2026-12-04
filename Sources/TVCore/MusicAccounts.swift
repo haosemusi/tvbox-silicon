@@ -272,6 +272,20 @@ public struct MusicAccountClient: Sendable {
         return charts
     }
 
+    public func kugouNewAlbums() async throws -> [MusicCollection] {
+        let session = try accountSession(.kugou)
+        let albums = try await kugouAlbumDirectory()
+        try requireCurrent(.kugou, session)
+        return albums
+    }
+
+    public func kugouRecommendedArtists() async throws -> [MusicKugouArtist] {
+        let session = try accountSession(.kugou)
+        let artists = try await kugouArtistDirectory()
+        try requireCurrent(.kugou, session)
+        return artists
+    }
+
     func save(_ fields: [String: String], for platform: MusicPlatform) throws -> MusicAccount {
         try vault.save(Self.normalized(fields, for: platform), for: platform)
     }

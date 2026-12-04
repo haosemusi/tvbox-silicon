@@ -1454,6 +1454,7 @@
 "Top Charts" = "인기 차트";
 "Recommended Playlists" = "추천 재생목록";
 "New Albums" = "최신 앨범";
+"Recommended Artists" = "추천 아티스트";
 "More Charts" = "차트 더 보기";
 "Add from File…" = "파일에서 추가…";
 "A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider." = "TVBox JSON 구독, M3U 또는 TXT 라이브 재생목록, 또는 Python(.py)이나 JavaScript(.js) 스파이더 1개.";

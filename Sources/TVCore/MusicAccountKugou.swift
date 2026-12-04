@@ -3,6 +3,7 @@ import Security
 
 public enum MusicKugouFeed: Hashable, Sendable {
     case forYou, newSongs, hiddenGems, chart(MusicAccountPlaylist)
+    case album(MusicCollection), artist(MusicKugouArtist)
 
     public var title: String {
         switch self {
@@ -10,8 +11,16 @@ public enum MusicKugouFeed: Hashable, Sendable {
         case .newSongs: L10n.text("New Song Releases")
         case .hiddenGems: L10n.text("Hidden Gems")
         case .chart(let chart): chart.name
+        case .album(let album): album.title
+        case .artist(let artist): artist.name
         }
     }
+}
+
+public struct MusicKugouArtist: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let artwork: URL?
 }
 
 public struct KugouSMSAccountOption: Identifiable, Sendable {
@@ -282,6 +291,47 @@ extension MusicAccountClient {
         }
     }
 
+    func kugouAlbumDirectory() async throws -> [MusicCollection] {
+        let json = try await kugouRequest("/musicadservice/v1/mobile_newalbum_sp",
+            payload: ["apiver": 20, "page": 1, "pagesize": 30, "withpriv": 1], mobile: true)
+        try Self.kugouCheck(json)
+        let regions = ["chn", "eur", "jpn", "kor"].compactMap { json[path: "data", $0]?.array }
+        guard !regions.isEmpty else { throw MusicProviderError.invalidResponse("Kugou new albums") }
+        var albums: [MusicCollection] = []
+        var seen = Set<String>()
+        // The endpoint returns a fixed list per region. Interleave the lists for the home preview.
+        for index in 0..<(regions.map(\.count).max() ?? 0) {
+            for region in regions where index < region.count {
+                let row = region[index]
+                guard let id = row["albumid"]?.accountString, Int64(id) ?? 0 > 0,
+                      let title = row["albumname"]?.string.map(MusicText.plain), !title.isEmpty,
+                      seen.insert(id).inserted else { continue }
+                albums.append(MusicCollection(kind: .album, platform: .kugou, collectionID: id, title: title,
+                    subtitle: row["singername"]?.string.map(MusicText.plain),
+                    artwork: Self.artwork(row["imgurl"]?.string?.replacingOccurrences(of: "{size}", with: "400")),
+                    trackCount: row["songcount"]?.int))
+            }
+        }
+        return albums
+    }
+
+    func kugouArtistDirectory() async throws -> [MusicKugouArtist] {
+        let json = try await kugouRequest("/ocean/v6/singer/list", query: ["musician": "0", "sextype": "0", "showtype": "2",
+            "type": "0", "hotsize": "100", "sort": "1", "filtrate": "0", "pagesize": "30", "page": "1"], mobile: true)
+        try Self.kugouCheck(json)
+        guard let groups = json[path: "data", "info"]?.array else {
+            throw MusicProviderError.invalidResponse("Kugou recommended artists")
+        }
+        var seen = Set<String>()
+        return (groups.first?["singer"]?.array ?? []).compactMap { row in
+            guard let id = row["singerid"]?.accountString, Int64(id) ?? 0 > 0,
+                  let name = row["singername"]?.string.map(MusicText.plain), !name.isEmpty,
+                  seen.insert(id).inserted else { return nil }
+            let picture = row["imgurl"]?.string?.replacingOccurrences(of: "{size}", with: "400")
+            return MusicKugouArtist(id: id, name: name, artwork: Self.artwork(picture))
+        }
+    }
+
     private static func kugouCheck(_ json: JSONValue) throws {
         let code = json["error_code"]?.int ?? json["errcode"]?.int ?? json["code"]?.int ?? 0
         if [20018, 20010, 20003, 401, 403].contains(code) { throw MusicProviderError.authRequired }
@@ -331,6 +381,10 @@ extension MusicAccountClient {
             return Self.kugouSongs(json, session: session)
         case .kugou(.chart(let chart)):
             return try await kugouChartTracks(chart, session: session)
+        case .kugou(.album(let album)):
+            return try await kugouAlbumTracks(album, session: session)
+        case .kugou(.artist(let artist)):
+            return try await kugouArtistTracks(artist, session: session)
         }
     }
 
@@ -382,6 +436,62 @@ extension MusicAccountClient {
             let new = rows.compactMap { Self.kugouSong($0, session) }.filter { seen.insert($0.id).inserted }
             tracks += new
             if rows.count < 30 || new.isEmpty { break }
+        }
+        return tracks
+    }
+
+    private func kugouAlbumTracks(_ album: MusicCollection, session: MusicAccountSession) async throws -> [MusicTrack] {
+        guard album.platform == .kugou, album.kind == .album, let id = Int64(album.collectionID), id > 0 else {
+            throw MusicProviderError.noResource
+        }
+        let size = 30
+        var tracks: [MusicTrack] = []
+        var seen = Set<String>()
+        for page in 1...((MusicCollections.trackLimit + size - 1) / size) {
+            try Task.checkCancellation()
+            let json = try await kugouRequest("/v1/album_audio/lite",
+                payload: ["album_id": id, "is_buy": "", "page": page, "pagesize": size],
+                router: "openapi.kugou.com", mobile: true, extraHeaders: ["kg-tid": "255"])
+            try Self.kugouCheck(json)
+            guard let rows = json[path: "data", "songs"]?.array else {
+                throw MusicProviderError.invalidResponse("Kugou album tracks")
+            }
+            let new = rows.compactMap { row -> MusicTrack? in
+                guard var fields = row["base"]?.object, fields["album_id"]?.string == album.collectionID,
+                      let audio = row["audio_info"]?.object else { return nil }
+                fields.merge(audio) { original, _ in original }
+                if let hash = Self.kugouHash(audio["hash_128"]?.string) { fields["hash"] = .string(hash) }
+                fields["album_info"] = row["album_info"]
+                fields["album_name"] = .string(album.title)
+                fields["cover"] = album.artwork.map { .string($0.absoluteString) }
+                fields["trans_param"] = row["trans_param"]
+                return Self.kugouSong(.object(fields), session)
+            }.filter { seen.insert($0.id).inserted }
+            tracks += new
+            let total = json[path: "data", "total"]?.int ?? 0
+            if rows.count < size || new.isEmpty || (total > 0 && page * size >= total) { break }
+        }
+        return Array(tracks.prefix(MusicCollections.trackLimit))
+    }
+
+    private func kugouArtistTracks(_ artist: MusicKugouArtist, session: MusicAccountSession) async throws -> [MusicTrack] {
+        let size = 30
+        var tracks: [MusicTrack] = []
+        var seen = Set<String>()
+        for page in 1...4 {
+            try Task.checkCancellation()
+            let json = try await kugouRequest("/openapi/kmr/v2/audio_group/author",
+                query: ["author_id": artist.id, "area_code": "all", "sort": "1", "page": String(page), "pagesize": String(size),
+                        "replace_api_version": "1", "mvdata_need": "1", "show_audio_honor": "1", "show_audio_tag": "1", "replace_need": "1"],
+                mobile: true, extraHeaders: ["kg-tid": "36"])
+            try Self.kugouCheck(json)
+            guard let rows = json[path: "data", "songs"]?.array else {
+                throw MusicProviderError.invalidResponse("Kugou artist tracks")
+            }
+            let new = rows.compactMap { Self.kugouSong($0, session) }.filter { seen.insert($0.id).inserted }
+            tracks += new
+            let total = json[path: "data", "total"]?.int ?? 0
+            if rows.count < size || new.isEmpty || (total > 0 && page * size >= total) { break }
         }
         return tracks
     }
@@ -502,15 +612,18 @@ extension MusicAccountClient {
         let audio = row.accountValue("AlbumAudioID", "album_audio_id", "albumAudioId", "MixSongID", "mixsongid", "mix_song_id", "audio_id", "songid")
             .flatMap { Int64($0).flatMap { $0 > 0 ? String($0) : nil } }
         let hash = kugouHash(row.accountValue("FileHash", "Hash", "hash", "file_hash", "filehash", "128hash", "audio_hash"))
+            ?? kugouHash(row["hash_128"]?.string)
             ?? kugouHash(row[path: "trans_param", "ogg_128_hash"]?.string)
             ?? kugouHash(row.accountValue("320hash", "HQFileHash", "sqhash", "SQFileHash", "flac_hash"))
         guard let id = hash ?? audio else { return nil }
         let cover = row.accountValue("Image", "ImageUrl", "AlbumImg", "pic", "img", "cover", "album_sizable_cover", "sizable_cover")
+            ?? row[path: "album_info", "cover"]?.accountString
             ?? row[path: "trans_param", "union_cover"]?.string
         let duration = ["Duration", "duration", "timelength", "timeLen", "time_length", "interval"]
             .lazy.compactMap { row[$0]?.double ?? row[$0]?.string.flatMap(Double.init) }.first
         return song(.kugou, session: session, id: id, title: title, artists: artists.map(MusicText.plain).filter { !$0.isEmpty },
-                    album: row.accountValue("AlbumName", "album_name", "albumname", "album") ?? row[path: "albuminfo", "name"]?.string,
+                    album: row.accountValue("AlbumName", "album_name", "albumname", "album")
+                        ?? row[path: "album_info", "album_name"]?.accountString ?? row[path: "albuminfo", "name"]?.string,
                     duration: duration.map { $0 > 1000 ? $0 / 1000 : $0 },
                     artwork: artwork(cover?.replacingOccurrences(of: "{size}", with: "300")),
                     secondaryID: audio, albumID: row.accountValue("AlbumID", "album_id", "albumid", "albumId"))

@@ -1477,6 +1477,7 @@
 "Top Charts" = "ランキング";
 "Recommended Playlists" = "おすすめプレイリスト";
 "New Albums" = "ニューアルバム";
+"Recommended Artists" = "おすすめアーティスト";
 "More Charts" = "その他のランキング";
 "Add from File…" = "ファイルから追加…";
 "A TVBox JSON subscription, an M3U or TXT live playlist, or one Python (.py) or JavaScript (.js) spider." = "TVBox JSON 配信設定、M3U / TXT ライブ再生リスト、または Python（.py）か JavaScript（.js）のスパイダー 1 つ。";
