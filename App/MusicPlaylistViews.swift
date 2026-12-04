@@ -2,10 +2,37 @@ import SwiftUI
 import TVCore
 #if os(iOS)
 import UIKit
+import PhotosUI
 #endif
 
 // The listener's own playlists (#1568). A song's menu adds it to one, or to a new one; My Playlists on the Music
 // page lists them. Names are asked for on these pages only, so no song row carries an alert.
+
+/// A playlist's cover (#3552): the photo it was given, else the first song's cover. `revision` redraws it
+/// after a new photo is saved or the old one removed.
+struct PlaylistArtwork: View {
+    let playlist: MusicPlaylist
+    var size: CGFloat?
+    var revision = 0
+    @State private var custom: CGImage?
+
+    var body: some View {
+        Group {
+            if let custom {
+                Color.clear.aspectRatio(1, contentMode: .fit)
+                    .overlay { Image(decorative: custom, scale: 1).resizable().scaledToFill() }
+                    .frame(width: size, height: size)
+                    .posterClip(RoundedRectangle(cornerRadius: max(4, (size ?? 100) * 0.12), style: .continuous))
+            } else {
+                MusicArtwork(url: playlist.tracks.first(where: { $0.artwork != nil })?.artwork, size: size, symbol: "music.note.list")
+            }
+        }
+        .task(id: "\(playlist.id)#\(revision)") {
+            let id = playlist.id
+            custom = await Task.detached(priority: .userInitiated) { MusicPlaylistArtwork.load(id: id) }.value
+        }
+    }
+}
 
 /// "Add to Playlist" in a song's menu: New Playlist, which makes one holding the songs, then the playlists.
 struct MusicPlaylistMenu: View {
@@ -183,9 +210,8 @@ struct MusicPlaylistsView: View {
     }
 
     @ViewBuilder private func playlistLabel(_ playlist: MusicPlaylist, asTile: Bool, selected: Bool?) -> some View {
-        let artwork = playlist.tracks.first(where: { $0.artwork != nil })?.artwork
         if asTile {
-            MusicPlaylistCover(title: playlist.name, artwork: artwork, count: playlist.tracks.count)
+            MusicPlaylistCover(title: playlist.name, artwork: nil, count: playlist.tracks.count, playlist: playlist)
                 .overlay(alignment: .topTrailing) {
                     if let selected {
                         MusicSelectionMark(selected: selected)
@@ -195,7 +221,7 @@ struct MusicPlaylistsView: View {
         } else {
             HStack(spacing: MusicLayout.gap) {
                 if let selected { MusicSelectionMark(selected: selected) }
-                MusicArtwork(url: artwork, size: MusicLayout.art, symbol: "music.note.list")
+                PlaylistArtwork(playlist: playlist, size: MusicLayout.art)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(playlist.name).font(.headline).lineLimit(1).foregroundStyle(.primary)
                     Text(L10n.text("%lld songs", playlist.tracks.count))
@@ -222,6 +248,14 @@ struct MusicPlaylistView: View {
     @State private var deleting = false
     @State private var selection = MusicBatchSelection()
     @State private var name = ""
+    #if !os(tvOS)
+    /// The playlist's own photo (#3552): asked for here, redrawn by bumping `artworkRevision`.
+    @State private var choosingPhoto = false
+    @State private var artworkRevision = 0
+    #if os(iOS)
+    @State private var pickedPhoto: PhotosPickerItem?
+    #endif
+    #endif
 
     var body: some View {
         let playlist = store.playlists.playlist(id)
@@ -229,6 +263,12 @@ struct MusicPlaylistView: View {
         let title = playlist?.name ?? ""
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                #if !os(tvOS)
+                // A photo the listener gave the playlist leads the page (#3552); without one the page stays as it was.
+                if let playlist, artworkRevision >= 0, MusicPlaylistArtwork.exists(id: playlist.id) {
+                    PlaylistArtwork(playlist: playlist, size: 72, revision: artworkRevision)
+                }
+                #endif
                 if selection.active {
                     let ids = Set(tracks.map(\.id))
                     let chosen = tracks.filter { selection.ids.contains($0.id) }
@@ -274,6 +314,30 @@ struct MusicPlaylistView: View {
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
+        #if os(iOS)
+        .photosPicker(isPresented: $choosingPhoto, selection: $pickedPhoto, matching: .images)
+        .onChange(of: pickedPhoto) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let jpeg = MusicPlaylistArtwork.prepare(data) {
+                    try? MusicPlaylistArtwork.save(jpeg, id: id)
+                    artworkRevision += 1
+                }
+                pickedPhoto = nil
+            }
+        }
+        #elseif os(macOS)
+        .fileImporter(isPresented: $choosingPhoto, allowedContentTypes: [.image]) { result in
+            guard case .success(let url) = result else { return }
+            let scoped = url.startAccessingSecurityScopedResource()
+            let data = try? Data(contentsOf: url)
+            if scoped { url.stopAccessingSecurityScopedResource() }
+            if let data, let jpeg = MusicPlaylistArtwork.prepare(data) {
+                try? MusicPlaylistArtwork.save(jpeg, id: id)
+                artworkRevision += 1
+            }
+        }
+        #endif
     }
 
     private func header(_ tracks: [MusicTrack], title: String) -> some View {
@@ -304,6 +368,19 @@ struct MusicPlaylistView: View {
                     }
                     .disabled(tracks.isEmpty)
                     Button { name = title; renaming = true } label: { Label(L10n.text("Rename"), systemImage: "pencil") }
+                    #if !os(tvOS)
+                    // The playlist's own photo (#3552): asked for as the reader asks for its background.
+                    Divider()
+                    Button { choosingPhoto = true } label: {
+                        Label(L10n.text(MusicPlaylistArtwork.exists(id: id) ? "Change Image…" : "Choose Image…"), systemImage: "photo")
+                    }
+                    if MusicPlaylistArtwork.exists(id: id) {
+                        Button(role: .destructive) {
+                            MusicPlaylistArtwork.remove(id: id)
+                            artworkRevision += 1
+                        } label: { Label(L10n.text("Remove"), systemImage: "trash") }
+                    }
+                    #endif
                     Divider()
                     Button(role: .destructive) { deleting = true } label: { Label(L10n.text("Delete Playlist"), systemImage: "trash") }
                 } label: {
@@ -326,6 +403,7 @@ struct MusicPlaylistCover: View {
     var symbol = "music.note.list"
     var tint: Color?
     var size: CGFloat?
+    var playlist: MusicPlaylist?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -337,6 +415,8 @@ struct MusicPlaylistCover: View {
                     }
                     .frame(width: size, height: size)
                     .accessibilityHidden(true)
+            } else if let playlist {
+                PlaylistArtwork(playlist: playlist, size: size).accessibilityHidden(true)
             } else {
                 MusicArtwork(url: artwork, size: size, symbol: symbol)
                     .accessibilityHidden(true)

@@ -7,6 +7,8 @@ struct WatchNowPhonePage: View {
     @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
+    /// The bar's Clear history asking, as on the history page itself (#3520).
+    @State private var confirmsDelete = false
 
     var body: some View {
         ScrollView {
@@ -21,13 +23,33 @@ struct WatchNowPhonePage: View {
         #if os(iOS)
         .toolbar(.visible, for: .navigationBar)
         #endif
+        // Use the history page's confirmation for Clear history (#3520).
+        .toolbar {
+            if !store.visibleHistory.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button(L10n.text("Clear history"), systemImage: "trash", role: .destructive) { confirmsDelete = true }
+                    } label: {
+                        Label(L10n.text("More"), systemImage: "ellipsis")
+                    }
+                    .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: clearHistory)
+                    .accessibilityIdentifier("home.clearHistory")
+                }
+            }
+        }
         #if os(macOS)
         .bandlessToolbar()
         #endif
         .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
     }
 
+    /// The same removal as the history page's Clear history: every title the viewer can see, with its cached content.
+    private func clearHistory() {
+        store.playbackHistory.remove(Set(store.visibleHistory.map(\.id)))
+    }
+
     @ViewBuilder private var rows: some View {
+        // In the viewer's order, with the sources they added (#3808).
         ForEach(store.watchNowRows(config, shown: sections)) { row in
             switch row {
             case .section:

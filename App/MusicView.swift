@@ -510,6 +510,8 @@ struct MusicTrackRow: View {
     var removeFromPlaylist: (() -> Void)?
     var isSelected: Bool?
     var artistOnly = false
+    /// In Cached Songs: exports the saved copy from the row's menu.
+    var export: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
@@ -576,6 +578,9 @@ struct MusicTrackRow: View {
                 MusicVideoMenuItem(track: track)
                 Divider()
                 MusicDownloadMenuItems(tracks: [track])
+                if let export {
+                    Button(L10n.text("Export"), systemImage: "square.and.arrow.up", action: export)
+                }
                 if let removeFromHistory { MusicRemoveFromHistoryButton(action: removeFromHistory) }
                 if let removeFromPlaylist {
                     Divider()

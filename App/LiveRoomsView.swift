@@ -8,6 +8,7 @@ struct LivePlatformView: View {
     let platform: LivePlatform
     var initialQuery = ""
     private let fixedArea: LiveArea?
+    @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var groups: [LiveAreaGroup] = []
     @State private var groupID: String?
@@ -90,6 +91,7 @@ struct LivePlatformView: View {
         }
     }
 
+    private var areaPinScope: String { PinnedTabs.scope(kind: "livePlatform", owner: platform.id) }
     @ViewBuilder private var browse: some View {
         if platform.account == "douyin" && !searchable { DouyinSignInBanner() }
         if fixedArea == nil { filters }
@@ -142,10 +144,16 @@ struct LivePlatformView: View {
         } else if groups.count > 1 || (selectedGroup?.areas.count ?? 0) > 1 {
             VStack(alignment: .leading, spacing: 4) {
                 if groups.count > 1 {
-                    filterRow {
-                        ForEach(groups) { group in
-                            Chip(title: group.name, selected: group.id == groupID) {
+                    filterRow(scrollTo: groupID) {
+                        ForEach(store.pinnedTabs.arrange(groups, scope: areaPinScope, id: \.id)) { group in
+                            let pinned = store.pinnedTabs.contains(scope: areaPinScope, id: group.id)
+                            Chip(title: group.name, selected: group.id == groupID, symbol: pinned ? "pin.fill" : nil) {
                                 if group.id != groupID, let first = defaultArea(in: group) { select(first, in: group) }
+                            }
+                            .id(group.id)
+                            .pinTabMenu(pinned: pinned) {
+                                store.pinnedTabs.toggle(scope: areaPinScope, id: group.id)
+                                if !pinned, group.id != groupID, let first = defaultArea(in: group) { select(first, in: group) }
                             }
                         }
                     }
@@ -157,8 +165,8 @@ struct LivePlatformView: View {
         }
     }
 
-    private func filterRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ChipRow {
+    private func filterRow<Content: View>(scrollTo: String? = nil, @ViewBuilder content: () -> Content) -> some View {
+        ChipRow(scrollTo: scrollTo) {
             GlassGroup(spacing: 8) {
                 LazyHStack(spacing: 8) { content() }
             }.padding(.vertical, 4)
@@ -167,12 +175,18 @@ struct LivePlatformView: View {
 
     private func subcategoryRow(_ group: LiveAreaGroup) -> some View {
         let listTitle = L10n.text("All Categories")
+        let scope = subcategoryPinScope(group)
         return HStack(spacing: 10) {
             ScrollViewReader { proxy in
                 filterRow {
-                    ForEach(group.areas) { value in
-                        Chip(title: value.name, selected: value == area) { select(value, in: group) }
+                    ForEach(store.pinnedTabs.arrange(group.areas, scope: scope, id: \.id)) { value in
+                        let pinned = store.pinnedTabs.contains(scope: scope, id: value.id)
+                        Chip(title: value.name, selected: value == area, symbol: pinned ? "pin.fill" : nil) { select(value, in: group) }
                             .id(value.id)
+                            .pinTabMenu(pinned: pinned) {
+                                store.pinnedTabs.toggle(scope: scope, id: value.id)
+                                if !pinned { select(value, in: group) }
+                            }
                     }
                 }
                 #if os(tvOS)
@@ -224,7 +238,7 @@ struct LivePlatformView: View {
                 let listing = try await LiveCatalog.browse(platform)
                 guard !Task.isCancelled else { return }
                 groups = listing.groups; feed = listing.feed
-                var group = groups.first
+                var group = store.pinnedTabs.firstPinned(groups, scope: areaPinScope, id: \.id) ?? groups.first
                 var chosen = group.flatMap(defaultArea(in:))
                 #if DEBUG
                 // `-qaLiveArea <name>` opens that area, for screenshots.
@@ -267,8 +281,12 @@ struct LivePlatformView: View {
         more()
     }
 
+    private func subcategoryPinScope(_ group: LiveAreaGroup) -> String { areaPinScope + "|" + group.id }
+
     private func defaultArea(in group: LiveAreaGroup) -> LiveArea? {
-        group.areas.first { ["全部", "all", "全部直播"].contains($0.name.lowercased()) } ?? group.areas.first
+        store.pinnedTabs.firstPinned(group.areas, scope: subcategoryPinScope(group), id: \.id)
+            ?? group.areas.first { ["全部", "all", "全部直播"].contains($0.name.lowercased()) }
+            ?? group.areas.first
     }
 
     /// The next page of the selected area.
@@ -561,7 +579,10 @@ struct LiveSearchResults: View {
             guard !Task.isCancelled else { return }
             await withTaskGroup(of: (LivePlatform, Result<[LiveRoom], Error>).self) { group in
                 for platform in platforms {
-                    group.addTask { await (platform, Result { try await LiveCatalog.search(platform, keyword: query) }) }
+                    group.addTask {
+                        do { return (platform, .success(try await LiveCatalog.search(platform, keyword: query))) }
+                        catch { return (platform, .failure(error)) }
+                    }
                 }
                 for await (platform, result) in group where !Task.isCancelled {
                     switch result {
