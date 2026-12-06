@@ -219,6 +219,12 @@ enum QALaunch {
                 if !store.favorites.contains(item) { store.favorites.toggle(item) }
             }
         }
+        #if os(iOS)
+        // `-qaAutoScroll <delay>` scrolls the open page's biggest list up and down for 20 s after that many seconds and
+        // writes the late frames to Library/Caches/qa-scroll.txt (the Novels meter, `QAScroller`, for any page).
+        let scrollDelay = UserDefaults.standard.double(forKey: "qaAutoScroll")
+        if scrollDelay > 0 { Task { try? await Task.sleep(for: .seconds(scrollDelay)); QAScroller.shared.start() } }
+        #endif
         if let section { store.section = section }
         if let page, page.hasPrefix("search:") {
             // Let the tab settle first: switching sections suspends a search that is already running.
@@ -488,6 +494,9 @@ enum QALaunch {
         } else if section == self.section, page == "account" {
             // `-qaPage account`: Settings › Account; `-qaAccounts <url>` for a local server (yingxia-accounts test/serve.mjs).
             AccountView()
+        } else if section == self.section, page == "account-feedback" {
+            // `-qaPage account-feedback`: Settings › Account › Your Feedback (with `-qaAccounts` and `-qaAccountToken`).
+            QAAccountFeedback()
         } else if section == self.section, page == "pro-testflight" {
             // `-qaPage pro-testflight`: Settings › Account › Join Yingxia Pro on TestFlight (with `-qaAccounts` and `-qaAccountToken`).
             #if !os(tvOS)
@@ -693,7 +702,7 @@ enum QALaunch {
         guard section == self.section, let page else { return false }
         if page.hasPrefix("backup") || page.hasPrefix("subscriptions-") { return true }
         if page.hasPrefix("downloads-show:") { return true }
-        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit"].contains(page.split(separator: ":").first.map(String.init) ?? "")
+        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "account-feedback", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit"].contains(page.split(separator: ":").first.map(String.init) ?? "")
     }
 }
 

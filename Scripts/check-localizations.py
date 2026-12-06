@@ -30,7 +30,7 @@ english_labels = {"Filter Type": "Type", "Filter Genre": "Genre", "Catalog Serie
                   "Following Calendar": "My Shows", "Episode %@ / %@": "Ep %@ of %@", "Unfollowed Show": "Unfollowed",
                   "New episodes show up in Following Calendar": "New episodes show up in My Shows",
                   "Pull request: merged": "Merged", "Feedback status: closed": "Closed", "Feedback status: open": "Open",
-                  "Pro until %@": "Until %@", "Preparing download · %@": "Preparing downloaded video · %@",
+                  "Pro until %@": "Until %@", "Studio (Player Style)": "Studio", "Preparing download · %@": "Preparing downloaded video · %@",
                   "The stream isn't responding…": "The stream isn’t responding…"}
 for language, table in tables.items():
     assert table.keys() == source.keys(), f"Mismatched keys: {language}"

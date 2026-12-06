@@ -230,6 +230,10 @@ struct PlaybackView: View {
         // Translated subtitles are translated here, where Translation can ask to download a language.
         .subtitleTranslation()
         .playbackModeAlert(session: session)
+        #if !os(tvOS)
+        // Liquid Glass or Classic (`PlayerControlsStyle`): the failure screen and its buttons too.
+        .playerControlsStyle()
+        #endif
         #if os(macOS)
         .frame(minWidth: 880, minHeight: 540)
         #endif
@@ -253,7 +257,7 @@ struct PlaybackView: View {
             }
             if let parked = FloatingPlayback.shared.take(session) {
                 // Back from Picture in Picture: the video plays on where it is.
-                startCatalogPlayback(session, channel: channel, store: store, resuming: true)
+                reclaim(parked)
                 // Turned landscape before it floated (#2483): closing the screen dropped the turn, so put it back.
                 // Only for a player of its own screen (a watch page turns for itself), and not on a foldable's
                 // large inner screen, which plays the way it is held (#1967).
@@ -476,6 +480,7 @@ struct PlaybackView: View {
         ChromeRow { chromeTitle; chromeButtons; chromeClose }
             .padding(16)
             .frame(maxHeight: .infinity, alignment: .top)
+            .playerControlsStyle()
         .subtitleImport(files: $importsSubtitleFile, address: $asksSubtitleAddress, search: $searchesSubtitles, subtitles: session.externalSubtitles, slot: subtitleSlot)
         .playerEpisodesSheet(isPresented: $showsEpisodes, channel: channel)
         .playerChannelsSheet(isPresented: $showsChannels, channel: channel, session: session)
@@ -493,7 +498,7 @@ struct PlaybackView: View {
     private var chromeTitle: some View {
         Text(channel.name).font(.headline).lineLimit(1)
             .padding(.horizontal, 18).padding(.vertical, 11)
-            .glassSurface(.regular, in: Capsule())
+            .playerSurface(.regular, in: Capsule())
     }
 
     private var chromeButtons: some View {
@@ -604,6 +609,23 @@ struct PlaybackView: View {
         showsChrome = true
         scheduleHide()
     }
+
+    #if os(iOS)
+    /// Links a session back from Picture in Picture to the store again. The queue may have moved it on to a later
+    /// episode in the window, which only the window followed (#4519): the player then moves on to that episode, and
+    /// `.onChange(of: channel)` links it, rather than linking the session to the episode the player showed before.
+    private func reclaim(_ parked: FloatingPlayback.Parked) {
+        let decision = FloatingReturn.decide(reached: parked.channel, shown: channel, playing: store.playing)
+        if decision != .relink {
+            Diagnostics.shared.record(.info, "player", "back from Picture in Picture on a later episode name=\(parked.channel.name) \(decision)")
+        }
+        switch decision {
+        case .relink: startCatalogPlayback(session, channel: channel, store: store, resuming: true)
+        case .follow: store.playing = parked.channel
+        case .wait: break
+        }
+    }
+    #endif
 
     /// Opening the player shows the controls for a moment, except at the top of a watch page, which plays by itself.
     /// Another episode taking over the open player (auto-play at the end of one, Next) leaves them as they were: still
@@ -784,7 +806,7 @@ struct PlaybackView: View {
                                 .textSelection(.enabled).padding(14)
                         }
                         .frame(maxHeight: 120)
-                        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .playerSurface(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous), backed: true)
                         .padding(.top, 12)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     }
@@ -802,7 +824,7 @@ struct PlaybackView: View {
                        alternate: switchLineAction.map { (L10n.text("Switch Line"), "arrow.triangle.2.circlepath", $0) },
                        next: nextAction, goBack: { dismiss() }, backTitle: L10n.text("Close"))
                 .padding(30).frame(maxWidth: 480)
-                .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous)).padding(30)
+                .playerSurface(.regular, in: RoundedRectangle(cornerRadius: 30, style: .continuous), backed: true).padding(30)
             #endif
         }
     }
@@ -1117,6 +1139,26 @@ private final class TitleSafePlayerController: AVPlayerViewController {
         let wanted = UIEdgeInsets(top: max(0, Self.titleSafe.top - (given.top - extra.top)), left: max(0, Self.titleSafe.left - (given.left - extra.left)),
                                   bottom: max(0, Self.titleSafe.bottom - (given.bottom - extra.bottom)), right: max(0, Self.titleSafe.right - (given.right - extra.right)))
         if wanted != extra { additionalSafeAreaInsets = wanted }
+        applyLoadingIndicator()
+    }
+
+    /// AVKit's own buffering wheel, which it spins in the middle of the screen over the content overlay. While the wait's
+    /// dots or words show (`PlaybackWaitLayer`), they are the loading mark, and the wheel spun over them.
+    var hidesLoadingIndicator = false {
+        didSet { if hidesLoadingIndicator != oldValue { applyLoadingIndicator() } }
+    }
+    private weak var loadingIndicator: UIView?
+    private func applyLoadingIndicator() {
+        guard isViewLoaded else { return }
+        if loadingIndicator == nil, hidesLoadingIndicator { loadingIndicator = Self.findLoadingIndicator(in: view) }
+        // Its insides, not the view itself: AVKit shows and hides the view as playback waits and goes on.
+        loadingIndicator?.subviews.forEach { if $0.isHidden != hidesLoadingIndicator { $0.isHidden = hidesLoadingIndicator } }
+    }
+    /// A private class (AVLoadingIndicatorView in tvOS 26 and 27); if a later AVKit has none, its wheel just stays.
+    private static func findLoadingIndicator(in view: UIView) -> UIView? {
+        if NSStringFromClass(type(of: view)).hasSuffix("LoadingIndicatorView") { return view }
+        for child in view.subviews { if let found = findLoadingIndicator(in: child) { return found } }
+        return nil
     }
 }
 
@@ -1254,6 +1296,34 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         var chooseSubtitle: ((AVMediaSelectionOption?, AVMediaSelectionGroup) -> Void)?
         var readyObservation: NSKeyValueObservation?
         var onReadyForDisplay: @MainActor (Bool) -> Void = { _ in }
+        /// When the current stall began, for hiding AVKit's wheel once the wait's words come (`appearAfter`).
+        private var stalledSince: Date?, timedStall: Date?
+        /// Hides AVKit's buffering wheel while the wait draws its own mark: the dots from the start, a stall's words once
+        /// they appear. Classic keeps the wheel, as before the dots.
+        @MainActor func showWait(_ waiting: PlaybackWaitContent?, in controller: AVPlayerViewController) {
+            guard let controller = controller as? TitleSafePlayerController else { return }
+            guard let waiting, waiting.showsWords, !LoadingStyle.isClassic else {
+                stalledSince = nil
+                controller.hidesLoadingIndicator = false
+                return
+            }
+            if waiting.starting {
+                stalledSince = nil
+                controller.hidesLoadingIndicator = true
+                return
+            }
+            let since = stalledSince ?? waiting.since ?? Date()
+            stalledSince = since
+            let left = waiting.appearAfter - Date().timeIntervalSince(since)
+            controller.hidesLoadingIndicator = left <= 0
+            guard left > 0, timedStall != since else { return }
+            timedStall = since
+            Task { @MainActor [weak self, weak controller] in
+                try? await Task.sleep(for: .seconds(left))
+                guard let self, self.stalledSince == since else { return }
+                controller?.hidesLoadingIndicator = true
+            }
+        }
         #if os(tvOS)
         func playerViewController(_ playerViewController: AVPlayerViewController, didSelect mediaSelectionOption: AVMediaSelectionOption?,
                                   in mediaSelectionGroup: AVMediaSelectionGroup) {
@@ -1335,6 +1405,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         let gravity: AVLayerVideoGravity = fills.wrappedValue ? .resizeAspectFill : .resizeAspect
         if controller.videoGravity != gravity { controller.videoGravity = gravity }
         context.coordinator.host?.rootView = overlay
+        context.coordinator.showWait(waiting, in: controller)
         context.coordinator.onReadyForDisplay = onReadyForDisplay
         context.coordinator.chooseSubtitle = chooseSubtitle
         context.coordinator.exit = exitWhileWaiting
@@ -2345,7 +2416,7 @@ private struct DesktopBoostLabel: View {
             .font(.subheadline.weight(.semibold).monospacedDigit())
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassSurface(.regular, in: Capsule())
+            .playerSurface(.regular, in: Capsule(), backed: true)
             .padding(.top, 56)
             .frame(maxHeight: .infinity, alignment: .top)
             .allowsHitTesting(false)
@@ -2435,7 +2506,7 @@ private struct DesktopVolumeLabel: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                .glassSurface(.regular, in: Capsule())
+                .playerSurface(.regular, in: Capsule(), backed: true)
                 .environment(\.colorScheme, .dark)
                 .padding(.top, top)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -2456,7 +2527,11 @@ private struct DesktopPlaybackRoot: View {
     let pip: DesktopPictureInPicture
     let window: PlaybackWindow
     let store: Store
-    var body: some View { DesktopPlaybackView(channel: channel, session: session, pip: pip, window: window).environment(store) }
+    var body: some View {
+        DesktopPlaybackView(channel: channel, session: session, pip: pip, window: window).environment(store)
+            // Liquid Glass or Classic (`PlayerControlsStyle`), for every button and label in the player.
+            .playerControlsStyle()
+    }
 }
 
 private struct DesktopPlaybackView: View {
@@ -2586,7 +2661,7 @@ private struct DesktopPlaybackView: View {
                                alternate: switchLineAction.map { (L10n.text("Switch Line"), "arrow.triangle.2.circlepath", $0) },
                                next: nextAction)
                         .padding(28).frame(maxWidth: 460)
-                        .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous)).padding()
+                        .playerSurface(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous), backed: true).padding()
                         .environment(\.colorScheme, .dark)
                 }
                 if let playingOn {
@@ -4182,7 +4257,7 @@ struct FrameSaverNotice: View {
                     .font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .glassSurface(.regular, in: Capsule())
+                    .playerSurface(.regular, in: Capsule(), backed: true)
                     .environment(\.colorScheme, .dark)
                     .padding(.horizontal, 24)
                     .padding(.top, top)
@@ -4212,7 +4287,7 @@ private extension View {
     func mobileFailureLink() -> some View {
         font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.72))
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .glassSurface(.regular.interactive(), in: Capsule()).contentShape(Capsule())
+            .playerSurface(.regular.interactive(), in: Capsule(), backed: true).contentShape(Capsule())
     }
 }
 #endif

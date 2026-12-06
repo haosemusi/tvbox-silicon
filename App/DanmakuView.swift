@@ -557,7 +557,10 @@ final class DanmakuEngine: @unchecked Sendable {
                 return
             }
             // A new track or time offset supplies a new revision even when its first comment is unchanged.
-            if revision == self.revision, !self.comments.isEmpty, comments.count > self.comments.count,
+            // A live comment that Density or a blocked word hides leaves the filtered list as it was, so the same
+            // length counts too: taken for a new track, every such comment cleared the screen, and in a busy room
+            // the comments showed for a moment at the right edge and vanished (#4237).
+            if revision == self.revision, !self.comments.isEmpty, comments.count >= self.comments.count,
                comments.first == self.comments.first, comments[self.comments.count - 1] == self.comments.last {
                 self.comments = comments; return
             }

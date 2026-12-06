@@ -184,7 +184,7 @@ struct DiscoverView: View {
                     .modifier(DiscoverScrollReader(space: "discoverScroll"))
                 }
                 .coordinateSpace(name: "discoverScroll")
-                .modifier(DiscoverScrollObserver(offset: Binding(get: { heroState.scrollY }, set: { value in
+                .modifier(DiscoverScrollObserver { value in
                     // Past the hero's foot the backdrop has faded out and nothing else follows the scroll: the offset
                     // stops there, so scrolling the shelves no longer draws the backdrop again on every frame (#3412).
                     let y = min(value, heroHeight)
@@ -192,7 +192,7 @@ struct DiscoverView: View {
                     // Only crossing the hero's foot changes the toolbar, so scrolling doesn't evaluate the page again.
                     let past = value > heroHeight - 140
                     if pastHero != past { pastHero = past }
-                })))
+                })
                 .scrollIndicators(.hidden)
                 #if DEBUG
                 .modifier(DiscoverQAAnchor())
@@ -597,7 +597,8 @@ struct DiscoverView: View {
             }
             #else
             DiscoverRail {
-                HStack(spacing: 13) {
+                // Lazy, as the other rails: an eager stack laid out every card of the row each time it scrolled in.
+                LazyHStack(spacing: 13) {
                     ForEach([TMDBCatalog.Feed.family, .animation, .kids], id: \.self) { feed in
                         RouteLink { DiscoverBrowseView(title: feed.title, filter: .genre(feed == .family ? 10751 : feed == .kids ? 10762 : 16, type: feed == .family ? .movie : .tv)) } label: {
                             HStack(spacing: 15) {
@@ -645,7 +646,7 @@ struct DiscoverView: View {
         }
         #else
         DiscoverRail {
-            HStack(spacing: 13) {
+            LazyHStack(spacing: 13) {
                 ForEach([TMDBCatalog.Feed.topTelevision, .topMovies], id: \.self) { feed in
                     RouteLink { DiscoverListView(feed: feed, initial: model.pages[feed]) } label: {
                         DiscoverRankingCard(feed: feed, items: Array(model.items(feed).prefix(15)), width: min(width - 33, 520))
@@ -749,7 +750,9 @@ struct DiscoverView: View {
             }.scrollClipDisabled().focusSection()
             #else
             DiscoverRail {
-                HStack(spacing: 13) {
+                // Lazy: each collection card holds a rail of its own, and an eager stack laid out every card and every
+                // title in them whenever the row scrolled into view (35-45 ms on an M5 simulator, many dropped frames).
+                LazyHStack(spacing: 13) {
                     ForEach(feeds, id: \.self) { feed in
                         if !model.items(feed).isEmpty {
                             DiscoverCollection(feed: feed, items: Array(model.items(feed).prefix(8)))
@@ -843,11 +846,19 @@ private struct DiscoverHeroBackground: View {
                         group.addTask {
                             let details = try? await TMDBMatch.details(item.mediaType, id: item.id, season: nil)
                             #if os(tvOS)
-                            let url = details?.backdrop ?? item.backdrop ?? item.poster
+                            let candidates = [details?.backdrop, item.backdrop, item.poster]
                             #else
-                            let url = details?.heroPoster ?? item.poster
+                            let candidates = [details?.heroPoster, item.poster]
                             #endif
-                            let paint = if let url { await DiscoverPainter.shared.paint(url) } else { nil as DiscoverPaint? }
+                            // A missing or failed first choice must not leave the hero on a flat colour (#4564):
+                            // try each cover in order, skipping repeats so a failed URL isn't fetched twice.
+                            var seen = Set<URL>()
+                            var paint: DiscoverPaint?
+                            for url in candidates.compactMap({ $0 }) {
+                                guard seen.insert(url).inserted else { continue }
+                                paint = await DiscoverPainter.shared.paint(url)
+                                if paint != nil { break }
+                            }
                             return (item.key, details, paint)
                         }
                     }
@@ -987,6 +998,7 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
         layout.minimumLineSpacing = 0; layout.minimumInteritemSpacing = 0
         let view = HeroPagerCollectionView(frame: .zero, collectionViewLayout: layout)
         view.page = { [weak coordinator = context.coordinator] in coordinator?.selectedIndex ?? 0 }
+        view.settle = { [weak coordinator = context.coordinator] in coordinator?.settle($0) }
         view.backgroundColor = .clear; view.isPagingEnabled = true
         view.isDirectionalLockEnabled = true; view.decelerationRate = .fast
         view.showsHorizontalScrollIndicator = false
@@ -1004,6 +1016,8 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
         if let selection, let index = items.firstIndex(where: { $0.key == selection }), view.bounds.width > 0 {
             let target = CGFloat(index) * view.bounds.width
             if abs(view.contentOffset.x - target) > 1 {
+                context.coordinator.heading = index
+                context.coordinator.moving = true
                 dragging(true)
                 view.setContentOffset(CGPoint(x: target, y: 0), animated: context.transaction.animation != nil)
                 if context.transaction.animation == nil { context.coordinator.finish(view) }
@@ -1013,6 +1027,10 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
         var parent: DiscoverNativeHeroPager
         var needsReload = false
+        /// A swipe or a page dot is moving the pager and `finish` has not run yet.
+        var moving = false
+        /// The page that move is heading for: where a released swipe will come to rest, or the dot's page.
+        var heading: Int?
         init(_ parent: DiscoverNativeHeroPager) { self.parent = parent }
         var selectedIndex: Int { parent.selection.flatMap { key in parent.items.firstIndex { $0.key == key } } ?? 0 }
         func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int { parent.items.count }
@@ -1032,7 +1050,11 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
             }.margins(.all, 0)
             return cell
         }
-        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { parent.dragging(true) }
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { moving = true; heading = nil; parent.dragging(true) }
+        func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+            guard scrollView.bounds.width > 0 else { return }
+            heading = Int((targetContentOffset.pointee.x / scrollView.bounds.width).rounded())
+        }
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             guard scrollView.bounds.width > 0 else { return }
             parent.progress(scrollView.contentOffset.x / scrollView.bounds.width)
@@ -1043,9 +1065,24 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
         func finish(_ scrollView: UIScrollView) {
             guard scrollView.bounds.width > 0, !parent.items.isEmpty else { parent.dragging(false); return }
             let index = min(max(Int((scrollView.contentOffset.x / scrollView.bounds.width).rounded()), 0), parent.items.count - 1)
+            moving = false; heading = nil
             parent.selection = parent.items[index].key
             parent.dragging(false)
             if needsReload, let view = scrollView as? UICollectionView { needsReload = false; view.reloadData() }
+        }
+        /// Ends a move the pager can no longer end by itself. When the pager leaves the window partway through a swipe
+        /// or a page dot's animation (another tab chosen, a title opened), UIKit stops the motion where it is and sends
+        /// none of the callbacks that call `finish`: the pager stayed between two titles, with both backdrops mixed
+        /// behind it, until the next swipe. Called when the pager leaves the window and when it comes back.
+        func settle(_ view: UICollectionView) {
+            guard view.bounds.width > 0, !parent.items.isEmpty, !view.isTracking else { return }
+            let page = view.contentOffset.x / view.bounds.width
+            guard moving || view.isDecelerating || abs(page - page.rounded()) > 0.001 else { return }
+            let index = min(max(heading ?? Int(page.rounded()), 0), parent.items.count - 1)
+            let x = CGFloat(index) * view.bounds.width
+            // Setting the offset without animation also stops a deceleration that is still running.
+            view.setContentOffset(CGPoint(x: x, y: 0), animated: false)
+            finish(view)
         }
     }
 }
@@ -1055,7 +1092,12 @@ private struct DiscoverNativeHeroPager: UIViewRepresentable {
 /// the pages out again and goes back to the selected one.
 private final class HeroPagerCollectionView: UICollectionView {
     var page: () -> Int = { 0 }
+    var settle: (UICollectionView) -> Void = { _ in }
     private var pageSize: CGSize = .zero
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        settle(self)
+    }
     override func layoutSubviews() {
         guard bounds.size != pageSize, bounds.width > 0 else { return super.layoutSubviews() }
         pageSize = bounds.size
@@ -1179,15 +1221,38 @@ struct DiscoverScrollReader: ViewModifier {
     }
 }
 
+/// Hands the scroll offset to `action` on every change. An action, not a `Binding`: SwiftUI reads a binding's value
+/// whenever it updates the view holding it, so a getter reading the page's scroll state made the page depend on the
+/// offset, and every frame of a scroll evaluated it again.
 struct DiscoverScrollObserver: ViewModifier {
-    @Binding var offset: CGFloat
+    let action: (CGFloat) -> Void
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 18, macOS 15, tvOS 18, *) {
             content.onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
-            } action: { _, value in offset = value }
+            } action: { _, value in action(value) }
         } else {
-            content.onPreferenceChange(DiscoverScrollKey.self) { offset = $0 }
+            content.onPreferenceChange(DiscoverScrollKey.self) { action($0) }
+        }
+    }
+}
+
+/// The hero's title: TMDB often returns a logo URL whose image is missing or cannot load. Keep the
+/// text title as the fallback so the top of the hero is never blank (#4564). Recreated when the
+/// logo URL changes, so a failed load on one title doesn't hide the next title's logo.
+private struct DiscoverHeroLogo: View {
+    let item: TMDBCatalog.Item
+    let logo: URL?
+    @State private var failed = false
+    var body: some View {
+        Group {
+            if let logo, !failed {
+                TMDBArtwork(url: logo, maxPixels: 1000, fill: false, onFailure: { failed = true })
+                    .accessibilityLabel(item.name)
+            } else {
+                Text(item.name).font(.system(size: 40, weight: .semibold))
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
+            }
         }
     }
 }
@@ -1199,15 +1264,8 @@ private struct DiscoverHero: View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Group {
-                    if let logo = details?.logo {
-                        TMDBArtwork(url: logo, maxPixels: 1000, fill: false)
-                            .accessibilityLabel(item.name)
-                    } else {
-                        Text(item.name).font(.system(size: 40, weight: .semibold))
-                            .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
-                    }
-                }
+                DiscoverHeroLogo(item: item, logo: details?.logo)
+                    .id("\(item.key)-\(details?.logo?.absoluteString ?? "text")")
                 .frame(width: proxy.size.width * 0.8, height: 145, alignment: .bottom)
                 .padding(.bottom, 15)
                 Text([details?.genres.prefix(2).joined(separator: " / ") ?? item.genreNames,
@@ -1276,7 +1334,7 @@ private struct DiscoverCollection: View {
                     }.frame(width: 450, height: 270).clipped()
                 }.buttonStyle(.plain)
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 27.5) {
+                    LazyHStack(alignment: .top, spacing: 27.5) {
                         ForEach(items, id: \.key) { item in
                             RouteLink { DiscoverDetailView(item: item) } label: {
                                 DiscoverTile(item: item, landscape: true).frame(width: 160)

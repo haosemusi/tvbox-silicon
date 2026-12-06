@@ -120,9 +120,13 @@ struct MusicView: View {
         .tabTitle(L10n.text("Music"))
         #if !os(tvOS)
         .toolbar {
-            Button { showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
-                .accessibilityLabel(L10n.text("Music Settings"))
-                .accessibilityIdentifier("music.settings")
+            // One group: Player Style beside Music Settings.
+            ToolbarItemGroup {
+                if MusicPlayerSkin.offered.count > 1 { MusicPlayerStyleButton() }
+                Button { showsSettings = true } label: { Image(systemName: "slider.horizontal.3") }
+                    .accessibilityLabel(L10n.text("Music Settings"))
+                    .accessibilityIdentifier("music.settings")
+            }
         }
         #endif
         #if os(tvOS)
@@ -173,10 +177,14 @@ struct MusicView: View {
                     } else if typed.isEmpty {
                         MusicNowPlayingButton()
                     }
-                    Button { showsSettings = true } label: { Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3") }
-                        .glassPill()
-                        .accessibilityIdentifier("music.settings")
-                        .padding(.bottom, 12)
+                    HStack(spacing: 24) {
+                        Button { showsSettings = true } label: { Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3") }
+                            .glassPill()
+                            .accessibilityIdentifier("music.settings")
+                        if MusicPlayerSkin.offered.count > 1 { MusicPlayerStyleButton().menuStyle(.button).glassPill() }
+                    }
+                    .focusSection()
+                    .padding(.bottom, 12)
                     #endif
                     platforms
                     if let platform, let account = store.musicAccounts.accounts[platform] {

@@ -52,6 +52,10 @@ struct SitesView: View {
     /// address, while the pinned, built-in, Telegram and hidden groups share the page but have no
     /// subscription entry, so only a subscription page may leave when its entry goes away (#4036).
     @State private var onlyWasSubscription = false
+    /// A page is pushed over this one (the subscription's own settings, a source). `dismiss()` called from under it went
+    /// through on the next Back as well, which then left two pages at once: past the Sources library to More or Settings
+    /// (#4631, #4632, #4405). Covered, the page leaves when it shows again instead.
+    @State private var covered = false
     @State private var choosingHidden = false
     /// Picking: the sources hidden when the page opened. One shown again from the card at the end of the list (#704)
     /// is offered at once, not only after the page is opened again (#3051): `pickable` is the list from before.
@@ -283,16 +287,14 @@ struct SitesView: View {
             // gone, so the page underneath the subscription detail would come back blank, titled
             // "Sources". Leave for the library instead. Guarded on the entry, not on the group:
             // an enabled subscription that has not loaded yet has no group either, and must stay.
-            if let only, onlyWasSubscription, store.subscriptions.first(where: { $0.address == only })?.enabled != true {
-                dismiss()
-            }
+            if !covered, leavesForSubscription { dismiss() }
         }
         .onAppear {
-            if let only { onlyWasSubscription = store.subscriptions.contains { $0.address == only } }
-            if let only, onlyWasSubscription, store.subscriptions.first(where: { $0.address == only })?.enabled != true {
-                dismiss()
-            }
+            covered = false
+            if let only { onlyWasSubscription = onlyWasSubscription || store.subscriptions.contains { $0.address == only } }
+            if leavesForSubscription { dismiss() }
         }
+        .onDisappear { covered = true }
         .onChange(of: query) { _, new in
             if new.isEmpty { searchFold = [] }
         }
@@ -316,6 +318,12 @@ struct SitesView: View {
         #else
         namingFolder = .new(site)
         #endif
+    }
+
+    /// The page's subscription was switched off or removed (#4036), so the page would be blank.
+    private var leavesForSubscription: Bool {
+        guard let only, onlyWasSubscription else { return false }
+        return store.subscriptions.first(where: { $0.address == only })?.enabled != true
     }
 
     /// The page of the subscription a source came from (#1064): a source that stopped working is turned off or removed
@@ -1268,7 +1276,10 @@ struct SourceHealthSummary: View {
     /// Check All, or while checking how far it got; tapped then, it stops.
     @ViewBuilder private var checkButton: some View {
         let check = store.sourceCheck
-        if check.running {
+        // One check runs for the whole app. Its progress shows on the pages whose sources it asks; another subscription's
+        // page showed it too, counting that page's sources (#4400), and offers Check All for its own instead.
+        let asked = Set(check.round.map(\.id))
+        if check.running, sites.contains(where: { asked.contains($0.id) }) {
             Button { check.stop() } label: {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -2306,7 +2317,7 @@ struct SiteView: View {
                             }
                         }
                         // Not over a page of lists (a source's charts): those open, as the titles in them are searched for.
-                        if isIndex && browser.videos.contains(where: { !$0.isFolder }) {
+                        if isIndex && browser.videos.contains(where: \.namesTitle) {
                             Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
                         }
                         if browser.busy {
@@ -2581,7 +2592,7 @@ struct CatalogVideoCard: View {
     var listedInWatchLater = false
 
     var body: some View {
-        if (client.site.raw["indexs"]?.int ?? 0) == 1 && !video.isFolder {
+        if (client.site.raw["indexs"]?.int ?? 0) == 1 && video.namesTitle {
             Button { store.searchVideos(video.name) } label: { PosterCard(video: video, remarks: remarks, shape: shape, measured: measured) }.cardButton()
         } else if landscape {
             RouteLink { CatalogDestination(video: video, client: client, listedInWatchLater: listedInWatchLater) } label: {
@@ -3459,7 +3470,14 @@ struct VideoDetailView: View {
             macPage
             #endif
         }
+        #if os(macOS)
+        // Over the page, not an inset: as an inset the wait changed the scroll view's bottom margin when it started, when
+        // its spinner became the card and when it ended, and the page jumped; its bare spinner sat between two rows as if
+        // part of the page. Play spins meanwhile; the card comes once the wait has something to say.
+        .overlay(alignment: .bottom) { loadingCard }
+        #else
         .safeAreaInset(edge: .bottom) { if !isWatchPage && !showsTVLoadingHero { loadingCard } }
+        #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
         #if os(macOS)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3476,9 +3494,11 @@ struct VideoDetailView: View {
         .screenTitle(video.name, shown: false).task {
             store.searchModel.suspend()
             #if os(iOS)
-            // From Continue Watching the watch page resumes at once, resolving its own details.
+            // From Continue Watching the watch page resumes at once, resolving its own details. Where the title was
+            // left last, not where it was when the page opened: back on the page after Search Other Sources or another
+            // tab, the episodes played since then count (#4691).
             let continues = watchLayout && watchChannel == nil && store.resumingHistoryID == nil
-            if continues, let resume { store.resume(resume) }
+            if continues, let resume { store.resume(store.playbackHistory.entries.first { $0.id == resume.id } ?? resume) }
             #endif
             if detail == nil { await loadDetail() }
             #if os(iOS)
@@ -3695,9 +3715,15 @@ struct VideoDetailView: View {
     @ViewBuilder private var loadingCard: some View {
         if busy {
             // Keyed by the step, so the timer restarts when details turn into resolving a link.
+            #if os(macOS)
+            LoadingCard(maxWidth: LoadingCard.compact, spinsFirst: false) { .source(client.site, origin: client.origin, title: busyTitle) }
+                .id(busyTitle)
+                .frame(maxWidth: .infinity).padding(.horizontal, Layout.gutter).padding(.bottom, 24)
+            #else
             LoadingCard { .source(client.site, origin: client.origin, title: busyTitle) }
                 .id(busyTitle)
                 .frame(maxWidth: .infinity).padding(.horizontal, Layout.gutter).padding(.bottom, 24)
+            #endif
         }
     }
     @ViewBuilder private var playbackBanner: some View {
