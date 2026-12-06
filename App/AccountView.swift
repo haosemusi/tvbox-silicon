@@ -34,7 +34,7 @@ struct AccountView: View {
                 if accounts.proAvailable, !accounts.isLifetime { redeemSection(account) }
                 #if !os(tvOS)
                 // Not on Apple TV: TestFlight invitations are opened on iPhone, iPad or Mac.
-                if accounts.proAvailable, accounts.isPro { testFlightSection }
+                if accounts.proUntil != nil { testFlightSection }
                 #endif
                 earnSection(account)
                 // Without the tiles (a server from before points; Apple TV lists rules as rows), a row of its own.
@@ -244,8 +244,14 @@ struct AccountView: View {
     // MARK: Signed in
 
     private func memberCard(_ account: Account) -> MemberCard {
-        let tier: MemberCard.Tier = accounts.isPro ? .pro(until: accounts.isLifetime ? nil : accounts.proUntil)
-            : accounts.isCore ? .core(until: accounts.isCoreLifetime ? nil : accounts.coreUntil) : .member
+        let tier: MemberCard.Tier
+        if let until = accounts.proUntil {
+            tier = .pro(until: accounts.isLifetime ? nil : until)
+        } else if AccountStore.hasInternalProAccess {
+            tier = .internalPro
+        } else {
+            tier = accounts.isCore ? .core(until: accounts.isCoreLifetime ? nil : accounts.coreUntil) : .member
+        }
         return MemberCard(name: account.displayName, providers: account.identities.map(\.provider),
                           points: account.points?.total ?? account.feedback.points, tier: tier,
                           memberSince: account.identities.map(\.created).min().map { Date(timeIntervalSince1970: $0) },

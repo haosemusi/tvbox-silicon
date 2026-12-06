@@ -36,9 +36,18 @@ import TVCore
 
     var signedIn: Bool { account != nil }
 
+    /// Set by the JustSee TestFlight archive that Xcode exports for internal testing only.
+    static var hasInternalProAccess: Bool {
+        #if APPSTORE && JUSTSEE_INTERNAL_TESTFLIGHT
+        true
+        #else
+        false
+        #endif
+    }
+
     /// TestFlight, the Mac download, and sideloaded builds support Pro and in-app code redemption.
     var proAvailable: Bool {
-        !Distribution.isAppStore || Distribution.isTestFlight || sandboxAppTransaction == true
+        Self.hasInternalProAccess || !Distribution.isAppStore || Distribution.isTestFlight || sandboxAppTransaction == true
     }
 
     /// TestFlight can lack a receipt, so also check the verified StoreKit app transaction.
@@ -56,7 +65,7 @@ import TVCore
               let until = ProEntitlement.until(entitlement, user: account.id), until > Date() else { return nil }
         return until
     }
-    var isPro: Bool { proUntil != nil }
+    var isPro: Bool { Self.hasInternalProAccess || proUntil != nil }
     var isLifetime: Bool { (proUntil?.timeIntervalSince1970 ?? 0) >= 253_402_300_799 }
 
     /// When Core ends: Pro's feedback perks, given by the developer. Only for someone who isn't Pro (Pro shows instead).

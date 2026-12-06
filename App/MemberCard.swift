@@ -10,6 +10,7 @@ struct MemberCard: View {
         case member
         /// `until` is nil for life.
         case pro(until: Date?)
+        case internalPro
         /// Pro's feedback perks, given by the developer; `until` is nil for good.
         case core(until: Date?)
     }
@@ -162,6 +163,7 @@ struct MemberCard: View {
         switch tier {
         case .pro(let until?): (L10n.text("Valid Until"), until.formatted(.dateTime.year().month().day()))
         case .pro(.none): (L10n.text("Yingxia Pro"), L10n.text("Lifetime"))
+        case .internalPro: (L10n.text("Pro"), "TestFlight")
         case .core(let until?): (L10n.text("Valid Until"), until.formatted(.dateTime.year().month().day()))
         case .core(.none): (L10n.text("Yingxia Core"), L10n.text("Lifetime"))
         case .member: memberSince.map { (L10n.text("Member Since"), $0.formatted(.dateTime.year().month())) }
