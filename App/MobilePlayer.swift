@@ -1364,7 +1364,8 @@ struct MobilePlayerView: View {
         let width = geometry.size.width
         let viewport = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
                               height: geometry.size.height + safe.top + safe.bottom)
-        let picture = session.subtitles.pictureRect(in: viewport, fills: videoFill != .fit)
+        let picture = session.subtitles.videoRect(in: viewport, fills: videoFill == .fill,
+                                                  stretches: presentation.stretchesToScreen, aspectRatio: pictureAspect.ratio)
         let edgeInset: CGFloat = 34
         let playButtonClearance: CGFloat = 60
         let x = lockOnRight
