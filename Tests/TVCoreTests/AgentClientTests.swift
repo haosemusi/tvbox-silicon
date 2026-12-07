@@ -406,11 +406,26 @@ private let history: [AgentMessage] = [
         #expect(secrets.apiKey(for: APIKeyConnection.openAI.baseURL) == nil)
     }
 
+    @Test func openCodeListsModelsThatSupportTheSelectedAPIAndTools() throws {
+        let catalog = try JSONDecoder().decode(JSONValue.self, from: Data("""
+        {"data":[
+            {"id":"big-pickle","name":"Big Pickle","type":"chat","api":{"chat-completions":{}},"capabilities":{"tools":{"supported":true}}},
+            {"id":"gpt","type":"chat","api":{"responses":{}},"capabilities":{"tools":{"supported":true}}},
+            {"id":"no-tools","type":"chat","api":{"chat-completions":{}},"capabilities":{"tools":{"supported":false}}},
+            {"id":"claude","type":"chat","api":{"messages":{}},"capabilities":{"tools":{"supported":true}}}
+        ]}
+        """.utf8))
+        #expect(AgentHTTP.parseOpenCodeModels(catalog, wire: .chatCompletions) == [.init(id: "big-pickle", name: "Big Pickle")])
+        #expect(AgentHTTP.parseOpenCodeModels(catalog, wire: .responses) == [.init(id: "gpt", name: "gpt")])
+    }
+
     @Test func providerPresets() throws {
-        #expect(APIKeyProvider.allCases.count == 8)
+        #expect(APIKeyProvider.allCases.count == 10)
         #expect(APIKeyProvider.openAI.connection == .openAI)
         #expect(APIKeyProvider.custom.connection == nil)
         let expected: [APIKeyProvider: (String, APIKeyConnection.Wire)] = [
+            .openCodeZen: ("https://opencode.ai/inference/openai/v1", .chatCompletions),
+            .openCodeGo: ("https://opencode.ai/inference/go/openai/v1", .chatCompletions),
             .deepSeek: ("https://api.deepseek.com", .chatCompletions),
             .claude: ("https://api.anthropic.com/v1", .chatCompletions),
             .kimi: ("https://api.moonshot.cn/v1", .chatCompletions),

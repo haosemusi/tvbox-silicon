@@ -441,6 +441,8 @@ struct AssistantSettingsView: View {
         case .qwen: return "Qwen"
         case .glm: return "GLM"
         case .openRouter: return "OpenRouter"
+        case .openCodeZen: return "OpenCode Zen"
+        case .openCodeGo: return "OpenCode Go"
         case .custom: return L10n.text("Custom")
         }
     }

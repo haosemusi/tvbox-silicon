@@ -2683,6 +2683,7 @@
 "The service is unavailable right now. Try again in a moment." = "服務暫時無法使用。請稍後再試。";
 "The server refused the request: %@" = "伺服器拒絕了請求：%@";
 "The server had a problem (%@). Try again in a moment." = "伺服器出現問題（%@）。請稍後再試。";
+"Add an API key in Settings › Assistant." = "請在 設定 › 助理 中加入 API 金鑰。";
 "Add an API key or sign in with ChatGPT in Settings › Assistant." = "請在 設定 › 助理 中加入 API 金鑰或使用 ChatGPT 登入。";
 "Sign in with ChatGPT isn't available on Apple TV. Use an API key instead." = "Apple TV 不支援使用 ChatGPT 登入。請改用 API 金鑰。";
 "The answer stopped before it finished. Try again." = "回答中途中斷了。請再試一次。";

@@ -124,7 +124,9 @@ public enum AgentClients {
         switch connection {
         case .apiKey(let settings):
             let key = secrets.apiKey(for: settings.baseURL)
-            // OpenAI always needs a key; a server of the viewer's own (a local one) may not.
+            if key == nil, settings.isOpenCode {
+                throw AgentFailure(.notSignedIn, L10n.text("Add an API key in Settings › Assistant."))
+            }
             if key == nil, settings.baseURL.host()?.lowercased() == APIKeyConnection.openAI.baseURL.host() {
                 throw AgentFailure(.notSignedIn, L10n.text("Add an API key or sign in with ChatGPT in Settings › Assistant."))
             }

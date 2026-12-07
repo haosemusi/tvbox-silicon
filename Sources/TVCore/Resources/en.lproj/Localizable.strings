@@ -2686,6 +2686,7 @@
 "The service is unavailable right now. Try again in a moment." = "The service is unavailable right now. Try again in a moment.";
 "The server refused the request: %@" = "The server refused the request: %@";
 "The server had a problem (%@). Try again in a moment." = "The server had a problem (%@). Try again in a moment.";
+"Add an API key in Settings › Assistant." = "Add an API key in Settings › Assistant.";
 "Add an API key or sign in with ChatGPT in Settings › Assistant." = "Add an API key or sign in with ChatGPT in Settings › Assistant.";
 "Sign in with ChatGPT isn't available on Apple TV. Use an API key instead." = "Sign in with ChatGPT isn't available on Apple TV. Use an API key instead.";
 "The answer stopped before it finished. Try again." = "The answer stopped before it finished. Try again.";

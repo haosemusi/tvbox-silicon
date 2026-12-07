@@ -2644,6 +2644,7 @@
 "The service is unavailable right now. Try again in a moment." = "지금은 서비스를 사용할 수 없습니다. 잠시 후 다시 시도하세요.";
 "The server refused the request: %@" = "서버에서 요청을 거부했습니다: %@";
 "The server had a problem (%@). Try again in a moment." = "서버에 문제가 발생했습니다(%@). 잠시 후 다시 시도하세요.";
+"Add an API key in Settings › Assistant." = "‘설정 › 어시스턴트’에서 API 키를 추가하세요.";
 "Add an API key or sign in with ChatGPT in Settings › Assistant." = "‘설정 › 어시스턴트’에서 API 키를 추가하거나 ChatGPT로 로그인하세요.";
 "Sign in with ChatGPT isn't available on Apple TV. Use an API key instead." = "Apple TV에서는 ChatGPT로 로그인할 수 없습니다. 대신 API 키를 사용하세요.";
 "The answer stopped before it finished. Try again." = "응답이 완료되기 전에 중단되었습니다. 다시 시도하세요.";

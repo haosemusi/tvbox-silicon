@@ -31,7 +31,7 @@ public struct ResponsesClient: AgentModelClient {
     }
 
     public func models() async throws -> [AgentModelInfo] {
-        do { return try await AgentHTTP.models(base: baseURL, session: session, authorization: authorization) }
+        do { return try await AgentHTTP.models(base: baseURL, wire: .responses, session: session, authorization: authorization) }
         catch { throw signsInWithChatGPT ? Self.chatGPTFailure(AgentFailures.failure(error)) : error }
     }
 

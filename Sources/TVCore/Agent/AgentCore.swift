@@ -212,7 +212,7 @@ public struct APIKeyConnection: Codable, Equatable, Sendable {
 /// Ready-made API key connections. Every preset speaks a wire format the app already implements, so it needs no
 /// per-provider client: the preset fills in the server and API, and the viewer only supplies the key.
 public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiable {
-    case openAI, deepSeek, claude, kimi, qwen, glm, openRouter, custom
+    case openAI, deepSeek, claude, kimi, qwen, glm, openRouter, openCodeZen, openCodeGo, custom
 
     public var id: String { rawValue }
 
@@ -226,6 +226,8 @@ public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiabl
         case .qwen: return APIKeyConnection(baseURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1")!, wire: .chatCompletions)
         case .glm: return APIKeyConnection(baseURL: URL(string: "https://open.bigmodel.cn/api/paas/v4")!, wire: .chatCompletions)
         case .openRouter: return APIKeyConnection(baseURL: URL(string: "https://openrouter.ai/api/v1")!, wire: .chatCompletions)
+        case .openCodeZen: return APIKeyConnection(baseURL: URL(string: "https://opencode.ai/inference/openai/v1")!, wire: .chatCompletions)
+        case .openCodeGo: return APIKeyConnection(baseURL: URL(string: "https://opencode.ai/inference/go/openai/v1")!, wire: .chatCompletions)
         case .custom: return nil
         }
     }
@@ -238,6 +240,13 @@ public enum APIKeyProvider: String, Codable, CaseIterable, Sendable, Identifiabl
         case .qwen, .glm: return "…"
         default: return "sk-…"
         }
+    }
+}
+
+extension APIKeyConnection {
+    var isOpenCode: Bool {
+        guard baseURL.scheme?.lowercased() == "https", baseURL.host()?.lowercased() == "opencode.ai" else { return false }
+        return ["/inference/openai/v1", "/inference/go/openai/v1"].contains(baseURL.path())
     }
 }
 

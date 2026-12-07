@@ -154,7 +154,7 @@ enum AgentHTTP {
 
     /// `GET {base}/models`: the ChatGPT sign-in's list (entries with `visibility == "list"`, in the server's order,
     /// `slug` and `display_name`) or a plain OpenAI-style one (`data[].id`, chat models only, `gpt-*` first).
-    static func models(base: URL, session: URLSession, authorization: AgentAuthorization) async throws -> [AgentModelInfo] {
+    static func models(base: URL, wire: APIKeyConnection.Wire, session: URLSession, authorization: AgentAuthorization) async throws -> [AgentModelInfo] {
         let started = Date()
         do {
             let request = try await AgentHTTP.request(base.appending(path: "models"), method: "GET", authorization: authorization)
@@ -162,13 +162,25 @@ enum AgentHTTP {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else { throw AgentFailures.failure(status: status, body: data) }
             guard let body = try? JSONDecoder().decode(JSONValue.self, from: data) else { throw AgentFailure(.invalidResponse, AgentFailures.unreadable, status: status) }
-            let models = parseModels(body)
+            let connection = APIKeyConnection(baseURL: base, wire: wire)
+            let models = connection.isOpenCode ? parseOpenCodeModels(body, wire: wire) : parseModels(body)
             Diagnostics.shared.record(.info, "assistant", "models status=\(status) count=\(models.count) \(elapsed(started))")
             return models
         } catch {
             let failure = AgentFailures.failure(error)
             Diagnostics.shared.record(.warning, "assistant", "models failed kind=\(failure.kind.rawValue) status=\(failure.status.map(String.init) ?? "-") code=\(failure.code ?? "-")")
             throw failure
+        }
+    }
+
+    /// OpenCode lists models for several APIs together. Use only the models that can handle this wire and the assistant's tools.
+    static func parseOpenCodeModels(_ body: JSONValue, wire: APIKeyConnection.Wire) -> [AgentModelInfo] {
+        let api = wire == .responses ? "responses" : "chat-completions"
+        return (body["data"]?.array ?? []).compactMap { entry in
+            guard entry["type"]?.string == "chat", entry["api"]?[api] != nil,
+                  entry["capabilities"]?["tools"]?["supported"] == .bool(true),
+                  let id = entry["id"]?.string else { return nil }
+            return AgentModelInfo(id: id, name: entry["name"]?.string ?? id)
         }
     }
 
