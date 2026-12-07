@@ -288,6 +288,21 @@ import TVCore
         list.append(flag("live_on_air_badges", LiveStatusProbe.enabledKey, "On-Air Badges", page: playback, standard: true,
                          anchor: AppTools.platform == "macOS" ? "playback.liveOnAirBadges" : "playback",
                          keywords: ["live", "on air", "off air", "badge", "favorites", "broadcasting", "直播", "开播", "未开播", "收藏"]))
+        list.append(flag("live_play_last_channel", LastLiveChannel.resumeKey, "Play Last Channel", page: playback, standard: false,
+                         anchor: "playback",
+                         keywords: ["live", "last channel", "resume", "直播", "上次频道"]))
+        #if !os(tvOS)
+        // The Fine Playback Speed row is on the Mac and iPhone/iPad pages only.
+        list.append(flag("fine_playback_speed", PlaybackSpeed.fineControlKey, "Fine Playback Speed", page: playback, standard: false,
+                         anchor: "playback",
+                         keywords: ["speed", "fine", "0.1", "倍速", "精细"]))
+        // The player's buttons on Liquid Glass or Classic (#3453), on the Mac and iPhone/iPad Playback pages.
+        list.append(texts("player_controls_style", PlayerControlsStyle.key, "Controls Style", page: playback,
+                          standard: PlayerControlsStyle.glass.rawValue,
+                          choices: { PlayerControlsStyle.allCases.map { ($0.rawValue, $0.title) } },
+                          anchor: AppTools.platform == "macOS" ? "playback.controlsStyle" : "playback",
+                          keywords: ["controls", "buttons", "liquid glass", "classic", "控件", "按钮", "液态玻璃", "经典"]))
+        #endif
         list.append(numbers("subtitle_search_time_limit", SubtitleSearchPolicy.timeLimitKey, "Search Time Limit", page: subtitles,
                             standard: SubtitleSearchPolicy.defaultTimeLimit, choices: { SubtitleSearchPolicy.timeLimits },
                             label: seconds, anchor: "subtitleSources", keywords: ["subtitles", "字幕"]))
@@ -338,6 +353,9 @@ import TVCore
                          anchor: "playback", available: { _ in phone }))
         list.append(flag("watch_page_full_screen", WatchPage.fullScreenKey, "Start in Full Screen", page: videoPage, standard: false,
                          anchor: "playback", available: { _ in phone }))
+        list.append(flag("downloads_portrait_playback", DownloadPortraitPlayback.key, "Portrait Playback for Offline Downloads",
+                         page: playback, standard: false, anchor: "playback",
+                         keywords: ["download", "offline", "portrait", "vertical", "离线", "缓存", "竖屏"], available: { _ in phone }))
         #endif
         #if os(macOS)
         list.append(texts("player_window_size", MacPlayerWindowSize.key, "Default Window Size", page: playback,

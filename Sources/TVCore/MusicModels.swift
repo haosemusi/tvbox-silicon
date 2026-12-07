@@ -56,6 +56,9 @@ public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
     public var artwork: URL?
     public var tags: Set<MusicVersionTag>
     public var ids: [MusicPlatform: String]
+    /// QQ's numeric song ID, alongside the MID used for playback. AMLL submissions may list either one.
+    /// Optional so songs saved before it was kept still decode.
+    public var qqSongID: String?
     /// Why entries from different catalogs were taken as one recording, for diagnostics.
     public var evidence: [String]
     /// Set for an episode of a TVBox source (an audiobook's chapter, #289): it plays from the source, not a catalog.
@@ -300,6 +303,17 @@ public struct MusicPlaybackSelection: Sendable {
     public var attempts: [MusicAttempt]
     /// Channels not tried yet, in the order they would be tried.
     public var untried: [MusicCandidate]
+
+    public init(track: MusicTrack, candidate: MusicCandidate, stream: ResolvedMusicStream, probe: MusicProbeResult, degraded: Bool,
+                attempts: [MusicAttempt], untried: [MusicCandidate]) {
+        self.track = track
+        self.candidate = candidate
+        self.stream = stream
+        self.probe = probe
+        self.degraded = degraded
+        self.attempts = attempts
+        self.untried = untried
+    }
 }
 
 public enum MusicProviderError: LocalizedError, Hashable, Sendable {

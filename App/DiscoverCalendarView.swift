@@ -8,14 +8,14 @@ struct DiscoverCalendarView: View {
     @State private var weeks: [String: TMDBCalendar.Week]
     @State private var failed = Set<String>()
     @State private var kind: TMDBCalendar.Kind
-    @State private var region = TMDBCalendar.Region.preferred
+    @State private var region = TMDBCalendar.Region.all
     /// The day picked, by date; today until the viewer picks another.
     @State private var picked: [String: String] = [:]
 
     init(initial: [TMDBCalendar.Kind: TMDBCalendar.Week] = [:], kind: TMDBCalendar.Kind = .anime) {
         var weeks: [String: TMDBCalendar.Week] = [:]
         if let anime = initial[.anime] { weeks[Self.key(.anime, .preferred)] = anime }
-        if let series = initial[.tv] { weeks[Self.key(.tv, .preferred)] = series }
+        if let series = initial[.tv] { weeks[Self.key(.tv, .all)] = series }
         _weeks = State(initialValue: weeks)
         _kind = State(initialValue: kind)
     }
@@ -163,6 +163,7 @@ struct DiscoverCalendarView: View {
         // The page paints itself dark whatever the system setting: the bar takes the dark scheme's ink in both modes,
         // and keeps its background, so the grid doesn't run under the clock once scrolled (as DiscoverListView, #3972).
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarBackground(navigationBarBackground, for: .navigationBar)
         #endif
     }
     #endif
@@ -181,6 +182,15 @@ struct DiscoverCalendarView: View {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
         }
     }
+
+    #if os(iOS)
+    /// Before iOS 26 a bar applies its color scheme only while its background shows: at the top of the page the
+    /// transparent bar kept light mode's dark title and Back on this dark canvas (#4899). Its background is the one it
+    /// takes once scrolled anyway. iOS 26's bar takes the scheme without one.
+    private var navigationBarBackground: Visibility {
+        if #available(iOS 26, *) { .automatic } else { .visible }
+    }
+    #endif
 
     private func load() async {
         let (key, kind, region) = (key, kind, region)
@@ -496,6 +506,7 @@ extension TMDBCalendar.Kind {
 extension TMDBCalendar.Region {
     var title: String {
         switch self {
+        case .all: L10n.text("All")
         case .cn: L10n.text("Chinese Series")
         case .hktw: L10n.text("Hong Kong & Taiwan Series")
         case .us: L10n.text("American Series")

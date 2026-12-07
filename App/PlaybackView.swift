@@ -119,13 +119,26 @@ import CoreAudio
         case waiting
         /// The video has no TMDB title (yet), so there is nothing to ask the services.
         case unmatched
+        /// The title is known, but its season or episode cannot be mapped safely.
+        case unmappedEpisode
         case looking
         /// What the services had: no skips when none had times for this episode.
         case found(PlaybackSkipLookup.Snapshot)
     }
     private(set) var onlineSkipStatus = OnlineSkipStatus.off
+    /// The source title and cache key used by this episode, also for correcting a missing match in the skip sheet.
+    var onlineSkipMatch: (key: String, title: String)? {
+        guard let channel = skipChannel, let key = skipMatchKey?(channel) else { return nil }
+        return (key, channel.historyContext?.videoName ?? channel.name)
+    }
+
     /// Looks the playing episode up now, not at its next time sample: the sheet holds samples back while it is open.
+    /// A missing identity is read again after the viewer corrects it, including a kept "not found" answer (#4416).
     func lookUpSkipsOnlineNow() {
+        if onlineSkipStatus == .unmatched || onlineSkipStatus == .unmappedEpisode {
+            skipLookup?.cancel(); skipLookup = nil; skipLookupRevision = UUID()
+            skipLookupStarted = false; remoteSkips = []
+        }
         skipLookupNotBefore = .distantPast
         loadRemoteSkipsIfNeeded(duration: duration)
     }
@@ -264,7 +277,7 @@ import CoreAudio
             guard !Task.isCancelled else { return }
             guard let media = PlaybackSkipLookup.Media(match: match, details: details, episodeName: episodeName, duration: duration) else {
                 // A title without a season and episode the services can name.
-                if let self, self.skipLookupRevision == revision { self.onlineSkipStatus = .unmatched }
+                if let self, self.skipLookupRevision == revision { self.onlineSkipStatus = .unmappedEpisode }
                 return
             }
             for await snapshot in PlaybackSkipLookup.lookup(media) {
@@ -943,8 +956,13 @@ import CoreAudio
               !LocalMediaServer.shared.serves(url) else { return false }
         let loopback = ["127.0.0.1", "localhost"].contains(url.host() ?? "")
         let status = transfer.httpStatus ?? item?.errorLog()?.events.last?.errorStatusCode
+        #if os(tvOS)
+        let onDemandPlaylist = !isLive && !loopback && url.pathExtension.lowercased() == "m3u8"
+        #else
+        let onDemandPlaylist = false
+        #endif
         let chosen: String
-        if !gatewayOnly, HLSProxy.recovers(failure) { chosen = "hls-proxy" }
+        if !gatewayOnly, HLSProxy.recovers(failure, onDemandPlaylist: onDemandPlaylist) { chosen = "hls-proxy" }
         else if loopback, HLSProxy.gatewayFailure(failure) || [502, 503, 504].contains(status ?? 0) { chosen = "plugin-again" }
         else { return false }
         rungTried = true; rung = chosen; retrying(via: chosen)
@@ -1135,6 +1153,16 @@ import CoreAudio
     private func rescueFailed(after failure: Error?, channel: Channel, url: URL, generation active: UUID) -> Bool {
         guard let rung = rescueAttempt.rung, let origin = rescueAttempt.origin, url == rescueAttempt.address, !rescueAttempt.ready else { return false }
         if let code = Self.urlErrorCode(failure), [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost].contains(code) { return false }
+        if Self.refusedVariant(failure), let alternate = PlaybackRescue.retryWithoutHLGAttribute(url) {
+            detachItem(); observation = nil
+            rescueAttempt.address = alternate
+            rescueAttempt.rung = "rescue-ts-implicit-hlg"
+            if automatic == url { automatic = alternate }
+            retrying(via: "rescue-ts-implicit-hlg")
+            Diagnostics.shared.record(.warning, "player", "rescue retrying HLG using HEVC metadata host=\(origin.host() ?? "-") \(failure.map(Self.describe) ?? "-")")
+            configure(channel, url: alternate, generation: active)
+            return true
+        }
         if Self.unsupportedFormat(failure) || Self.refusedFile(failure) { return false }
         Diagnostics.shared.record(.warning, "player", "rescue failed rung=\(rung) host=\(origin.host() ?? "-") \(failure.map(Self.describe) ?? "-")")
         detachItem(); observation = nil
@@ -1199,9 +1227,9 @@ import CoreAudio
             do {
                 if let adapter { fresh = try await adapter.relisten(url) }
                 else {
-                    fresh = Remux.isRemuxed(url) ? try await Remux.relisten(url)
+                    fresh = PlaybackRescue.owns(url) ? try await PlaybackRescue.relisten(url)
+                        : Remux.isRemuxed(url) ? try await Remux.relisten(url)
                         : LocalMediaServer.shared.serves(url) ? try await LocalMediaServer.shared.relisten(url)
-                        : PlaybackRescue.owns(url) ? try await PlaybackRescue.relisten(url)
                         : try await EmbeddedJarHost.shared.recoverProxy(url)
                 }
             }
@@ -2170,6 +2198,10 @@ import CoreAudio
             if let room, room.platform.plugin == nil, let chat = LiveChats.make(room.platform, room: room.id, address: channel.url) {
                 self.listen(chat, generation: activeGeneration)
             }
+            #if DEBUG
+            // `-qaFakeChat <per second>`: made-up chat on any video, as a busy live room's comes in (#4501, #5041, #5010).
+            if QAFakeChat.rate > 0 { self.listen(QAFakeChat(), generation: activeGeneration) }
+            #endif
             if let room {
                 let requestedAt = Date()
                 do { (channel, liveQualities, liveQuality) = try await LiveCatalog.resolve(channel) }

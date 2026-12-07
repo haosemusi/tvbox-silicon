@@ -191,7 +191,7 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
 @Test func catalogAnswersParse() throws {
     let qq = try JSONDecoder().decode(JSONValue.self, from: Data("""
     {"code":0,"req":{"code":0,"data":{"body":{"item_song":[
-      {"mid":"004Z8Ihr0JIu5s","name":"七里香","title":"七里香","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"}],
+      {"id":4834066,"mid":"004Z8Ihr0JIu5s","name":"七里香","title":"七里香","singer":[{"name":"周杰伦","mid":"0025NhlN2yWrP4"}],
        "album":{"mid":"003DFRzD192KKD","name":"七里香"},"interval":299,"time_public":"2004-08-03","genre":1,"language":0},
       {"mid":"002ZKnKQ34rbZu","name":"七里香","title":"七里香 (Live)","singer":[{"name":"周杰伦"}],"album":{"mid":"","name":"无与伦比"},"interval":302,
        "time_public":"","genre":66,"language":7},
@@ -202,6 +202,17 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
     #expect(tracks[0].id == "qq:004Z8Ihr0JIu5s" && tracks[0].duration == 299 && tracks[0].artists == ["周杰伦"])
     #expect(tracks[0].artwork?.absoluteString == "https://y.gtimg.cn/music/photo_new/T002R300x300M000003DFRzD192KKD.jpg")
     #expect(tracks[1].tags == [.live] && tracks[1].artwork == nil)
+    #expect(tracks[0].qqSongID == "4834066" && tracks[1].qqSongID == nil)
+    #expect(try JSONDecoder().decode(MusicTrack.self, from: JSONEncoder().encode(tracks[0])) == tracks[0])
+    // Missing the new field is the format of existing favorites and playback history.
+    let old = MusicTrack(platform: .qq, songID: "old-mid", title: "Old song", artists: ["Artist"])
+    let saved = try JSONEncoder().encode(old)
+    let oldJSON = try #require(try JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    #expect(oldJSON["qqSongID"] == nil)
+    #expect(try JSONDecoder().decode(MusicTrack.self, from: saved).qqSongID == nil)
+    let neteaseCopy = MusicTrack(platform: .netease, songID: "copy", title: "七里香", artists: ["周杰伦"], duration: 299)
+    let merged = MusicMatching.merge([[neteaseCopy], [tracks[0]]])
+    #expect(merged.count == 1 && merged[0].qqSongID == "4834066" && merged[0].ids[.qq] == "004Z8Ihr0JIu5s")
     // Year, genre and language for the search filters (#649); codes QQ doesn't name are left out.
     #expect(tracks[0].year == 2004 && tracks[0].genre == .pop && tracks[0].language == .mandarin)
     #expect(tracks[1].year == nil && tracks[1].genre == nil && tracks[1].language == nil)
@@ -669,6 +680,28 @@ private struct SourcesProvider: MusicStreamAlternatives {
     let returned = ContinuousClock.now
     await stopped.wait()
     #expect(ContinuousClock.now - returned < .seconds(5))
+}
+
+/// A song's own channel answering after the lookup found it in another catalog keeps that catalog's channels untried,
+/// so a stream that then gives no sound can move to them instead of the song being skipped (#4837).
+@Test(.timeLimit(.minutes(1))) func aLateAnswerKeepsTheOtherCatalogsChannels() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let searched = TestSignal()
+    let netease = FakeCatalog(platform: .netease) { _ in
+        searched.fire()
+        return [neteaseTrack("寻找", ["范玮琪"], duration: 257.1, id: "5257")]
+    }
+    let vkeys = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        await searched.wait()
+        try await Task.sleep(for: .seconds(1))
+        return stream("/flac/16/44100/257")
+    }
+    let gd = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in stream("/flac/16/44100/257.2") }
+    let resolver = MusicResolver(routes: .test, providers: [vkeys, gd], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil), companions: MusicCompanionFinder(catalogs: [netease]), lookupDelay: 0)
+    let selection = try await resolver.select(track, preference: .losslessPreferred)
+    #expect(selection.candidate.provider == .vkeys)
+    #expect(selection.untried.contains { $0.provider == .gdstudio && $0.platform == .netease && $0.songID == "5257" })
 }
 
 /// With no other channel left to ask, the lookup starts at once instead of waiting out its delay.

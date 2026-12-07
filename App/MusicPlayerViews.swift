@@ -544,6 +544,8 @@ struct MusicChannelsView: View {
 struct MusicSettingsView: View {
     @Environment(Store.self) private var store
     @State private var accountPlatform: MusicPlatform?
+    // Present from the page root: Form sections are flattened into multiple rows.
+    @State private var editingLyricsMirror = false
     #if os(tvOS)
     @StoredSetting(MusicPlayerSkin.key) private var skin = MusicPlayerSkin.standard
     #endif
@@ -597,11 +599,12 @@ struct MusicSettingsView: View {
                     }
                 }
             }
-            MusicOnlineLyricsSection()
+            MusicOnlineLyricsSection { editingLyricsMirror = true }
             MusicLXSourcesSection()
             MusicExtensionsSection()
         }
         .fullScreenCover(item: $accountPlatform) { MusicAccountSettingsPage(platform: $0) }
+        .fullScreenCover(isPresented: $editingLyricsMirror) { MusicLyricsMirrorEditor() }
         #else
         MusicSheet(title: L10n.text("Music Settings"), symbol: "slider.horizontal.3") {
             Form {
@@ -653,7 +656,7 @@ struct MusicSettingsView: View {
                         }
                     }
                 }
-                MusicOnlineLyricsSection()
+                MusicOnlineLyricsSection { editingLyricsMirror = true }
                 MusicLXSourcesSection()
                 MusicExtensionsSection()
             }
@@ -662,6 +665,7 @@ struct MusicSettingsView: View {
             #endif
         }
         .sheet(item: $accountPlatform) { MusicAccountSettingsPage(platform: $0) }
+        .sheet(isPresented: $editingLyricsMirror) { MusicLyricsMirrorEditor() }
         #endif
     }
 
@@ -695,7 +699,9 @@ struct MusicSheet<Content: View>: View {
                 IconTile(symbol: symbol, tint: Brand.accent, size: 32)
                 Text(title).font(.title3.weight(.semibold)).lineLimit(1)
                 Spacer()
-                Button(L10n.text("Done")) { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(L10n.text("Done")) { dismiss() }
+                    .accessibilityIdentifier("music.sheet.done.\(symbol)")
+                    .keyboardShortcut(.defaultAction)
             }
             .padding(.horizontal, 20).padding(.vertical, 14)
             Divider()
@@ -708,7 +714,12 @@ struct MusicSheet<Content: View>: View {
                 .navigationTitle(title)
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(L10n.text("Done")) { dismiss() }
+                            .accessibilityIdentifier("music.sheet.done.\(symbol)")
+                    }
+                }
                 #endif
         }
         #endif

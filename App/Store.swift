@@ -1166,6 +1166,9 @@ import TVCore
     private func setUpSourceSync(_ sync: CloudSync) {
         let lx = LXSourceLibrary.shared, extensions = MusicExtensionLibrary.shared, manga = MangaSources.shared
         let novels = NovelSources.shared, plugins = LivePlugins.shared
+        let skipDefaults = playbackDefaults
+        sync.register("episodeSkipTimes", current: { EpisodeSkipSettings.syncValues(defaults: skipDefaults) },
+                      apply: { EpisodeSkipSettings.adopt($0, defaults: skipDefaults) })
         sync.register("musicSources", current: { lx.syncValues }, apply: { lx.adopt($0) })
         sync.register("musicExtensions", current: { extensions.syncValues }, apply: { extensions.adopt($0) })
         sync.register("mangaRepositories", current: { manga.syncRepositories }, apply: { manga.adoptRepositories($0) })
@@ -1183,6 +1186,7 @@ import TVCore
                       apply: { NovelStore.shared.adoptShelf($0) })
         guard sourceSyncObservers.isEmpty else { return }
         let kinds: [(Notification.Name, [String])] = [
+            (EpisodeSkipSettings.changed, ["episodeSkipTimes"]),
             (LXSourceLibrary.changed, ["musicSources"]),
             (MusicExtensionLibrary.changed, ["musicExtensions"]),
             (MangaSources.changed, ["mangaRepositories", "mangaSources"]),

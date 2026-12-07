@@ -1442,8 +1442,9 @@ struct SiteCard: View {
         .opacity(dimmed ? 0.45 : 1)
     }
 
-    /// Which engine runs a source is an implementation detail; only built-in sources say so.
-    private var engine: String? { site.isBuiltIn ? L10n.text("Recommended") : nil }
+    /// Which engine runs a source is an implementation detail; only built-in sources say so. A drive or media server
+    /// from Cloud Files is built in too, but it is the viewer's own, not a source Yingxia recommends (#3597).
+    private var engine: String? { site.isBuiltIn && !site.isCloudFiles ? L10n.text("Recommended") : nil }
 }
 
 private struct RecommendationSourceName: View {
@@ -1783,7 +1784,7 @@ private struct SourceOrderRow: View {
     #endif
     var body: some View {
         let label = SourceLabel(site.name)
-        let detail = (label.parts.dropFirst() + [site.isBuiltIn ? L10n.text("Recommended") : nil].compactMap { $0 }).joined(separator: " · ")
+        let detail = (label.parts.dropFirst() + [site.isBuiltIn && !site.isCloudFiles ? L10n.text("Recommended") : nil].compactMap { $0 }).joined(separator: " · ")
         HStack(spacing: 12) {
             Text(rank, format: .number).font(caption.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(rank <= 3 ? Color.primary : Color.secondary)
@@ -5098,11 +5099,16 @@ extension VideoDetailView {
                         }
                         if embed != nil { embeddedSource }
                     } else if flags.count > 1 {
-                        Text(L10n.text("Lines")).font(.headline)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(L10n.text("Lines")).font(.headline)
+                            // With one video but several lines, no episode card carries the size (#4762).
+                            singleVideoSize
+                        }
                     } else if flags.count == 1, !activeFlag.isEmpty {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(L10n.text("Lines")).font(.headline)
                             singleLineName
+                            singleVideoSize
                         }
                     }
                     watchLines
@@ -5219,6 +5225,16 @@ extension VideoDetailView {
         if flags.count == 1, !activeFlag.isEmpty {
             Text(SourceLabel(activeFlag).text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 .accessibilityIdentifier("watch.lineName")
+        }
+    }
+
+    /// The file size of the only video, read from its file name ("18.4G"), when the name gives one. A single video has no
+    /// episode card to carry it, so it sits beside the Lines heading, with one line or several (#4762). It keeps its
+    /// width: a long line name gives way first.
+    @ViewBuilder private var singleVideoSize: some View {
+        if let size = activeEpisodes.first.flatMap({ episodeDetails[$0.id]?.size }), !size.isEmpty {
+            Text(size).font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                .accessibilityIdentifier("watch.fileSize")
         }
     }
 

@@ -196,28 +196,23 @@ struct CatalogRatings: View {
     var keepsFacts = false
     /// Bangumi's score, for the airing calendar's anime.
     var bangumi: Double? = nil
-    @State private var result: (CatalogRatingTitle, DoubanRating.Score)?
 
     var body: some View {
-        let title = CatalogRatingTitle(item)
-        let douban = result?.0 == title ? result?.1 : nil
+        // Cards read the device's scores only: a grid of them asking Douban gets the address limited (`cachedScore`).
+        // Read here, not in a task: a task set it a frame after the card appeared, so every card of a rail scrolling
+        // in was laid out twice.
+        let douban = CatalogRatingTitle(item).cachedDoubanScore()
         let values = compact ? RatingValue.compact(tmdb: item.tmdbScore, douban: douban, external: item.ratings, bangumi: bangumi)
             : RatingValue.all(tmdb: item.tmdbScore, douban: douban, external: item.ratings, bangumi: bangumi)
-        // The clear spot is there when no score is yet, so the task below still runs and finds Douban's.
-        ZStack(alignment: .leading) {
-            Color.clear.frame(width: 0, height: 0)
-            Group {
-                if let facts {
-                    CardFactsLine(facts: facts, values: values, size: size, firstFactOnly: firstFactOnly,
-                                  factsColor: factsColor, keepsFacts: keepsFacts)
-                } else {
-                    RatingBadgeRow(values: values, size: size, limit: compact ? 2 : .max, onPicture: onPicture)
-                }
+        Group {
+            if let facts {
+                CardFactsLine(facts: facts, values: values, size: size, firstFactOnly: firstFactOnly,
+                              factsColor: factsColor, keepsFacts: keepsFacts)
+            } else {
+                RatingBadgeRow(values: values, size: size, limit: compact ? 2 : .max, onPicture: onPicture)
             }
-            .accessibilityIdentifier("rating.\(item.key)")
         }
-        // Cards read the device's scores only: a grid of them asking Douban gets the address limited (`cachedScore`).
-        .task(id: title) { result = title.cachedDoubanScore().map { (title, $0) } }
+        .accessibilityIdentifier("rating.\(item.key)")
     }
 }
 
@@ -263,7 +258,7 @@ struct CatalogRatings: View {
     var offset: Int { answer?.match.flatMap { $0.id == details?.id ? $0.offset : nil } ?? 0 }
     var candidates: [TMDBMatch.Candidate] { answer?.candidates ?? [] }
 
-    /// Not for sources whose videos aren't on TMDB: short dramas, uploads, music.
+    /// Not for sources whose videos aren't on TMDB: short dramas, uploads, music, audiobooks and radio (#1240).
     static func applies(to site: Site) -> Bool {
         TMDBMatch.enabled && !TMDBMatch.skipsSource(key: site.key, api: site.api)
     }
@@ -822,13 +817,17 @@ struct TMDBFooter: View {
 /// Choose the work by hand: the other candidates, a search of TMDB, or none.
 struct TMDBPicker: View {
     let lookup: TMDBLookup
+    /// Called for a deliberate choice, including None of These, but never for Cancel.
+    let didChoose: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var query: String
     @State private var results: [TMDBMatch.SearchResult] = []
     @State private var searching = false
+    @State private var selecting = false
 
-    init(lookup: TMDBLookup, title: String) {
+    init(lookup: TMDBLookup, title: String, didChoose: @escaping () -> Void = {}) {
         self.lookup = lookup
+        self.didChoose = didChoose
         _query = State(initialValue: title)
     }
 
@@ -854,21 +853,23 @@ struct TMDBPicker: View {
                     }
                 }
                 Section {
-                    Button(L10n.text("None of These"), role: .destructive) { Task { await lookup.reject(); dismiss() } }
+                    Button(L10n.text("None of These"), role: .destructive) { select { await lookup.reject() } }
                 }
             }
             #if !os(tvOS)
             .pageSearchable(text: $query, prompt: L10n.text("Search TMDB"))
             #endif
             .onSearchSubmit { Task { await search() } }
-            .overlay { if searching { ProgressView() } }
+            .disabled(selecting)
+            .overlay { if searching || selecting { ProgressView() } }
             .navigationTitle(L10n.text("Not This Title?"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel")) { dismiss() }.disabled(selecting) } }
             .task { if lookup.candidates.isEmpty { await search() } }
         }
+        .interactiveDismissDisabled(selecting)
         #if os(macOS)
         .frame(minWidth: 420, minHeight: 520)
         #endif
@@ -882,8 +883,15 @@ struct TMDBPicker: View {
         results = (try? await TMDBMatch.search(text)) ?? []
     }
 
+    /// Keep the picker open until the choice is saved: dismissing sooner can miss the recovery callback.
+    private func select(_ choose: @escaping () async -> Void) {
+        guard !selecting else { return }
+        selecting = true
+        Task { await choose(); didChoose(); dismiss() }
+    }
+
     private func row(name: String, year: Int?, type: TMDBMatch.MediaType, poster: URL?, choose: @escaping () async -> Void) -> some View {
-        Button { Task { await choose(); dismiss() } } label: {
+        Button { select(choose) } label: {
             HStack(spacing: 12) {
                 PosterImage(url: poster).frame(width: 44, height: 66).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {

@@ -529,6 +529,8 @@
 "The server closed the connection early." = "The server closed the connection early.";
 "Not enough storage: this needs %@ more, and %@ is free." = "Not enough storage: this needs %@ more, and %@ is free.";
 "Offline Cache" = "Offline Cache";
+"Portrait Playback for Offline Downloads" = "Portrait Playback for Offline Downloads";
+"Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation." = "Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation.";
 "This cached video is no longer on this device." = "This cached video is no longer on this device.";
 "%@ is no longer in your subscription, so caching can't continue." = "%@ is no longer in your subscription, so caching can't continue.";
 "Nothing Cached" = "Nothing Cached";
@@ -1112,6 +1114,8 @@
 "Back %@ seconds" = "Back %@ seconds";
 "Forward %@ seconds" = "Forward %@ seconds";
 "Picture Size" = "Picture Size";
+"Picture Aspect Ratio" = "Picture Aspect Ratio";
+"Original Aspect Ratio" = "Original Aspect Ratio";
 "Fit" = "Fit";
 "Fill" = "Fill";
 "Stretch" = "Stretch";
@@ -2621,6 +2625,8 @@
 "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves." = "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves.";
 
 // What the online intro and outro lookup found (#2653).
+"Match This Title…" = "Match This Title…";
+"This title is matched, but its season or episode number couldn't be confirmed. Set the intro and outro times manually." = "This title is matched, but its season or episode number couldn't be confirmed. Set the intro and outro times manually.";
 "This video isn't matched to a TMDB title, so there is nothing to look up." = "This video isn't matched to a TMDB title, so there is nothing to look up.";
 "No intro or outro times found for this episode." = "No intro or outro times found for this episode.";
 "Intro" = "Intro";
@@ -3114,6 +3120,7 @@
 "Paste any of these links; JustSee works out what it is." = "Paste any of these links; JustSee works out what it is.";
 "Paste the address of a TVBox subscription or an M3U playlist, or pick a file." = "Paste the address of a TVBox subscription or an M3U playlist, or pick a file.";
 "Several at once" = "Several at once";
+"Turn several on or off" = "Turn several on or off";
 "Sign Out of %@" = "Sign Out of %@";
 "Sign in to the platforms whose videos and live rooms you watch, for your follows and higher quality." = "Sign in to the platforms whose videos and live rooms you watch, for your follows and higher quality.";
 "Sources & Accounts" = "Sources & Accounts";
@@ -3128,6 +3135,9 @@
 "What You Can Add" = "What You Can Add";
 "Your Library" = "Your Library";
 "Your Telegram channels" = "Your Telegram channels";
+"Drives & Servers" = "Drives & Servers";
+"Your drives and media servers" = "Your drives and media servers";
+"Telegram channel" = "Telegram channel";
 "source" = "source";
 "sources" = "sources";
 "subscription" = "subscription";
@@ -3592,9 +3602,17 @@
 "Classic draws the player's buttons without Liquid Glass." = "Classic draws the player's buttons without Liquid Glass.";
 "How Now Playing looks. It's also in the song's More menu." = "How Now Playing looks. It's also in the song's More menu.";
 "Studio (Player Style)" = "Studio";
-"Glass and Studio are for Pro members." = "Glass and Studio are for Pro members.";
 "Your free tries are used up." = "Your free tries are used up.";
 "Free tries left: %@" = "Free tries left: %@";
 "Your free tries of %@ are used up." = "Your free tries of %@ are used up.";
 "%@ %d" = "%@ %d";
 ", " = ", ";
+"Switches to %@." = "Switches to %@.";
+"Turntable" = "Turntable";
+"Click to play" = "Click to play";
+"Tap to play" = "Tap to play";
+"Records" = "Records";
+"Show Records" = "Show Records";
+"Hide Records" = "Hide Records";
+"The turntable couldn't be loaded." = "The turntable couldn't be loaded.";
+"Glass and Studio are for Pro members." = "Glass and Studio are for Pro members.";
