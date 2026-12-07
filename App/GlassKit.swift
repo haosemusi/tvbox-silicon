@@ -45,6 +45,130 @@ private struct IdleEndingSearch: ViewModifier {
 }
 #endif
 
+extension View {
+    func catalogSearchable(text: Binding<String>, prompt: String, submit: @escaping () -> Void) -> some View {
+        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: nil, buttonID: "page.search", submit: submit))
+    }
+}
+
+private struct CatalogPageSearch: ViewModifier {
+    @Binding var text: String
+    let prompt: String
+    let presented: Binding<Bool>?
+    let buttonID: String
+    let submit: (() -> Void)?
+    @State private var showing = false
+    private var visible: Binding<Bool> { presented ?? $showing }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(tvOS)
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: 24) {
+                Spacer(minLength: 0)
+                if visible.wrappedValue {
+                    field.frame(maxWidth: 760)
+                } else {
+                    button.controlButton()
+                }
+            }
+            .padding(.horizontal, Layout.gutter).padding(.vertical, 8)
+            .tvFocusSection()
+        }
+        #else
+        content
+            .topBar {
+                if visible.wrappedValue {
+                    field.padding(.horizontal, Layout.gutter).padding(.vertical, 4)
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    button
+                        #if os(macOS)
+                        .keyboardShortcut("f", modifiers: .command)
+                        #endif
+                }
+            }
+        #endif
+    }
+
+    private var button: some View {
+        Button { visible.wrappedValue = true } label: {
+            Label(prompt, systemImage: "magnifyingglass").labelStyle(.iconOnly)
+        }
+        .help(prompt)
+        .accessibilityIdentifier(buttonID)
+        .disabled(visible.wrappedValue)
+    }
+
+    private var field: some View {
+        PageSearchInput(text: $text, prompt: prompt, fieldID: buttonID + ".field", submit: submit) {
+            text = ""
+            visible.wrappedValue = false
+        }
+    }
+}
+
+struct PageSearchInput: View {
+    @Binding var text: String
+    let prompt: String
+    let fieldID: String
+    var submit: (() -> Void)? = nil
+    var clearsText = false
+    let close: () -> Void
+    @FocusState private var focused: Bool
+    @State private var hasFocused = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            #if !os(tvOS)
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            #endif
+            TextField(prompt, text: $text)
+                #if !os(tvOS)
+                .textFieldStyle(.plain)
+                #endif
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                #endif
+                .autocorrectionDisabled()
+                .focused($focused)
+                .onSubmit {
+                    focused = false
+                    submit?()
+                }
+                .accessibilityIdentifier(fieldID)
+            if !clearsText || !text.isEmpty {
+                Button(action: close) {
+                    Label(L10n.text(clearsText ? "Clear" : "Cancel"), systemImage: "xmark.circle.fill").labelStyle(.iconOnly)
+                }
+                #if os(tvOS)
+                .controlButton()
+                #else
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                #endif
+            }
+        }
+        #if !os(tvOS)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 40)
+        .background(Color.primary.opacity(0.07), in: Capsule())
+        #endif
+        .task {
+            guard !hasFocused else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            hasFocused = true
+            focused = true
+        }
+        #if os(macOS)
+        .onExitCommand(perform: close)
+        #endif
+    }
+}
+
 /// A Liquid Glass recipe. On macOS 26, iOS 26 and tvOS 26 it is real glass; on macOS 15, iOS 17–18 and tvOS 17–18,
 /// which have no glass, `glassSurface` draws a material with the same tint instead.
 struct GlassStyle {
