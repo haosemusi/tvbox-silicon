@@ -143,9 +143,8 @@ enum QALaunch {
         }
         if UserDefaults.standard.bool(forKey: "qaResetPlayerSettings") {
             EpisodeSkipSettings().saveGlobal(defaults: store.playbackDefaults)
-            for key in store.playbackDefaults.dictionaryRepresentation().keys where key.hasPrefix("episodeSkip.v1.") || key == "episodeSkip.auto.v2" {
-                store.playbackDefaults.removeObject(forKey: key)
-            }
+            EpisodeSkipSettings.removeAllTitles(defaults: store.playbackDefaults)
+            store.playbackDefaults.removeObject(forKey: "episodeSkip.auto.v2")
         }
         if UserDefaults.standard.bool(forKey: "qaResetCache") { MediaCache.shared.clear() }
         if let subscription = UserDefaults.standard.string(forKey: "qaSubscription") {
@@ -614,7 +613,7 @@ enum QALaunch {
                     SubscriptionDetailView(entry: entry)
                     #endif
                 }
-            // `-qaPage novel-list:<n>`: Settings › Book Sources › the nth list (from 0).
+            // `-qaPage novel-list:<n>`: Sources › Book Sources › the nth list (from 0).
             case "novel-list":
                 if let list = NovelStore.shared.lists.dropFirst(Int(parts.dropFirst().first ?? "") ?? 0).first { NovelListView(url: list.address) }
             case "logs": DiagnosticsView()
