@@ -1045,7 +1045,6 @@ enum SettingsNote {
     }
 }
 
-#if !os(tvOS)
 struct FormSettingsView: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
