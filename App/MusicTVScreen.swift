@@ -27,6 +27,7 @@ struct MusicPlayerScreen: View {
             .ignoresSafeArea()
             .onChange(of: music.track == nil) { _, gone in if gone { dismiss() } }
             .musicVideoLookup(music.track, into: $video)
+            .modifier(KugouPlaylistPresentation())
     }
 }
 
@@ -44,6 +45,8 @@ private final class MusicPlayerController: AVPlayerViewController {
 }
 
 private struct MusicNativePlayer: UIViewControllerRepresentable {
+    @Environment(\.chooseKugouPlaylist) private var chooseKugouPlaylist
+    @Environment(\.favoriteKugouTrack) private var favoriteKugouTrack
     let store: Store
     @Binding var showsLyrics: Bool
     let video: MusicVideo?
@@ -99,6 +102,22 @@ private struct MusicNativePlayer: UIViewControllerRepresentable {
             items.append(UIAction(title: L10n.text("Play Music Video"), subtitle: video.quality, image: UIImage(systemName: "music.note.tv")) { _ in
                 store.playMusicVideo(video, for: track)
             })
+        }
+        if let track = music.track,
+           let destination = kugouFavoriteDestination(for: .music(track), account: store.musicAccounts.accounts[.kugou]) {
+            if let chooseKugouPlaylist {
+                items.append(UIAction(title: L10n.text("Add to Kugou Playlist"), image: UIImage(systemName: "text.badge.plus")) { _ in
+                    chooseKugouPlaylist(destination.account, [destination.track])
+                })
+            }
+            if let favoriteKugouTrack {
+                let liked = store.musicAccounts.isKugouFavorite(track, account: destination.account)
+                let saving = store.musicAccounts.isSavingKugouFavorite(track, account: destination.account)
+                items.append(UIAction(title: L10n.text("Like"), image: UIImage(systemName: liked ? "heart.fill" : "heart"),
+                                      attributes: liked || saving ? [.disabled] : []) { _ in
+                    favoriteKugouTrack(destination.account, destination.track)
+                })
+            }
         }
         if let lyrics = music.lyrics, !lyrics.lines.isEmpty {
             let binding = $showsLyrics

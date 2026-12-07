@@ -888,7 +888,10 @@
 "No Lyrics" = "歌詞なし";
 "Neither catalog has lyrics for this song." = "どちらのカタログにもこの曲の歌詞はありません。";
 "Lyrics from %@" = "歌詞：%@";
+"Song or artist" = "曲またはアーティスト";
 "Song, artist, album or playlist" = "曲、アーティスト、アルバム、プレイリスト";
+"Top Results" = "総合";
+"Singles" = "曲";
 "Recently Played" = "最近再生した曲";
 "Continue Playing" = "再生を続ける";
 "Stopped at %@" = "%@ で停止";
@@ -1435,7 +1438,7 @@
 "TV Movie" = "テレビ映画";
 
 "iCloud Sync" = "iCloud 同期";
-"Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "同じ iCloud アカウントでサインインしているデバイス間で、お気に入り、視聴を続ける、配信設定、固定・非表示・並べ替えたソースに加え、音楽・マンガ・小説・ライブのソース、本棚と読書の位置を同期します。アカウント、パスワード、ダウンロードは各デバイスにのみ保存されます。";
+"Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "同じ iCloud アカウントでサインインしているデバイス間で、お気に入り、視聴を続ける、購読、ソース設定、読書の進み具合、自作プレイリスト、音質と TMDB の設定を同期します。アカウント、パスワード、ダウンロードは各デバイスに保存されます。";
 "Danmaku Area" = "弾幕の表示範囲";
 "One Line" = "1 行";
 "Top Quarter" = "上 1/4";
@@ -1487,6 +1490,8 @@
 "Top Charts" = "ランキング";
 "Recommended Playlists" = "おすすめプレイリスト";
 "New Albums" = "ニューアルバム";
+"Top Songs" = "人気曲";
+"No Albums" = "アルバムがありません";
 "Recommended Artists" = "おすすめアーティスト";
 "More Charts" = "その他のランキング";
 "Add from File…" = "ファイルから追加…";
@@ -2519,7 +2524,15 @@
 "Info from Apple Music" = "情報提供：Apple Music";
 "Open in Apple Music" = "Apple Musicで開く";
 "Released %@" = "%@ リリース";
+"My Music" = "マイミュージック";
 "My Playlists" = "マイプレイリスト";
+"Import to Default Playlists" = "デフォルトのプレイリストに読み込む";
+"Import Available Songs?" = "読み込み済みの曲を取り込みますか？";
+"Import Available Songs" = "読み込み済みの曲を取り込む";
+"The platform lists %lld songs. JustSee loaded %lld that can be imported." = "サービス上の曲数は %lld 曲です。読み込み済みの %lld 曲を取り込めます。";
+"The destination playlist is no longer available." = "取り込み先のプレイリストが見つかりません。";
+"All these songs are already in “%@”." = "これらの曲はすべて「%@」に追加済みです。";
+"Imported %lld songs into “%@”." = "%lld 曲を「%@」に取り込みました。";
 "Add to Playlist" = "プレイリストに追加";
 "New Playlist" = "新規プレイリスト";
 "Remove from Playlist" = "プレイリストから削除";
@@ -3414,6 +3427,10 @@
 "Music Platform Accounts" = "音楽サービスのアカウント";
 "Daily Recommendations" = "毎日のおすすめ";
 "Personal Radio" = "パーソナルラジオ";
+"Music Cloud Drive" = "音楽クラウド";
+"Collected Artists" = "フォロー中のアーティスト";
+"No Collected Artists" = "フォロー中のアーティストはいません";
+"No Collected Playlists" = "保存したプレイリストはありません";
 "Collected Playlists" = "保存したプレイリスト";
 "Unable to Load Playlists" = "プレイリストを読み込めません";
 "Scan with %@" = "%@ でスキャン";
@@ -3616,3 +3633,8 @@
 "Hide Records" = "レコードを隠す";
 "The turntable couldn't be loaded." = "ターンテーブルを読み込めませんでした。";
 "Glass and Studio are for Pro members." = "「ガラス」と「スタジオ」は Pro メンバー専用です。";
+
+"Add to Kugou Playlist" = "KuGouのプレイリストに追加";
+"Added to “%@”" = "「%@」に追加しました";
+"Unable to Add to Playlist: %@" = "プレイリストに追加できませんでした：%@";
+"Kugou’s default favorites playlist could not be found." = "KuGouの既定のお気に入りプレイリストが見つかりません。";

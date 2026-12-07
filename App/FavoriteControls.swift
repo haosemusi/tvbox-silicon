@@ -3,6 +3,7 @@ import TVCore
 
 struct FavoriteHeartButton: View {
     @Environment(Store.self) private var store
+    @Environment(\.favoriteKugouTrack) private var favoriteKugouTrack
     let item: FavoriteItem
     let name: String
     /// Draws a dark badge so the heart stays readable on poster artwork.
@@ -10,10 +11,16 @@ struct FavoriteHeartButton: View {
     /// An empty artwork heart stays hidden until this is true. A saved heart ignores it.
     var revealed = true
     var iconSize: CGFloat?
+    var account: MusicAccount?
     var body: some View {
-        let on = store.favorites.contains(item)
+        let destination = kugouFavoriteDestination(for: item, account: account)
+        let on = destination.map { store.musicAccounts.isKugouFavorite($0.track, account: $0.account) } ?? store.favorites.contains(item)
+        let saving = destination.map { store.musicAccounts.isSavingKugouFavorite($0.track, account: $0.account) } ?? false
         let shown = on || !onArtwork || revealed
-        Button { store.favorites.toggle(item) } label: {
+        Button {
+            if let destination { favoriteKugouTrack?(destination.account, destination.track) }
+            else { store.favorites.toggle(item) }
+        } label: {
             Image(systemName: on ? "heart.fill" : "heart")
                 .font(onArtwork ? .system(size: 14, weight: .semibold) : iconSize.map { .system(size: $0, weight: .semibold) } ?? .title3)
                 .foregroundStyle(on ? Brand.rose : (onArtwork ? Color.white : Color.secondary))
@@ -21,10 +28,12 @@ struct FavoriteHeartButton: View {
                 .artworkBadge(onArtwork)
         }
         .buttonStyle(.plain)
+        .disabled(destination != nil && (favoriteKugouTrack == nil || saving || on))
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
-        .accessibilityLabel(on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
+        .accessibilityLabel(destination == nil && on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
+        .accessibilityValue(destination != nil && on ? L10n.text("Added.") : "")
     }
 }
 
@@ -64,16 +73,30 @@ extension View {
 
 struct FavoriteMenuButton: View {
     @Environment(Store.self) private var store
+    @Environment(\.favoriteKugouTrack) private var favoriteKugouTrack
     let item: FavoriteItem
     let name: String
+    var account: MusicAccount?
     var body: some View {
-        let on = store.favorites.contains(item)
+        let destination = kugouFavoriteDestination(for: item, account: account)
+        let on = destination == nil && store.favorites.contains(item)
+        let cloudBusy = destination.map {
+            store.musicAccounts.isKugouFavorite($0.track, account: $0.account) || store.musicAccounts.isSavingKugouFavorite($0.track, account: $0.account)
+        } ?? false
         // A menu row is short: the title is already on the card it was opened from.
         Button(L10n.text(on ? "Unlike" : "Like"), systemImage: on ? "heart.slash" : "heart") {
-            store.favorites.toggle(item)
+            if let destination { favoriteKugouTrack?(destination.account, destination.track) }
+            else { store.favorites.toggle(item) }
         }
+        .disabled(destination != nil && (favoriteKugouTrack == nil || cloudBusy))
         .accessibilityLabel(on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
     }
+}
+
+func kugouFavoriteDestination(for item: FavoriteItem, account: MusicAccount?) -> (account: MusicAccount, track: MusicTrack)? {
+    guard let account, account.platform == .kugou, case .music(let track) = item,
+          track.ids[.kugou] != nil, !track.isKugouCloudFile else { return nil }
+    return (account, track)
 }
 
 /// A control on poster artwork beside the heart: a white glyph on the same badge. A destructive one turns rose under

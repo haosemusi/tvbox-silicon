@@ -152,6 +152,7 @@ struct MusicNowPlayingScreen: View {
         // The cover, blurred and slowly turning, as in Music (#3664); the sheet's own backdrop is its colour alone.
         .background { MusicArtworkBackdrop(url: music.track?.artwork, tint: tint, playing: music.isPlaying).ignoresSafeArea() }
         .environment(\.colorScheme, .dark)
+        .modifier(KugouPlaylistPresentation())
         // Full screen, the status bar is over this backdrop, so it is drawn light.
         .preferredColorScheme(Self.coversScreen ? .dark : nil)
         .presentationDragIndicator(.visible)
@@ -264,7 +265,7 @@ struct MusicNowPlayingScreen: View {
 
     /// Title, artist and the menu; beside the small cover's place when a panel is open.
     private func header(_ music: MusicPlaybackSession, compact: Bool) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             if compact {
                 Color.clear.frame(width: 64, height: 64)
                     .matchedGeometryEffect(id: "cover", in: cover)
@@ -275,7 +276,12 @@ struct MusicNowPlayingScreen: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track = music.track {
-                FavoriteHeartButton(item: .music(track), name: track.title, iconSize: compact ? 22 : 24)
+                let account = store.musicAccounts.accounts[.kugou]
+                if let destination = kugouFavoriteDestination(for: .music(track), account: account) {
+                    KugouPlaylistButton(account: destination.account, track: destination.track)
+                }
+                FavoriteHeartButton(item: .music(track), name: track.title, iconSize: compact ? 22 : 24,
+                                    account: account)
             }
             moreMenu(music) {
                 Image(systemName: "ellipsis").font(.system(size: compact ? 20 : 22, weight: .bold))
@@ -289,7 +295,7 @@ struct MusicNowPlayingScreen: View {
     private func moreMenu<Face: View>(_ music: MusicPlaybackSession, @ViewBuilder label: () -> Face) -> some View {
         Menu {
             if let track = music.track {
-                FavoriteMenuButton(item: .music(track), name: track.title)
+                FavoriteMenuButton(item: .music(track), name: track.title, account: store.musicAccounts.accounts[.kugou])
                 Button { showsSongInfo = true } label: {
                     Label(L10n.text("Song Info"), systemImage: "info.circle")
                 }

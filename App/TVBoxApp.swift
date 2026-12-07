@@ -157,8 +157,12 @@ import TVCore
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { Task { await FollowNotifications.checkNow(store: store) } }
                 }
+                .task(id: scenePhase == .active ? store.musicAccounts.accounts[.kugou]?.id : nil) {
+                    if scenePhase == .active { await store.musicAccounts.refreshKugouFavorites() }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
+                        store.music.flushResumePoint()
                         #if os(iOS) || os(macOS)
                         WidgetPublisher.shared.flush()
                         #endif

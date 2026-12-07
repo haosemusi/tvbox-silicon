@@ -14,6 +14,7 @@ public struct MusicAccount: Hashable, Identifiable, Sendable {
     public let id: UUID
     public let platform: MusicPlatform
     public let nickname: String
+    public let avatar: URL?
 }
 
 struct MusicAccountSession: Codable, Sendable {
@@ -25,7 +26,9 @@ struct MusicAccountSession: Codable, Sendable {
     var owner: String { MusicAccountClient.accountOwner(userID) }
 
     func summary(_ platform: MusicPlatform) -> MusicAccount {
-        MusicAccount(id: revision, platform: platform, nickname: fields["nickname"].flatMap { $0.isEmpty ? nil : $0 } ?? platform.name)
+        MusicAccount(id: revision, platform: platform,
+                     nickname: fields["nickname"].flatMap { $0.isEmpty ? nil : $0 } ?? platform.name,
+                     avatar: try? MusicAccountClient.streamURL(fields["avatar"]?.replacingOccurrences(of: "{size}", with: "240")))
     }
 }
 
@@ -62,10 +65,30 @@ public final class MusicAccountVault: Sendable {
 }
 
 public struct MusicAccountMedia: Hashable, Codable, Sendable {
+    struct KugouCloudFile: Hashable, Codable, Sendable {
+        let name: String
+        let audioID: String
+    }
+
     let platform: MusicPlatform
     let owner: String
     var secondaryID: String? = nil
     var albumID: String? = nil
+    var kugouHashes: [MusicAudioQuality: String]? = nil
+    var kugouCloudFile: KugouCloudFile? = nil
+}
+
+extension MusicTrack {
+    /// The account's favorites list and search results can identify the same song by different quality hashes.
+    public var kugouFavoriteIDs: Set<String> {
+        guard let id = ids[.kugou], !isKugouCloudFile else { return [] }
+        var ids = Set([id])
+        if accountMedia?.platform == .kugou {
+            if let audio = accountMedia?.secondaryID { ids.insert(audio) }
+            if let hashes = accountMedia?.kugouHashes { ids.formUnion(hashes.values) }
+        }
+        return ids
+    }
 }
 
 public struct MusicAccountPlaylist: Identifiable, Hashable, Sendable {
@@ -76,6 +99,15 @@ public struct MusicAccountPlaylist: Identifiable, Hashable, Sendable {
     public var collected = false
     var reference: String? = nil
     var isRecommendation = false
+    var kugouWriteAccountID: UUID? = nil
+}
+
+public enum KugouFavoriteError: LocalizedError, Equatable, Sendable {
+    case missingPlaylist
+
+    public var errorDescription: String? {
+        L10n.text("Kugou’s default favorites playlist could not be found.")
+    }
 }
 
 public enum MusicAccountFeed: Hashable, Sendable {
@@ -152,6 +184,7 @@ public struct MusicAccountClient: Sendable {
     public static let shared = MusicAccountClient()
     let transport: any MusicTransport
     let vault: MusicAccountVault
+    let kugouPlaylistDevice = KugouPlaylistDevice()
 
     // Platform requests only carry the credentials explicitly supplied for that platform.
     private static let session: URLSession = {
@@ -272,6 +305,17 @@ public struct MusicAccountClient: Sendable {
         return charts
     }
 
+    public func searchKugouSongs(_ query: String, account: MusicAccount, page: Int = 1) async throws
+        -> (tracks: [MusicTrack], hasMore: Bool) {
+        let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let size = 15
+        guard !keyword.isEmpty, page > 0, page <= Int.max / size else { return ([], false) }
+        let session = try kugouSession(for: account)
+        let result = try await kugouSearchSongs(keyword, page: page, size: size, session: session)
+        try requireCurrent(.kugou, session)
+        return result
+    }
+
     public func kugouNewAlbums() async throws -> [MusicCollection] {
         let session = try accountSession(.kugou)
         let albums = try await kugouAlbumDirectory()
@@ -279,11 +323,86 @@ public struct MusicAccountClient: Sendable {
         return albums
     }
 
+    public func kugouArtistAlbums(_ artist: MusicKugouArtist, account: MusicAccount) async throws -> [MusicCollection] {
+        let session = try kugouSession(for: account)
+        let albums = try await kugouArtistAlbumDirectory(artist)
+        try requireCurrent(.kugou, session)
+        return albums
+    }
+
+    public func searchKugou(_ query: String, kind: MusicSearchKind, account: MusicAccount) async throws -> MusicKugouSearchResults {
+        let session = try kugouSession(for: account)
+        let result = try await kugouSearch(query.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, session: session)
+        try requireCurrent(.kugou, session)
+        return result
+    }
+
     public func kugouRecommendedArtists() async throws -> [MusicKugouArtist] {
         let session = try accountSession(.kugou)
         let artists = try await kugouArtistDirectory()
         try requireCurrent(.kugou, session)
         return artists
+    }
+
+    public func kugouCollectedArtists(for account: MusicAccount) async throws -> [MusicKugouArtist] {
+        let session = try kugouSession(for: account)
+        let artists = try await kugouFollowedArtists(session)
+        try requireCurrent(.kugou, session)
+        return artists
+    }
+
+    public func writableKugouPlaylists(for account: MusicAccount) async throws -> [MusicAccountPlaylist] {
+        let session = try kugouSession(for: account)
+        let lists = try await kugouPlaylists(session)
+        try requireCurrent(.kugou, session)
+        return lists.filter { $0.kugouWriteAccountID == account.id }
+    }
+
+    public func addToKugouFavorites(_ track: MusicTrack, account: MusicAccount) async throws {
+        let playlist = try await kugouFavoritesPlaylist(for: account)
+        try await addToKugouPlaylist([track], playlist: playlist, account: account)
+    }
+
+    public func kugouFavoriteTracks(for account: MusicAccount) async throws -> [MusicTrack] {
+        let session = try kugouSession(for: account)
+        let playlist = try await kugouFavoritesPlaylist(for: account)
+        try requireCurrent(.kugou, session)
+        let tracks = try await kugouTracks(.playlist(playlist), session)
+        try requireCurrent(.kugou, session)
+        return tracks
+    }
+
+    private func kugouFavoritesPlaylist(for account: MusicAccount) async throws -> MusicAccountPlaylist {
+        let lists = try await writableKugouPlaylists(for: account)
+        let byName = Dictionary(grouping: lists) {
+            NovelScript.simplified.convert($0.name.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        let names = ["我喜欢", "我的喜欢", "我喜欢的音乐", "喜欢的音乐", "我喜欢的歌单", "默认收藏"]
+        for name in names {
+            guard let matches = byName[name] else { continue }
+            guard matches.count == 1, let playlist = matches.first else { break }
+            return playlist
+        }
+        throw KugouFavoriteError.missingPlaylist
+    }
+
+    public func addToKugouPlaylist(_ tracks: [MusicTrack], playlist: MusicAccountPlaylist, account: MusicAccount) async throws {
+        let session = try kugouSession(for: account)
+        guard playlist.kugouWriteAccountID == account.id, let listID = Int(playlist.id), listID > 0 else {
+            throw MusicProviderError.noResource
+        }
+        let songs = try await kugouPlaylistSongs(tracks, session: session)
+        try requireCurrent(.kugou, session)
+        let device = try await kugouPlaylistSessionWithDevice(session)
+        try requireCurrent(.kugou, session)
+        try await kugouAddSongs(songs, to: listID, session: device)
+        try requireCurrent(.kugou, session)
+    }
+
+    private func kugouSession(for account: MusicAccount) throws -> MusicAccountSession {
+        let session = try accountSession(.kugou)
+        guard account.platform == .kugou, session.revision == account.id else { throw MusicProviderError.authRequired }
+        return session
     }
 
     func save(_ fields: [String: String], for platform: MusicPlatform) throws -> MusicAccount {
@@ -316,7 +435,7 @@ public struct MusicAccountClient: Sendable {
             required = ["userid", "token"]
         case .kugou:
             values["userid"] = fields["userid"] ?? fields["user_id"]
-            allowed = ["userid", "nickname", "token", "mid", "KUGOU_API_MID", "dfid", "DFID", "vipType", "vip_type"]
+            allowed = ["userid", "nickname", "avatar", "token", "mid", "KUGOU_API_MID", "dfid", "DFID", "vipType", "vip_type"]
             required = ["userid", "token"]
         case .bodian:
             allowed = ["userid", "nickname", "token", "deviceID"]

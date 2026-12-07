@@ -263,6 +263,8 @@ import TVCore
     @ObservationIgnored private var alistServersObserver: NSObjectProtocol?
     /// Changes to music, comic, book and live sources and the comic and book shelves, which iCloud sync uploads.
     @ObservationIgnored private var sourceSyncObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var preferenceSyncObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastSyncedPreferences: [String: String] = [:]
     @ObservationIgnored private var livePluginsObserver: NSObjectProtocol?
     /// The installed live plugins' platforms, shown in Live TV even without a subscription.
     private(set) var livePluginPlatforms = LivePlugins.shared.platforms
@@ -1111,6 +1113,9 @@ import TVCore
         let hiddenLive = hiddenLiveSources, searched = searchSources, watchNow = watchNowLayout
         let followed = followedShows
         let titles = followedTitles
+        let playlists = playlists
+        sync.register("musicPlaylists", current: { playlists.syncValues }, apply: { playlists.adopt($0) })
+        playlists.onChange = { [weak sync] in sync?.changed("musicPlaylists") }
         sync.register("favorites", current: { favorites.syncValues }, apply: { favorites.adopt($0) })
         sync.register("favoriteLiveAreas", current: { favorites.liveAreaSyncValues }, apply: { favorites.adoptLiveAreas($0) })
         sync.register("followedShows", current: { followed.syncValues }, apply: { followed.adopt($0) })
@@ -1159,6 +1164,55 @@ import TVCore
             }
         }
         setUpSourceSync(sync)
+        setUpPreferenceSync(sync)
+    }
+
+    private static let syncedLookupKeys = [TMDBMatch.key, TMDBMatch.introKey]
+    private static let syncedQualityKeys = [MusicPreferences.qualityKey, MusicPreferences.downloadQualityKey]
+
+    private var syncedPreferences: [String: String] {
+        var values: [String: String] = [:]
+        for key in Self.syncedLookupKeys {
+            if let value = baseDefaults.object(forKey: key) as? Bool { values[key] = value ? "1" : "0" }
+        }
+        for key in Self.syncedQualityKeys { values[key] = baseDefaults.string(forKey: key) }
+        return values
+    }
+
+    private func setUpPreferenceSync(_ sync: CloudSync) {
+        sync.register("catalogPreferences", current: { [weak self] in self?.syncedPreferences ?? [:] }, apply: { [weak self] in
+            self?.adoptPreferences($0)
+        })
+        lastSyncedPreferences = syncedPreferences
+        guard preferenceSyncObserver == nil else { return }
+        preferenceSyncObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification,
+                                                                        object: baseDefaults, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.profile.isMain else { return }
+                let values = self.syncedPreferences
+                guard self.lastSyncedPreferences != values else { return }
+                self.lastSyncedPreferences = values
+                self.cloudSync?.changed("catalogPreferences")
+            }
+        }
+    }
+
+    private func adoptPreferences(_ items: [CloudSyncItem<String>]) {
+        let values = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.value) })
+        let before = syncedPreferences
+        for key in Self.syncedLookupKeys where values[key] != before[key] {
+            if let value = values[key] {
+                guard value == "0" || value == "1" else { continue }
+                baseDefaults.set(value == "1", forKey: key)
+            } else {
+                baseDefaults.removeObject(forKey: key)
+            }
+        }
+        for key in Self.syncedQualityKeys where values[key] != before[key] {
+            baseDefaults.set(values[key], forKey: key)
+        }
+        lastSyncedPreferences = syncedPreferences
+        music.reloadSyncedQuality()
     }
     /// What people collect by hand besides video subscriptions (#3023, #3014, #2983, #2165): music sources and extensions,
     /// comic sources and repositories, book source lists and switches, live plugins, the comic favorites and Continue

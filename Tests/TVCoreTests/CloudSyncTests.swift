@@ -56,6 +56,36 @@ import Testing
     #expect(mac.names == phone.names)
 }
 
+@Test @MainActor func musicPlaylistSyncCarriesEditsAndDeletions() {
+    let cloud = MemoryCloud()
+    let phone = Device(cloud), mac = Device(cloud)
+    let playlists = MusicPlaylists(defaults: phone.defaults)
+    let remote = MusicPlaylists(defaults: mac.defaults)
+    for (device, library) in [(phone, playlists), (mac, remote)] {
+        let sync = device.sync
+        sync.register("musicPlaylists", current: { library.syncValues }, apply: { library.adopt($0) })
+        library.onChange = { [weak sync] in sync?.changed("musicPlaylists") }
+    }
+    let song = MusicTrack(platform: .netease, songID: "42", title: "Song", artists: ["Artist"])
+    let list = playlists.create(name: "Listening", fallback: "Playlist", tracks: [song])
+    let other = remote.create(name: "Commute", fallback: "Playlist")
+    phone.sync.flushPending()
+    mac.sync.flushPending()
+    phone.sync.flush()
+    #expect(remote.playlist(list.id)?.tracks == [song])
+    #expect(playlists.playlist(other.id) != nil)
+
+    remote.rename(list.id, to: "Road Trip")
+    mac.sync.flushPending()
+    phone.sync.flush()
+    #expect(playlists.playlist(list.id)?.name == "Road Trip")
+    playlists.delete(list.id)
+    phone.sync.flushPending()
+    mac.sync.flush()
+    #expect(remote.playlist(list.id) == nil)
+    #expect(MusicPlaylists(defaults: mac.defaults).playlists.map(\.id) == [other.id])
+}
+
 @Test @MainActor func theNewerEditOfOneItemWins() {
     let cloud = MemoryCloud()
     let phone = Device(cloud, names: ["a": "Alpha"]), mac = Device(cloud)

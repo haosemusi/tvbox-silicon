@@ -102,6 +102,32 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
 
 // MARK: - Identity and matching
 
+@Test @MainActor func playlistImportKeepsOrderAndSkipsSongsAlreadySaved() throws {
+    let suite = "MusicPlaylistImport.\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let playlists = MusicPlaylists(defaults: defaults)
+    let favorites = Favorites(defaults: defaults)
+    var first = MusicTrack(platform: .kugou, songID: "one", title: "First", artists: ["Artist"])
+    first.accountMedia = MusicAccountMedia(platform: .kugou, owner: "test-owner", secondaryID: "100")
+    let second = MusicTrack(platform: .qq, songID: "two", title: "Second", artists: ["Artist"])
+    let saved = MusicTrack(platform: .netease, songID: "three", title: "Saved", artists: ["Artist"])
+    let cover = URL(string: "https://cover.test/playlist.jpg")
+
+    let copy = playlists.create(name: "", fallback: "Collected Playlist", tracks: [first, second, first], artwork: cover)
+    #expect(copy.name == "Collected Playlist")
+    #expect(copy.tracks == [first, second])
+    #expect(playlists.add([first, saved, saved], to: copy.id) == 1)
+    let reopened = try #require(MusicPlaylists(defaults: defaults).playlist(copy.id))
+    #expect(reopened.tracks == [first, second, saved])
+    #expect(reopened.artwork == cover)
+
+    favorites.toggle(.music(saved))
+    #expect(favorites.likeMusicTracks([first, saved, second, first]) == 2)
+    #expect(favorites.likeMusicTracks([first, second]) == 0)
+    #expect(Favorites(defaults: defaults).musicTracks == [first, second, saved])
+}
+
 @Test func versionTagsComeFromBracketsAndDashSuffixes() {
     #expect(MusicMatching.tags(in: "七里香 (Live)") == [.live])
     #expect(MusicMatching.tags(in: "Live Forever").isEmpty)
@@ -348,6 +374,47 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
     }
 }
 
+private final class ProbeStreamProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let url = request.url!
+        let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Range": "bytes 0-262143/8000000"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if url.path == "/flac" {
+            // The rest of the range never arrives, but STREAMINFO already describes the audio.
+            client?.urlProtocol(self, didLoad: Data(flacHeader(seconds: 200).prefix(4096)))
+            return
+        }
+        // The first MP3 frame starts at byte 4000. Its Xing tag lies beyond the initial prefix.
+        var body = Data([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 31, 22])
+        body.append(Data(count: 3990))
+        var frame = mp3Header()
+        frame.replaceSubrange(120..<132, with: Array("Xing".utf8) + [0, 0, 0, 1, 0, 0, 0x1D, 0xE8])
+        body.append(frame)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@Test func probeUsesTheFirstPrefixOnlyWhenItContainsTheFullHeader() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [ProbeStreamProtocol.self]
+    let session = URLSession(configuration: configuration)
+    defer { session.invalidateAndCancel() }
+    let prober = MusicProber(transport: URLSessionMusicTransport(session: session), inspector: nil)
+
+    let flac = try await prober.probe(stream("/flac"), expected: 200)
+    #expect(flac.format.codec == .flac && flac.completeness == .complete && flac.byteLength == 8_000_000)
+
+    let mp3 = try await prober.probe(stream("/tagged-mp3"), expected: 200)
+    #expect(mp3.format.codec == .mp3 && mp3.format.bitrate == nil && mp3.completeness == .complete)
+}
+
 @Test func completenessNeedsBothLengths() {
     #expect(MusicProber.completeness(duration: 60, expected: 223.45) == .preview)
     #expect(MusicProber.completeness(duration: 30, expected: 223.45) == .preview)
@@ -434,6 +501,23 @@ private struct SourcesProvider: MusicStreamAlternatives {
     let standard = try await resolver([flac]).select(track, preference: .standard)
     #expect(standard.candidate.provider == .vkeys && standard.probe.format.isLossless && !standard.degraded)
     #expect(log.qualities.last == .standard)
+}
+
+@Test(arguments: [MusicQualityPreference.high, .standard])
+func kugouPlaybackLooksForTheRequestedBitrate(preference: MusicQualityPreference) async throws {
+    var track = qqTrack("晴天", ["周杰伦"], duration: 269.75, id: "q")
+    track.ids[.kugou] = "k"
+    let log = QualityLog()
+    let kugou = QualityProvider(id: .account, platforms: [.kugou], log: log) { quality in
+        stream(quality == .high ? "/mp3-128/269.75" : "/mp3/269.75")
+    }
+    let fallback = QualityProvider(id: .hyw, platforms: [.qq], log: log) { quality in
+        stream(quality == .high ? "/mp3/269.75" : "/mp3-128/269.75")
+    }
+    let selection = try await resolver([kugou, fallback]).select(track, preference: preference)
+    #expect(selection.candidate.provider == .hyw)
+    #expect(selection.probe.format.bitrate == (preference == .high ? 320 : 128))
+    #expect(log.qualities == [preference.requested, preference.requested])
 }
 
 @Test func musicDownloadQualityRequestsLowerTiersWhenTheProviderRejectsHigherOnes() async throws {

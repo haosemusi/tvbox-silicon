@@ -10,6 +10,7 @@ public struct MusicProber: Sendable {
     let transport: MusicTransport
     let inspector: Inspector?
     static let byteLimit = 256 * 1024
+    static let headerPrefixSize = 4 * 1024
     /// For the header read and the decoder together.
     static let timeout: TimeInterval = 3
 
@@ -22,7 +23,13 @@ public struct MusicProber: Sendable {
         var request = MusicHTTP.request(stream.url, timeout: Self.timeout, headers: stream.headers)
         request.setValue("bytes=0-\(Self.byteLimit - 1)", forHTTPHeaderField: "Range")
         let transport = transport, ranged = request
-        let response = try await MusicHTTP.withTimeout(Self.timeout) { try await transport.send(ranged, limit: Self.byteLimit) }
+        let response = try await MusicHTTP.withTimeout(Self.timeout) {
+            if let streaming = transport as? URLSessionMusicTransport {
+                return try await streaming.send(ranged, limit: Self.byteLimit,
+                                                prefixCheck: (Self.headerPrefixSize, Self.hasCompleteHeader))
+            }
+            return try await transport.send(ranged, limit: Self.byteLimit)
+        }
         switch response.status {
         case 200, 206: break
         case 403, 404, 410: throw MusicProviderError.noResource
@@ -71,15 +78,31 @@ public struct MusicProber: Sendable {
 
     // MARK: - Headers
 
-    /// The format, and the duration when the header holds it, from a file's first bytes.
-    public static func sniff(_ data: Data, totalLength: Int?) -> MusicProbeResult? {
-        let bytes = [UInt8](data)
-        var offset = 0
+    private static func audioOffset(_ bytes: [UInt8]) -> Int {
         // ID3v2 tags precede FLAC and MP3 audio: "ID3", version, flags, then a syncsafe size.
         if bytes.count >= 10, bytes[0] == 0x49, bytes[1] == 0x44, bytes[2] == 0x33 {
             let size = Int(bytes[6] & 0x7F) << 21 | Int(bytes[7] & 0x7F) << 14 | Int(bytes[8] & 0x7F) << 7 | Int(bytes[9] & 0x7F)
-            offset = 10 + size + (bytes[5] & 0x10 != 0 ? 10 : 0)
+            return 10 + size + (bytes[5] & 0x10 != 0 ? 10 : 0)
         }
+        return 0
+    }
+
+    @Sendable private static func hasCompleteHeader(_ prefix: MusicHTTPResponse) -> Bool {
+        guard prefix.status == 200 || prefix.status == 206 else { return false }
+        let bytes = [UInt8](prefix.body)
+        let offset = audioOffset(bytes)
+        // Leave room for the full MP3 frame-header scan so a Xing/Info tag is never mistaken for CBR.
+        guard offset + 200 <= bytes.count else { return false }
+        return sniff(bytes, at: offset, totalLength: totalLength(prefix))?.duration != nil
+    }
+
+    /// The format, and the duration when the header holds it, from a file's first bytes.
+    public static func sniff(_ data: Data, totalLength: Int?) -> MusicProbeResult? {
+        let bytes = [UInt8](data)
+        return sniff(bytes, at: audioOffset(bytes), totalLength: totalLength)
+    }
+
+    private static func sniff(_ bytes: [UInt8], at offset: Int, totalLength: Int?) -> MusicProbeResult? {
         guard bytes.count >= offset + 4 else { return nil }
         if bytes[offset..<offset + 4] == [0x66, 0x4C, 0x61, 0x43] { return flac(bytes, at: offset + 4) }
         if offset == 0, bytes.count >= 12, bytes[0..<4] == [0x52, 0x49, 0x46, 0x46], bytes[8..<12] == [0x57, 0x41, 0x56, 0x45] { return wav(bytes) }
@@ -328,6 +351,7 @@ public struct MusicResolver: Sendable {
             guard let songID = track.ids[platform], providers[.account]?.platforms.contains(platform) == true else { return nil }
             return MusicCandidate(platform: platform, songID: songID, provider: .account)
         }
+        if track.isKugouCloudFile { return accountCandidates.filter { $0.platform == .kugou } }
         let listed = accountCandidates + routes.order.compactMap { route -> MusicCandidate? in
             let platform = route.platform, provider = route.provider
             guard let songID = track.ids[platform], let resolver = providers[provider], resolver.platforms.contains(platform) else { return nil }
@@ -414,9 +438,8 @@ public struct MusicResolver: Sendable {
                         attempts.append(MusicAttempt(candidate: candidate, outcome: .playable(probe), seconds: seconds))
                         let item = Found(candidate: candidate, stream: stream, probe: probe, order: order); order += 1
                         found.append(item)
-                        // The wanted kind of audio, complete: nothing left to compare.
-                        let wanted = downloadQuality.map { Self.matchesDownloadQuality($0, probe.format) }
-                            ?? (preference.wantsLossless ? probe.format.isLossless : !probe.format.isLossless)
+                        // A complete stream at the requested tier can win immediately.
+                        let wanted = track.isKugouCloudFile || Self.matchesQuality(quality, probe.format, assumeStandard: downloadQuality != nil)
                         if wanted && probe.completeness == .complete { group.cancelAll(); return item }
                     case .failure(let error):
                         attempts.append(MusicAttempt(candidate: candidate, outcome: .failed(error), seconds: seconds))
@@ -444,7 +467,7 @@ public struct MusicResolver: Sendable {
         for candidate in queue {
             attempts.append(MusicAttempt(candidate: candidate, outcome: .skipped(found.isEmpty ? .timeout : .cancelled), seconds: 0))
         }
-        let usable = Self.usable(found, for: preference)
+        let usable = track.isKugouCloudFile ? found : Self.usable(found, for: preference)
         guard let best = usable.min(by: { Self.better($0, than: $1, preference: preference, forDownload: downloadQuality != nil) }) else {
             if !found.isEmpty { throw MusicProviderError.notLossless }
             let failures = attempts.compactMap { attempt -> MusicProviderError? in
@@ -460,7 +483,7 @@ public struct MusicResolver: Sendable {
         }
         let untried = await companionChannels(after: queue, lookup: widened ? nil : wider, done: looked.isDone, track: current,
                                               asked: Set(attempts.map(\.candidate.id)).union(excluding))
-        return selection(current, best, degraded: preference.wantsLossless && !best.probe.format.isLossless, attempts: attempts, untried: untried)
+        return selection(current, best, degraded: !track.isKugouCloudFile && preference.wantsLossless && !best.probe.format.isLossless, attempts: attempts, untried: untried)
     }
 
     /// The song's channels left untried, then the other catalogs' channels for it when the lookup is already back. A
@@ -504,9 +527,11 @@ public struct MusicResolver: Sendable {
         let (_, result, seconds) = await attempt(candidate, track: track, quality: quality, timeout: budget, cache: cache)
         switch result {
         case .success(let (stream, probe)):
+            let degraded = !track.isKugouCloudFile && preference.wantsLossless && !probe.format.isLossless
+            if preference == .losslessOnly, degraded { throw MusicProviderError.notLossless }
             let attempt = MusicAttempt(candidate: candidate, outcome: .playable(probe), seconds: seconds)
             return MusicPlaybackSelection(track: track, candidate: candidate, stream: stream, probe: probe,
-                                          degraded: preference.wantsLossless && !probe.format.isLossless, attempts: [attempt], untried: [])
+                                          degraded: degraded, attempts: [attempt], untried: [])
         case .failure(let error): throw error
         }
     }
@@ -526,8 +551,8 @@ public struct MusicResolver: Sendable {
                 return [complete, format.isLossless ? 0 : 1,
                         -(format.bitDepth ?? 0), -(format.sampleRate ?? 0), -(format.bitrate ?? 0), found.order]
             case .standard where !forDownload:
-                // The lightest stream wins, and one whose rate the header stated beats an unknown one.
-                return [complete, format.isLossless ? 1 : 0, format.bitrate == nil ? 1 : 0, format.bitrate ?? 0, found.order]
+                return [complete, Self.matchesQuality(.standard, format) ? 0 : 1,
+                        format.isLossless ? 1 : 0, format.bitrate == nil ? 1 : 0, format.bitrate ?? 0, found.order]
             case .high, .standard:
                 return [complete, format.isLossless ? 1 : 0,
                         -(format.bitrate ?? 0), -(format.sampleRate ?? 0), found.order]
@@ -573,7 +598,7 @@ public struct MusicResolver: Sendable {
         tiersLoop: for tier in tiers {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0.5, !Task.isCancelled else { break }
-            if let best, best.probe.completeness == .complete, Self.matchesDownloadQuality(tier, best.probe.format) { break }
+            if let best, best.probe.completeness == .complete, Self.matchesQuality(tier, best.probe.format, assumeStandard: true) { break }
 
             let (_, result, _) = await attempt(candidate, track: track, quality: tier, timeout: remaining, cache: cache)
             switch result {
@@ -584,7 +609,7 @@ public struct MusicResolver: Sendable {
                 let found = Found(candidate: candidate, stream: stream, probe: probe, order: 0)
                 if let previous = best, !Self.better(found, than: previous, preference: quality.downloadPreference, forDownload: true) { continue }
                 best = found
-                if probe.completeness == .complete, Self.matchesDownloadQuality(tier, probe.format) { break tiersLoop }
+                if probe.completeness == .complete, Self.matchesQuality(tier, probe.format, assumeStandard: true) { break tiersLoop }
             case .failure(let error):
                 failures.append(error)
                 switch error {
@@ -599,11 +624,11 @@ public struct MusicResolver: Sendable {
         return (candidate, .failure(failure), elapsed)
     }
 
-    private static func matchesDownloadQuality(_ quality: MusicAudioQuality, _ format: MusicAudioFormat) -> Bool {
+    private static func matchesQuality(_ quality: MusicAudioQuality, _ format: MusicAudioFormat, assumeStandard: Bool = false) -> Bool {
         switch quality {
         case .lossless: format.isLossless
         case .high: !format.isLossless && (format.bitrate ?? 0) >= 320
-        case .standard: !format.isLossless && (format.bitrate ?? 128) == 128
+        case .standard: !format.isLossless && (format.bitrate == 128 || assumeStandard && format.bitrate == nil)
         }
     }
 
@@ -684,6 +709,7 @@ public struct MusicCompanionFinder: Sendable {
     public init(catalogs: [any MusicCatalogSource]) { self.catalogs = catalogs }
 
     public func find(_ track: MusicTrack, timeout: TimeInterval = 6) async -> MusicTrack? {
+        guard !track.isKugouCloudFile else { return nil }
         let missing = catalogs.filter { track.ids[$0.platform] == nil }
         guard !missing.isEmpty, timeout > 0.5 else { return nil }
         let query = ([track.title] + track.artists.prefix(1)).joined(separator: " ")

@@ -322,7 +322,7 @@ struct MusicMacMenu: View {
         Menu {
             if let track = music.track {
                 Button { showsSongInfo = true } label: { Label(L10n.text("Song Info"), systemImage: "info.circle") }
-                FavoriteMenuButton(item: .music(track), name: track.title)
+                FavoriteMenuButton(item: .music(track), name: track.title, account: store.musicAccounts.accounts[.kugou])
                 MusicPlaylistMenu(tracks: [track])
                 MusicArtistMenu(track: track)
                 MusicAlbumMenu(track: track)
@@ -534,6 +534,11 @@ struct MusicMacNowPlaying: View {
                 Text(Self.byline(music.track)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if let track = music.track,
+               let destination = kugouFavoriteDestination(for: .music(track), account: store.musicAccounts.accounts[.kugou]) {
+                KugouPlaylistButton(account: destination.account, track: destination.track)
+                FavoriteHeartButton(item: .music(track), name: track.title, iconSize: 18, account: destination.account)
+            }
             menu.background(.white.opacity(0.14), in: Circle())
         }
     }

@@ -252,6 +252,72 @@ extension NeteaseMusicCatalog: MusicLyricsSource {
     }
 }
 
+private struct KugouLyricsLookup: Sendable {
+    let transport: MusicTransport
+    private let timeout: TimeInterval = 6
+
+    func lyrics(for track: MusicTrack) async -> MusicLyrics? {
+        guard let songID = track.ids[.kugou] else { return nil }
+        let media = track.accountMedia
+        let audioID = media?.secondaryID ?? (Int64(songID).map { $0 > 0 } == true ? songID : "0")
+        let duration = Int(exactly: ((track.duration ?? 0) * 1000).rounded()) ?? 0
+        let hashes = [media?.kugouHashes?[.standard], songID].compactMap(MusicAccountClient.kugouHash)
+        return try? await MusicHTTP.withTimeout(timeout) {
+            var seen = Set<String>()
+            for hash in hashes where seen.insert(hash).inserted {
+                if let lyrics = await search(hash: hash, audioID: audioID, duration: duration, keyword: "", track: track) {
+                    return lyrics
+                }
+            }
+            let keyword = track.artists.first.map { "\($0) - \(track.title)" } ?? track.title
+            return await search(hash: "", audioID: audioID, duration: duration, keyword: keyword, track: track)
+        }
+    }
+
+    private func search(hash: String, audioID: String, duration: Int, keyword: String, track: MusicTrack) async -> MusicLyrics? {
+        guard !Task.isCancelled, !hash.isEmpty || !keyword.isEmpty else { return nil }
+        let url = MusicHTTP.url("https://lyrics.kugou.com/search", [
+            ("ver", "1"), ("man", "no"), ("client", "android"), ("appid", "1005"), ("clientver", "20489"),
+            ("hash", hash.uppercased()), ("album_audio_id", audioID), ("keyword", keyword),
+            ("duration", String(duration)), ("lrctxt", "1")
+        ])
+        guard let json = try? await request(url) else { return nil }
+        let candidates = json["candidates"]?.array ?? json[path: "data", "candidates"]?.array ?? []
+        for candidate in candidates.prefix(5) {
+            guard !Task.isCancelled else { return nil }
+            guard hash.isEmpty ? Self.matches(candidate, track: track) : true,
+                  let id = candidate["id"]?.accountString, let key = candidate["accesskey"]?.accountString else { continue }
+            let url = MusicHTTP.url("https://lyrics.kugou.com/download", [
+                ("ver", "1"), ("client", "android"), ("id", id), ("accesskey", key), ("fmt", "lrc"), ("charset", "utf8")
+            ])
+            guard let result = try? await request(url), let content = result["content"]?.string,
+                  let data = Data(base64Encoded: content, options: .ignoreUnknownCharacters),
+                  let text = String(data: data, encoding: .utf8) else { continue }
+            let lrc = text.trimmingCharacters(in: CharacterSet(charactersIn: "\u{FEFF}"))
+            if let lyrics = MusicLyrics.parse(lrc, platform: .kugou) { return lyrics }
+        }
+        return nil
+    }
+
+    private func request(_ url: URL) async throws -> JSONValue {
+        let headers = ["User-Agent": "Android15-1070-11440-46-0-DiscoveryDRADProtocol-wifi"]
+        return try await MusicHTTP.json(transport, MusicHTTP.request(url, timeout: timeout, headers: headers), timeout: timeout)
+    }
+
+    private static func matches(_ candidate: JSONValue, track: MusicTrack) -> Bool {
+        guard let title = candidate["song"]?.string,
+              MusicMatching.normalize(title) == MusicMatching.normalize(track.title) else { return false }
+        if let artist = track.artists.first {
+            guard let singer = candidate["singer"]?.string else { return false }
+            let names = singer.components(separatedBy: CharacterSet(charactersIn: "/、;；,，"))
+            let wanted = MusicMatching.normalize(artist)
+            guard names.contains(where: { MusicMatching.names(wanted, artist: $0, whole: true) }) else { return false }
+        }
+        guard let expected = track.duration, let milliseconds = candidate["duration"]?.double, milliseconds > 0 else { return true }
+        return abs(expected - milliseconds / 1000) <= MusicMatching.durationTolerance(expected)
+    }
+}
+
 /// Finds a track's lyrics: optional community TTML first, then the catalog whose recording is playing,
 /// and finally the other catalog that lists the same recording.
 public struct MusicLyricsLoader: Sendable {
@@ -259,8 +325,10 @@ public struct MusicLyricsLoader: Sendable {
     /// Looks up a track no lyrics catalog lists, such as a music extension's own song, by title and artist (#1058).
     let companions: MusicCompanionFinder?
     let online: MusicOnlineTTMLSource?
+    private let kugou: KugouLyricsLookup?
     public init(sources: [any MusicLyricsSource], companions: MusicCompanionFinder? = nil) {
         self.sources = sources; self.companions = companions; self.online = nil
+        kugou = nil
     }
     public init(transport: MusicTransport = URLSessionMusicTransport(),
                 onlineSettings: MusicOnlineTTMLSettings = .load(), onlineCache: MusicOnlineTTMLCache = .shared) {
@@ -269,6 +337,7 @@ public struct MusicLyricsLoader: Sendable {
         self.sources = sources
         self.companions = MusicCompanionFinder(catalogs: catalogs)
         self.online = MusicOnlineTTMLSource(settings: onlineSettings, transport: transport, cache: onlineCache)
+        kugou = KugouLyricsLookup(transport: transport)
     }
 
     /// With a callback, catalog lyrics are reported while online TTML loads. The callback runs at most once,
@@ -302,20 +371,31 @@ public struct MusicLyricsLoader: Sendable {
 
     /// Separate from the catalog load so the player can show catalog lyrics while the optional TTML is fetched.
     public func onlineLyrics(for track: MusicTrack, playing platform: MusicPlatform?) async -> MusicLyrics? {
-        await online?.lyrics(for: track, playing: platform)
+        guard !track.isKugouCloudFile else { return nil }
+        return await online?.lyrics(for: track, playing: platform)
     }
 
     public func catalogLyrics(for track: MusicTrack, playing platform: MusicPlatform?) async -> MusicLyrics? {
         guard !Task.isCancelled else { return nil }
+        guard !track.isKugouCloudFile else { return nil }
+        let hasCatalogID = sources.contains { track.ids[$0.platform] != nil }
+        let kugouFirst = platform == .kugou || !hasCatalogID
+        var unsynced = kugouFirst ? await kugou?.lyrics(for: track) : nil
+        if unsynced?.synced == true { return unsynced }
+        guard !Task.isCancelled else { return nil }
+
         var track = track
-        if !sources.contains(where: { track.ids[$0.platform] != nil }), let companions, let wider = await companions.find(track) { track = wider }
-        let ordered = sources.sorted { a, _ in a.platform == platform }
-        var unsynced: MusicLyrics?
+        if !hasCatalogID, let companions, let wider = await companions.find(track) { track = wider }
+        let ordered = sources.sorted { a, b in a.platform == platform && b.platform != platform }
         for source in ordered {
             guard !Task.isCancelled else { return nil }
             guard let songID = track.ids[source.platform] else { continue }
             guard let found = try? await MusicHTTP.withTimeout(6, { try await source.lyrics(songID: songID) }) else { continue }
             guard !Task.isCancelled else { return nil }
+            if found.synced { return found }
+            unsynced = unsynced ?? found
+        }
+        if !kugouFirst, let found = await kugou?.lyrics(for: track) {
             if found.synced { return found }
             unsynced = unsynced ?? found
         }

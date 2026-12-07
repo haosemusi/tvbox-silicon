@@ -328,6 +328,17 @@ struct FavoriteDocument: Codable {
         items.compactMap { if case .music(let track) = $0 { liked(track) } else { nil } }
     }
 
+    /// Saves new songs together in the order supplied, leaving existing favorites in place.
+    @discardableResult public func likeMusicTracks(_ tracks: [MusicTrack]) -> Int {
+        var seen = Set(items.map(\.key))
+        let additions = tracks.map(FavoriteItem.music).filter { seen.insert($0.key).inserted }
+        guard !additions.isEmpty else { return 0 }
+        items.insert(contentsOf: additions, at: 0)
+        persist()
+        onChange?()
+        return additions.count
+    }
+
     public func unlikeMusicTracks(_ ids: Set<String>) {
         let count = items.count
         items.removeAll { item in

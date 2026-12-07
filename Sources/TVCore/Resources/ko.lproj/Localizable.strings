@@ -874,7 +874,10 @@
 "No Lyrics" = "가사 없음";
 "Neither catalog has lyrics for this song." = "두 카탈로그 모두에 이 노래의 가사가 없습니다.";
 "Lyrics from %@" = "가사 출처: %@";
+"Song or artist" = "노래 또는 아티스트";
 "Song, artist, album or playlist" = "노래, 아티스트, 앨범 또는 재생목록";
+"Top Results" = "종합";
+"Singles" = "곡";
 "Recently Played" = "최근 재생";
 "Continue Playing" = "이어서 듣기";
 "Stopped at %@" = "%@에서 멈춤";
@@ -1412,7 +1415,7 @@
 "TV Movie" = "TV 영화";
 
 "iCloud Sync" = "iCloud 동기화";
-"Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "같은 iCloud 계정으로 로그인한 기기 간에 즐겨찾기, 이어서 보기, 구독, 고정하거나 숨기거나 순서를 바꾼 소스, 음악·만화·소설·라이브 소스, 책장과 읽던 위치를 동기화합니다. 계정, 암호 및 다운로드는 각 기기에만 저장됩니다.";
+"Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "같은 iCloud 계정으로 로그인한 기기 간에 즐겨찾기, 이어서 보기, 구독, 소스 설정, 읽기 진행 상태, 직접 만든 재생목록, 음악 음질 및 TMDB 환경설정을 동기화합니다. 계정, 암호 및 다운로드는 각 기기에 저장됩니다.";
 "Danmaku Area" = "탄막 표시 영역";
 "One Line" = "한 줄";
 "Top Quarter" = "상단 1/4";
@@ -1464,6 +1467,8 @@
 "Top Charts" = "인기 차트";
 "Recommended Playlists" = "추천 재생목록";
 "New Albums" = "최신 앨범";
+"Top Songs" = "인기곡";
+"No Albums" = "앨범 없음";
 "Recommended Artists" = "추천 아티스트";
 "More Charts" = "차트 더 보기";
 "Add from File…" = "파일에서 추가…";
@@ -2493,7 +2498,15 @@
 "Info from Apple Music" = "Apple Music 제공 정보";
 "Open in Apple Music" = "Apple Music에서 열기";
 "Released %@" = "%@ 발매";
+"My Music" = "내 음악";
 "My Playlists" = "나의 플레이리스트";
+"Import to Default Playlists" = "기본 플레이리스트로 가져오기";
+"Import Available Songs?" = "불러온 곡을 가져올까요?";
+"Import Available Songs" = "불러온 곡 가져오기";
+"The platform lists %lld songs. JustSee loaded %lld that can be imported." = "서비스에 %lld곡이 표시됩니다. 불러온 %lld곡을 가져올 수 있습니다.";
+"The destination playlist is no longer available." = "가져올 플레이리스트를 찾을 수 없습니다.";
+"All these songs are already in “%@”." = "이 곡들은 이미 ‘%@’에 있습니다.";
+"Imported %lld songs into “%@”." = "%lld곡을 ‘%@’에 가져왔습니다.";
 "Add to Playlist" = "플레이리스트에 추가";
 "New Playlist" = "새로운 플레이리스트";
 "Remove from Playlist" = "플레이리스트에서 제거";
@@ -3374,6 +3387,10 @@
 "Music Platform Accounts" = "음악 플랫폼 계정";
 "Daily Recommendations" = "일일 추천";
 "Personal Radio" = "개인 라디오";
+"Music Cloud Drive" = "음악 클라우드";
+"Collected Artists" = "팔로우한 아티스트";
+"No Collected Artists" = "팔로우한 아티스트가 없습니다";
+"No Collected Playlists" = "저장한 플레이리스트가 없습니다";
 "Collected Playlists" = "저장한 플레이리스트";
 "Unable to Load Playlists" = "플레이리스트를 불러올 수 없음";
 "Scan with %@" = "%@(으)로 스캔";
@@ -3616,3 +3633,8 @@
 "Hide Records" = "레코드 숨기기";
 "The turntable couldn't be loaded." = "턴테이블을 불러올 수 없습니다.";
 "Glass and Studio are for Pro members." = "'글라스'와 '스튜디오'는 Pro 회원 전용입니다.";
+
+"Add to Kugou Playlist" = "쿠거우 플레이리스트에 추가";
+"Added to “%@”" = "‘%@’에 추가했습니다";
+"Unable to Add to Playlist: %@" = "플레이리스트에 추가할 수 없습니다: %@";
+"Kugou’s default favorites playlist could not be found." = "쿠거우 기본 즐겨찾기 플레이리스트를 찾을 수 없습니다.";

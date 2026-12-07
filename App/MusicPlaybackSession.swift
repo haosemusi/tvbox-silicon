@@ -120,8 +120,23 @@ typealias MusicTrack = TVCore.MusicTrack
         if player.rate != 0 { player.rate = Float(speed) }
     }
     var preferences = MusicPreferences.load() {
-        didSet { if preferences != oldValue { preferences.save() } }
+        didSet {
+            if preferences.quality != oldValue.quality { dropPrepared() }
+            if !adoptingSyncedQuality, preferences != oldValue { preferences.save(changedSince: oldValue) }
+        }
     }
+    @ObservationIgnored private var adoptingSyncedQuality = false
+
+    func reloadSyncedQuality() {
+        var next = preferences
+        next.quality = MusicPreferences.loadQuality()
+        next.downloadQuality = MusicPreferences.loadDownloadQuality()
+        guard next != preferences else { return }
+        adoptingSyncedQuality = true
+        defer { adoptingSyncedQuality = false }
+        preferences = next
+    }
+
     let library: MusicLibrary
 
     /// Made again when the system's media services restart (`replacePlayer`).
@@ -425,7 +440,7 @@ typealias MusicTrack = TVCore.MusicTrack
     func play(_ track: MusicTrack) { play(MusicQueue(tracks: [track])) }
 
     /// Plays a queue from its current song, at `position` when continuing.
-    func play(_ queue: MusicQueue, at position: Double? = nil, stream: Channel? = nil) {
+    func play(_ queue: MusicQueue, at position: Double? = nil, stream: Channel? = nil, showsPlayer: Bool = true) {
         guard let current = queue.current else { return }
         givenStream = stream.map { (current.id, $0) }
         self.queue = queue
@@ -433,7 +448,7 @@ typealias MusicTrack = TVCore.MusicTrack
         consecutiveFailures = 0
         loadCurrent(at: position)
         #if os(tvOS)
-        presentsPlayer = true
+        presentsPlayer = showsPlayer
         #if DEBUG
         // `-qaMusicStayOnPage 1` keeps the list in view, for screenshots of the Now Playing card.
         if UserDefaults.standard.bool(forKey: "qaMusicStayOnPage") { presentsPlayer = false }
@@ -461,8 +476,22 @@ typealias MusicTrack = TVCore.MusicTrack
         #endif
     }
 
-    /// Continues where listening stopped, even after the app was closed.
+    /// What the Music page can continue, including the live queue when it is paused.
+    var continuation: (queue: MusicQueue, position: Double)? {
+        guard let saved = library.resumePoint else { return nil }
+        if let queue {
+            guard phase == .paused, !library.incognito.isOn else { return nil }
+            return (queue, position)
+        }
+        return (saved.queue, saved.position)
+    }
+
+    /// Continues the paused player or restores the saved queue after it was closed.
     func resume() {
+        if queue != nil {
+            if phase == .paused { toggle() }
+            return
+        }
         guard let point = library.resumePoint else { return }
         play(point.queue, at: point.position)
         // `play` clears the shuffle flag, so put back what the point saved (#1728):
@@ -646,7 +675,7 @@ typealias MusicTrack = TVCore.MusicTrack
 
     /// Stops and hides the player. Where listening was stays saved, to continue from the Music page.
     func stop() {
-        saveResumePoint(force: true)
+        flushResumePoint()
         generation = UUID()
         task?.cancel(); startWatch?.cancel(); lyricsTask?.cancel(); lyricsScriptTask?.cancel()
         tearDownItem()
@@ -654,7 +683,6 @@ typealias MusicTrack = TVCore.MusicTrack
         sourceStream = nil; givenStream = nil
         position = 0; duration = nil; seekingTo = nil; lyrics = nil; lyricsFor = nil
         dropPrepared()
-        library.flush()
     }
 
     // MARK: - The next song, ready early (#834)
@@ -728,7 +756,6 @@ typealias MusicTrack = TVCore.MusicTrack
         skipSettings = track.source.map { EpisodeSkipSettings.load(scope: $0.context.id, defaults: skipDefaults()) } ?? EpisodeSkipSettings()
         skipPass = EpisodeSkipPass()
         if let source = track.source { loadSource(source, track: track, at: resumeAt, run: run); return }
-        let resolver = MusicResolver(preferences: preferences), preference = preferences.quality, cache = cache
         #if DEBUG
         // `-qaMusicDemo <n>`'s made-up songs play their silence (App/MusicQADemo.swift).
         if let demo = MusicQADemo.selection(for: track) { start(demo, at: nil, run: run); return }
@@ -737,7 +764,7 @@ typealias MusicTrack = TVCore.MusicTrack
         if let saved = MusicDownloadLibrary.shared.localSelection(for: track) {
             Diagnostics.shared.record(.info, "music", "play downloaded \(saved.probe.format.label)")
             let length = saved.probe.duration ?? track.duration
-            start(saved, at: resumeAt.flatMap { seconds in length.map { seconds < $0 - 5 } == true ? seconds : nil }, run: run)
+            start(saved, at: resumeAt.flatMap { seconds in length.map { seconds < $0 } != false ? seconds : nil }, run: run)
             return
         }
         if let ready {
@@ -748,6 +775,7 @@ typealias MusicTrack = TVCore.MusicTrack
             start(ready.selection, at: resumeAt.flatMap { seconds in length.map { seconds < $0 - 5 } == true ? seconds : nil }, run: run)
             return
         }
+        let resolver = MusicResolver(preferences: preferences), preference = preferences.quality, cache = cache
         Diagnostics.shared.record(.info, "music", "play \(track.ids.keys.map(\.rawValue).sorted().joined(separator: "+")) preference=\(preference.rawValue)")
         task = Task {
             do {
@@ -1214,14 +1242,14 @@ typealias MusicTrack = TVCore.MusicTrack
         Diagnostics.shared.record(.warning, "music", "playback failed \(selection.candidate.provider.rawValue): \(reason)")
         let at = currentSeconds, previous = selection.probe
         startWatch?.cancel()
-        let step = recovery.next(failed: selection.candidate, untried: alternatives)
-        let resolver = MusicResolver(preferences: preferences), preference = preferences.quality, cache = cache
+        let step: MusicRecovery.Step = selection.stream.url.isFileURL ? .giveUp : recovery.next(failed: selection.candidate, untried: alternatives)
         switch step {
         case .giveUp:
             failureDetail = reason
             tearDownItem()
             songFailed(MusicProviderError.invalidResponse(reason), run: run, message: L10n.text("Playback stopped, and no other channel could continue it."))
         case .refresh(let candidate), .switchTo(let candidate):
+            let resolver = MusicResolver(preferences: preferences), preference = preferences.quality, cache = cache
             let next = UUID(); generation = next
             phase = .resolving
             task = Task {
@@ -1359,6 +1387,11 @@ typealias MusicTrack = TVCore.MusicTrack
         lastSavedPosition = position
         library.saveResumePoint(MusicResumePoint(queue: queue, position: position, shuffled: shuffled, unshuffled: unshuffled))
         if let source = queue.current?.source { recordSource?(source, position, duration ?? 0) }
+    }
+
+    func flushResumePoint() {
+        saveResumePoint(force: true)
+        library.flush()
     }
 
     private func statusChanged(_ status: AVPlayer.TimeControlStatus) {

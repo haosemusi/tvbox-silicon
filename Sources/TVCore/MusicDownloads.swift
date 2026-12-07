@@ -23,6 +23,8 @@ public struct MusicDownload: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var requestedQuality: MusicAudioQuality?
 
     public var id: String { track.id }
+    /// The account catalog the song was saved from. Default songs can resolve through any audio provider.
+    public var cachePlatform: MusicPlatform? { track.accountMedia?.platform }
     /// 0...1 by bytes; 0 until the size is known.
     public var fraction: Double {
         if status == .completed { return 1 }
@@ -101,6 +103,7 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
     /// Pass the full song order when adding a selection to a collection across multiple batches.
     public func download(_ tracks: [MusicTrack], from collection: MusicCollection? = nil,
                          quality: MusicAudioQuality? = nil, collectionOrder: [String]? = nil) {
+        let tracks = tracks.filter { !$0.isKugouCloudFile }
         guard !tracks.isEmpty else { return }
         let quality = quality ?? MusicPreferences.loadDownloadQuality()
         if let collection {
@@ -160,12 +163,15 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
         save(); saveCollections(); schedule()
     }
 
-    /// Removes an album or playlist with its songs, except those another saved one also keeps.
-    public func remove(collection id: String) {
-        guard let entry = collection(id: id) else { return }
-        collections.removeAll { $0.id == id }
+    /// Removes the selected songs from a saved collection. Songs shared with another saved collection stay on disk.
+    public func remove(collection id: String, trackIDs: Set<String>? = nil) {
+        guard let index = collections.firstIndex(where: { $0.id == id }) else { return }
+        let removed = collections[index].trackIDs.filter { trackIDs?.contains($0) ?? true }
+        let removedIDs = Set(removed)
+        collections[index].trackIDs.removeAll { removedIDs.contains($0) }
+        if collections[index].trackIDs.isEmpty { collections.remove(at: index) }
         let shared = Set(collections.flatMap(\.trackIDs))
-        remove(entry.trackIDs.filter { !shared.contains($0) })
+        remove(removed.filter { !shared.contains($0) })
     }
 
     /// Forgets saved songs whose file is gone: deleted or moved away in Finder, or cleared by tvOS to
@@ -317,18 +323,49 @@ public struct MusicDownloadedCollection: Codable, Identifiable, Hashable, Sendab
 
     /// The saved file as the song's channel, when it is on this device.
     public func localSelection(for track: MusicTrack) -> MusicPlaybackSelection? {
-        guard let item = item(for: track), item.status == .completed, let media = item.media,
-              let candidate = item.candidate, let probe = item.probe else { return nil }
-        let file = folder(item.id).appending(path: media)
-        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        guard let (_, file, candidate, probe) = cachedAudio(for: track) else { return nil }
         return MusicPlaybackSelection(track: track, candidate: candidate, stream: ResolvedMusicStream(url: file), probe: probe,
                                       degraded: !probe.format.isLossless, attempts: [], untried: [])
     }
 
+    private func cachedAudio(for track: MusicTrack) -> (id: String, file: URL, candidate: MusicCandidate, probe: MusicProbeResult)? {
+        func audio(_ item: MusicDownload) -> (String, URL, MusicCandidate, MusicProbeResult)? {
+            guard let candidate = item.candidate, let probe = item.probe, let file = file(for: item) else { return nil }
+            return (item.id, file, candidate, probe)
+        }
+
+        if let exact = item(for: track).flatMap(audio) { return exact }
+        guard track.source == nil, !track.isKugouCloudFile else { return nil }
+
+        // A search result can have a different primary ID from the same song in a playlist.
+        // Older downloads keep the resolved catalog ID on the candidate, even if the track lacks it.
+        let kugouIDs = track.kugouFavoriteIDs
+        for item in items where item.status == .completed && !item.track.isKugouCloudFile {
+            guard let candidate = item.candidate else { continue }
+            let sharesID = track.ids.contains { item.track.ids[$0.key] == $0.value }
+                || track.ids[candidate.platform] == candidate.songID
+                || !kugouIDs.isDisjoint(with: item.track.kugouFavoriteIDs)
+                || (candidate.platform == .kugou && kugouIDs.contains(candidate.songID))
+            if sharesID, let match = audio(item) { return match }
+        }
+
+        // With different catalogs, use the recording match and require the full title to agree too.
+        let platforms = Set(track.ids.keys), title = MusicMatching.normalize(track.title)
+        guard !platforms.isEmpty, !title.isEmpty else { return nil }
+        for item in items where item.status == .completed && !item.track.isKugouCloudFile {
+            guard let candidate = item.candidate, !platforms.contains(candidate.platform),
+                  platforms.isDisjoint(with: item.track.ids.keys),
+                  MusicMatching.normalize(item.track.title) == title,
+                  MusicMatching.sameRecording(track, item.track) != nil else { continue }
+            if let match = audio(item) { return match }
+        }
+        return nil
+    }
+
     /// The lyrics saved with a song, if it had any.
     public func lyrics(for track: MusicTrack) -> MusicLyrics? {
-        guard item(for: track)?.status == .completed,
-              let data = try? Data(contentsOf: folder(track.id).appending(path: "lyrics.json")) else { return nil }
+        guard let saved = cachedAudio(for: track),
+              let data = try? Data(contentsOf: folder(saved.id).appending(path: "lyrics.json")) else { return nil }
         return try? JSONDecoder().decode(MusicLyrics.self, from: data)
     }
 

@@ -145,6 +145,12 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     #expect(reopened.collections.map(\.id) == [playlist.id, album.id])
     #expect(reopened.items.map(\.requestedQuality) == [.lossless, .lossless, .standard])
 
+    // Removing a subset leaves the rest of the collection and other collections available.
+    library.remove(collection: album.id, trackIDs: [songs[1].id, songs[2].id])
+    #expect(library.collection(id: album.id)?.trackIDs == [songs[0].id])
+    #expect(library.collection(id: playlist.id)?.trackIDs == [songs[2].id, songs[0].id])
+    #expect(Set(library.items.map(\.id)) == [songs[0].id, songs[2].id])
+
     // Removing the album keeps the song the playlist shares.
     library.remove(collection: album.id)
     #expect(Set(library.items.map(\.id)) == [songs[0].id, songs[2].id])
@@ -270,13 +276,15 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     let root = FileManager.default.temporaryDirectory.appending(path: "music-downloads-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
     let platforms: [MusicPlatform] = [.qq, .netease, .kugou]
-    let songs = platforms.map {
-        MusicTrack(platform: $0, songID: "shared-id", title: $0.rawValue, artists: ["A"])
+    let songs = platforms.map { platform in
+        var track = MusicTrack(platform: platform, songID: "shared-id", title: platform.rawValue, artists: ["A"])
+        if platform != .qq { track.accountMedia = MusicAccountMedia(platform: platform, owner: "account") }
+        return track
     }
     let probe = MusicProbeResult(format: MusicAudioFormat(codec: .flac), duration: nil, evidence: [.header])
-    let items = zip(platforms, songs).map { platform, track in
+    let items = songs.map { track in
         MusicDownload(track: track, created: Date(), status: .completed,
-                      candidate: MusicCandidate(platform: platform, songID: "shared-id", provider: .account),
+                      candidate: MusicCandidate(platform: track.accountMedia?.platform ?? .qq, songID: "shared-id", provider: .account),
                       probe: probe, media: "audio.flac")
     }
     for item in items {
@@ -287,12 +295,48 @@ let localMediaTestRoot = FileManager.default.temporaryDirectory.appending(path: 
     try JSONEncoder().encode(items).write(to: root.appending(path: "music-downloads.json"))
     let library = MusicDownloadLibrary(root: root)
     #expect(library.completed.map(\.id) == songs.map(\.id))
+    // The account catalog survives relaunch and fallback, and default songs may play through an account.
+    #expect(library.completed.map(\.cachePlatform) == [nil, .netease, .kugou])
     #expect(library.completed.allSatisfy { $0.requestedQuality == nil })
     #expect(songs.allSatisfy { library.localSelection(for: $0)?.stream.url.isFileURL == true })
     try FileManager.default.removeItem(at: root.appending(path: items[0].id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!))
     #expect(library.localSelection(for: songs[0]) == nil)
     library.forgetMissing()
     #expect(library.items.map(\.id) == Array(songs.dropFirst().map(\.id)))
+}
+
+@MainActor @Test func savedSongsPlayLocallyAcrossPlaylistCatalogIDs() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "music-downloads-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let title = "Evening (Mandarin Version)"
+    var downloaded = MusicTrack(platform: .qq, songID: "qq-id", title: title, artists: ["A"], duration: 200)
+    downloaded.ids[.migu] = "migu-id"
+    let candidate = MusicCandidate(platform: .netease, songID: "netease-id", provider: .account)
+    let probe = MusicProbeResult(format: MusicAudioFormat(codec: .flac), duration: 200, evidence: [.header])
+    let item = MusicDownload(track: downloaded, created: Date(), status: .completed,
+                             candidate: candidate, probe: probe, media: "audio.flac")
+    let folder = root.appending(path: try #require(item.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)))
+    let file = folder.appending(path: "audio.flac")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("fLaC".utf8).write(to: file)
+    let lyrics = try #require(MusicLyrics.parse("[00:01.00]Evening", platform: .netease))
+    try JSONEncoder().encode(lyrics).write(to: folder.appending(path: "lyrics.json"))
+    try JSONEncoder().encode([item]).write(to: root.appending(path: "music-downloads.json"))
+    let library = MusicDownloadLibrary(root: root)
+
+    for (platform, id) in [(MusicPlatform.migu, "migu-id"), (.netease, "netease-id"), (.kuwo, "kuwo-id")] {
+        let track = MusicTrack(platform: platform, songID: id, title: title, artists: ["A"], duration: 200)
+        let selection = try #require(library.localSelection(for: track))
+        #expect(selection.stream.url == file)
+        #expect(selection.track == track)
+        #expect(library.lyrics(for: track) == lyrics)
+    }
+
+    let version = MusicTrack(platform: .kuwo, songID: "other-version", title: "Evening (Cantonese Version)", artists: ["A"], duration: 200)
+    #expect(library.localSelection(for: version) == nil)
+    try FileManager.default.removeItem(at: file)
+    let track = MusicTrack(platform: .netease, songID: "netease-id", title: title, artists: ["A"], duration: 200)
+    #expect(library.localSelection(for: track) == nil)
 }
 
 @MainActor @Test func startingADownloadIsAnnounced() async throws {

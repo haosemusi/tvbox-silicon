@@ -888,7 +888,10 @@
 "No Lyrics" = "沒有歌詞";
 "Neither catalog has lyrics for this song." = "兩個曲庫都沒有這首歌的歌詞。";
 "Lyrics from %@" = "歌詞來自 %@";
+"Song or artist" = "歌曲或歌手";
 "Song, artist, album or playlist" = "歌曲、歌手、專輯或歌單";
+"Top Results" = "綜合";
+"Singles" = "單曲";
 "Recently Played" = "最近播放";
 "Continue Playing" = "繼續播放";
 "Stopped at %@" = "停在 %@";
@@ -1435,7 +1438,7 @@
 "TV Movie" = "電視電影";
 
 "iCloud Sync" = "iCloud 同步";
-"Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "在登入同一 iCloud 帳號的裝置之間同步收藏、繼續觀看、訂閱，你置頂、隱藏或排序的來源，以及音樂、漫畫、小說和直播來源、書架與閱讀進度。帳號、密碼和下載內容只保存在各自的裝置上。";
+"Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "在登入同一 iCloud 帳號的裝置間同步收藏、繼續觀看、訂閱、來源設定、閱讀進度、自建歌單，以及音樂音質和 TMDB 偏好。帳號、密碼和下載內容保存在各自的裝置上。";
 "Danmaku Area" = "彈幕區域";
 "One Line" = "單行";
 "Top Quarter" = "1/4 畫面";
@@ -1487,6 +1490,8 @@
 "Top Charts" = "排行榜";
 "Recommended Playlists" = "推薦歌單";
 "New Albums" = "新碟上架";
+"Top Songs" = "熱門單曲";
+"No Albums" = "暫無專輯";
 "Recommended Artists" = "推薦歌手";
 "More Charts" = "更多榜單";
 "Add from File…" = "從檔案加入…";
@@ -2519,7 +2524,15 @@
 "Info from Apple Music" = "資料來自 Apple Music";
 "Open in Apple Music" = "在 Apple Music 中打開";
 "Released %@" = "發行於 %@";
+"My Music" = "我的";
 "My Playlists" = "我的歌單";
+"Import to Default Playlists" = "匯入到預設歌單";
+"Import Available Songs?" = "匯入已載入的歌曲？";
+"Import Available Songs" = "匯入已載入的歌曲";
+"The platform lists %lld songs. JustSee loaded %lld that can be imported." = "平台顯示有 %lld 首歌曲，本次可匯入已載入的 %lld 首。";
+"The destination playlist is no longer available." = "目標歌單已不存在。";
+"All these songs are already in “%@”." = "這些歌曲已在「%@」中。";
+"Imported %lld songs into “%@”." = "已將 %lld 首歌曲匯入「%@」。";
 "Add to Playlist" = "加入歌單";
 "New Playlist" = "新增歌單";
 "Remove from Playlist" = "從歌單中移除";
@@ -3414,6 +3427,10 @@
 "Music Platform Accounts" = "音樂平台帳號";
 "Daily Recommendations" = "每日推薦";
 "Personal Radio" = "私人漫遊";
+"Music Cloud Drive" = "音樂雲端硬碟";
+"Collected Artists" = "收藏的歌手";
+"No Collected Artists" = "暫無收藏歌手";
+"No Collected Playlists" = "暫無收藏歌單";
 "Collected Playlists" = "收藏的歌單";
 "Unable to Load Playlists" = "無法載入歌單";
 "Scan with %@" = "使用 %@ 掃碼";
@@ -3616,3 +3633,8 @@
 "Hide Records" = "隱藏唱片";
 "The turntable couldn't be loaded." = "無法載入唱機。";
 "Glass and Studio are for Pro members." = "「玻璃」和「錄音室」樣式僅限 Pro 會員使用。";
+
+"Add to Kugou Playlist" = "加入酷狗歌單";
+"Added to “%@”" = "已加入「%@」";
+"Unable to Add to Playlist: %@" = "無法加入歌單：%@";
+"Kugou’s default favorites playlist could not be found." = "找不到酷狗帳號的預設收藏歌單。";

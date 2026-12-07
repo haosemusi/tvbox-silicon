@@ -2,6 +2,34 @@ import XCTest
 
 final class LibraryUITests: XCTestCase {
     #if os(iOS)
+    @MainActor func testMusicPlatformPickerAndCacheAreInMyPlaylists() {
+        continueAfterFailure = false
+        let app = launch("music", page: nil, extra: ["-qaVersion", "999.0", "-updates.announcedVersion", "999.0"])
+        let playlists = app.buttons["music.playlists"]
+        XCTAssertTrue(playlists.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["music.platform.all"].exists)
+        XCTAssertFalse(app.buttons["music.platform.kugou"].exists)
+        playlists.tap()
+
+        let header = app.navigationBars["我的歌单"]
+        let cache = header.buttons["music.downloads"]
+        XCTAssertTrue(cache.waitForExistence(timeout: 10))
+        let local = app.buttons["music.playlists.platform.default"]
+        let kugou = app.buttons["music.playlists.platform.kugou"]
+        XCTAssertTrue(local.exists)
+        XCTAssertTrue(kugou.exists)
+        XCTAssertTrue(app.buttons["music.playlists.platform.qq"].exists)
+        let create = app.buttons["新建歌单"]
+        XCTAssertTrue(create.exists)
+        kugou.tap()
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 10))
+        XCTAssertFalse(create.exists)
+        local.tap()
+        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        cache.tap()
+        XCTAssertTrue(app.navigationBars["已缓存的歌曲"].waitForExistence(timeout: 10))
+    }
+
     @MainActor func testHardwareKeyboardPlaybackControls() {
         continueAfterFailure = false
         let app = launch(extra: ["-qaResetHistory", "1", "-qaResetPlayerSettings", "1", "-qaStartAt", "90", "-qaPlayerControls", "0"])

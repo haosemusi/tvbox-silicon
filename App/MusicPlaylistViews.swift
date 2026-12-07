@@ -8,8 +8,8 @@ import PhotosUI
 // The listener's own playlists (#1568). A song's menu adds it to one, or to a new one; My Playlists on the Music
 // page lists them. Names are asked for on these pages only, so no song row carries an alert.
 
-/// A playlist's cover (#3552): the photo it was given, else the first song's cover. `revision` redraws it
-/// after a new photo is saved or the old one removed.
+/// A playlist's cover: its photo, imported cover, or first song's cover.
+/// `revision` redraws it after a photo is saved or removed.
 struct PlaylistArtwork: View {
     let playlist: MusicPlaylist
     var size: CGFloat?
@@ -24,7 +24,8 @@ struct PlaylistArtwork: View {
                     .frame(width: size, height: size)
                     .posterClip(RoundedRectangle(cornerRadius: max(4, (size ?? 100) * 0.12), style: .continuous))
             } else {
-                MusicArtwork(url: playlist.tracks.first(where: { $0.artwork != nil })?.artwork, size: size, symbol: "music.note.list")
+                MusicArtwork(url: playlist.artwork ?? playlist.tracks.first(where: { $0.artwork != nil })?.artwork,
+                             size: size, symbol: "music.note.list")
             }
         }
         .task(id: "\(playlist.id)#\(revision)") {
@@ -37,6 +38,7 @@ struct PlaylistArtwork: View {
 /// "Add to Playlist" in a song's menu: New Playlist, which makes one holding the songs, then the playlists.
 struct MusicPlaylistMenu: View {
     @Environment(Store.self) private var store
+    @Environment(\.chooseKugouPlaylist) private var chooseKugouPlaylist
     let tracks: [MusicTrack]
 
     var body: some View {
@@ -47,9 +49,267 @@ struct MusicPlaylistMenu: View {
             ForEach(store.playlists.playlists) { playlist in
                 Button { store.playlists.add(tracks, to: playlist.id) } label: { Label(playlist.name, systemImage: "music.note.list") }
             }
+            if let chooseKugouPlaylist, let account = store.musicAccounts.accounts[.kugou],
+               !tracks.isEmpty, tracks.allSatisfy({ $0.ids[.kugou] != nil && !$0.isKugouCloudFile }) {
+                Divider()
+                Button { chooseKugouPlaylist(account, tracks) } label: {
+                    Label(L10n.text("Add to Kugou Playlist"), systemImage: "music.note.list")
+                }
+                .accessibilityIdentifier("music.kugou.playlists.add")
+            }
         } label: {
             Label(L10n.text("Add to Playlist"), systemImage: "text.badge.plus")
         }
+    }
+}
+
+/// Copies the songs already loaded for a platform playlist into the current profile's library.
+struct MusicPlaylistImportMenu: View {
+    @Environment(Store.self) private var store
+    let account: MusicAccount
+    let playlist: MusicAccountPlaylist
+    let tracks: [MusicTrack]
+    @State private var pending: Destination?
+    @State private var feedback: String?
+
+    private enum Destination {
+        case newPlaylist, likedSongs, playlist(String)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Menu {
+                Button { choose(.newPlaylist) } label: {
+                    Label(L10n.text("New Playlist"), systemImage: "plus")
+                }
+                Button { choose(.likedSongs) } label: {
+                    Label(MusicLikedView.title, systemImage: "heart")
+                }
+                if !store.playlists.playlists.isEmpty {
+                    Divider()
+                    ForEach(store.playlists.playlists) { destination in
+                        Button { choose(.playlist(destination.id)) } label: {
+                            Label(destination.name, systemImage: "music.note.list")
+                        }
+                    }
+                }
+            } label: {
+                Label(L10n.text("Import to Default Playlists"), systemImage: "tray.and.arrow.down")
+            }
+            #if os(tvOS)
+            .menuStyle(.button)
+            #endif
+            .controlButton()
+            .accessibilityIdentifier("music.playlists.import")
+            if let feedback {
+                Text(feedback).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .confirmationDialog(L10n.text("Import Available Songs?"), isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { destination in
+            Button(L10n.text("Import Available Songs")) { copy(to: destination) }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { _ in
+            Text(L10n.text("The platform lists %lld songs. JustSee loaded %lld that can be imported.",
+                           playlist.count ?? tracks.count, tracks.count))
+        }
+    }
+
+    private func choose(_ destination: Destination) {
+        if let expected = playlist.count, expected > tracks.count {
+            pending = destination
+        } else {
+            copy(to: destination)
+        }
+    }
+
+    private func copy(to destination: Destination) {
+        guard store.musicAccounts.accounts[account.platform] == account else {
+            feedback = L10n.text("Sign in to this music platform again.")
+            return
+        }
+        let name: String
+        let added: Int
+        switch destination {
+        case .newPlaylist:
+            let created = store.playlists.create(name: "", fallback: playlist.name, tracks: tracks, artwork: playlist.artwork)
+            name = created.name
+            added = created.tracks.count
+        case .likedSongs:
+            name = MusicLikedView.title
+            added = store.favorites.likeMusicTracks(tracks)
+        case .playlist(let id):
+            guard let existing = store.playlists.playlist(id) else {
+                feedback = L10n.text("The destination playlist is no longer available.")
+                return
+            }
+            name = existing.name
+            added = store.playlists.add(tracks, to: id)
+        }
+        feedback = added == 0 ? L10n.text("All these songs are already in “%@”.", name)
+            : L10n.text("Imported %lld songs into “%@”.", added, name)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var chooseKugouPlaylist: (@MainActor (MusicAccount, [MusicTrack]) -> Void)? = nil
+    @Entry var favoriteKugouTrack: (@MainActor (MusicAccount, MusicTrack) -> Void)? = nil
+}
+
+struct KugouPlaylistButton: View {
+    @Environment(\.chooseKugouPlaylist) private var chooseKugouPlaylist
+    let account: MusicAccount
+    let track: MusicTrack
+
+    var body: some View {
+        Button { chooseKugouPlaylist?(account, [track]) } label: {
+            Image(systemName: "text.badge.plus")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(chooseKugouPlaylist == nil)
+        .accessibilityLabel(L10n.text("Add to Kugou Playlist"))
+        .help(L10n.text("Add to Kugou Playlist"))
+        .accessibilityIdentifier("music.kugou.playlists.choose")
+    }
+}
+
+private struct KugouPlaylistAddition: Identifiable {
+    let id = UUID()
+    let account: MusicAccount
+    let tracks: [MusicTrack]
+}
+
+struct KugouPlaylistPresentation: ViewModifier {
+    @Environment(Store.self) private var store
+    @State private var addition: KugouPlaylistAddition?
+    @State private var favoriteError: String?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.chooseKugouPlaylist, { account, tracks in
+                addition = KugouPlaylistAddition(account: account, tracks: tracks)
+            })
+            .environment(\.favoriteKugouTrack, addFavorite)
+            .sheet(item: $addition) { KugouPlaylistPicker(addition: $0) }
+            .alert(L10n.text("Unable to Complete"), isPresented: Binding(get: { favoriteError != nil }, set: { if !$0 { favoriteError = nil } })) {
+                Button(L10n.text("OK"), role: .cancel) { favoriteError = nil }
+            } message: {
+                Text(favoriteError ?? "")
+            }
+    }
+
+    private func addFavorite(_ account: MusicAccount, _ track: MusicTrack) {
+        Task {
+            do { try await store.musicAccounts.addKugouFavorite(track, account: account) }
+            catch is CancellationError { }
+            catch let error as KugouFavoriteError { favoriteError = error.localizedDescription }
+            catch {
+                let failure = MusicProviderError(error)
+                favoriteError = failure == .authRequired ? L10n.text("Sign in to this music platform again.")
+                    : L10n.text("Unable to Add to Playlist: %@", failure.localizedDescription)
+            }
+        }
+    }
+}
+
+private struct KugouPlaylistPicker: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let addition: KugouPlaylistAddition
+    @State private var playlists: [MusicAccountPlaylist]?
+    @State private var loadError: String?
+    @State private var saveError: String?
+    @State private var addedTo: String?
+    @State private var pending: String?
+    @State private var retry = 0
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                    if let addedTo {
+                        Label(L10n.text("Added to “%@”", addedTo), systemImage: "checkmark.circle.fill")
+                            .accessibilityIdentifier("music.kugou.playlists.added")
+                    } else if let loadError {
+                        ErrorState(title: L10n.text("Unable to Load Playlists"), message: loadError, details: "",
+                                   retry: { retry += 1 }, busy: false)
+                    } else if let playlists {
+                        if let saveError { Text(saveError).foregroundStyle(Brand.rose) }
+                        if playlists.isEmpty { EmptyResults(symbol: "music.note.list", title: L10n.text("No Playlists")) }
+                        ForEach(playlists) { playlist in
+                            Button { add(to: playlist) } label: {
+                                HStack(spacing: MusicLayout.gap) {
+                                    MusicArtwork(url: playlist.artwork, size: MusicLayout.art, symbol: "music.note.list")
+                                    Text(playlist.name).lineLimit(1)
+                                    Spacer()
+                                    if pending == playlist.id { ProgressView().appControlSize(.small) }
+                                    else { Image(systemName: "plus").foregroundStyle(.secondary) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .glassRow()
+                            .disabled(pending != nil)
+                            .accessibilityIdentifier("music.kugou.playlists.destination." + playlist.id)
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity).padding(24)
+                    }
+                }
+                .padding(24)
+            }
+            .screenTitle(L10n.text("Add to Kugou Playlist"))
+            .screenBackdrop()
+            #if os(tvOS)
+            .safeAreaInset(edge: .bottom) { done.controlButton().padding() }
+            .onExitCommand { if pending == nil { dismiss() } }
+            #else
+            .toolbar { ToolbarItem(placement: .confirmationAction) { done } }
+            #endif
+        }
+        #if os(iOS)
+        .interactiveDismissDisabled(pending != nil)
+        #elseif os(macOS)
+        .frame(minWidth: 420, minHeight: 380)
+        #else
+        .frame(width: 960, height: 700)
+        #endif
+        .task(id: retry) {
+            loadError = nil
+            do { playlists = try await MusicAccountClient.shared.writableKugouPlaylists(for: addition.account) }
+            catch {
+                guard !Task.isCancelled else { return }
+                loadError = message(for: error)
+            }
+        }
+    }
+
+    private var done: some View {
+        Button(L10n.text("Done")) { dismiss() }.disabled(pending != nil)
+    }
+
+    private func add(to playlist: MusicAccountPlaylist) {
+        guard pending == nil else { return }
+        pending = playlist.id
+        saveError = nil
+        Task {
+            defer { pending = nil }
+            do {
+                try await MusicAccountClient.shared.addToKugouPlaylist(addition.tracks, playlist: playlist, account: addition.account)
+                store.musicAccounts.kugouPlaylistRevision += 1
+                addedTo = playlist.name
+            } catch {
+                saveError = L10n.text("Unable to Add to Playlist: %@", message(for: error))
+            }
+        }
+    }
+
+    private func message(for error: Error) -> String {
+        let failure = MusicProviderError(error)
+        return failure == .authRequired ? L10n.text("Sign in to this music platform again.") : failure.localizedDescription
     }
 }
 
@@ -94,75 +354,67 @@ struct MusicPlaylistsLink: View {
 /// The listener's playlists, newest first. Rename or delete one from its menu, or on its page.
 struct MusicPlaylistsView: View {
     @Environment(Store.self) private var store
+    @State private var platform: MusicPlatform?
+    @State private var accountSettings: MusicPlatform?
     @State private var creating = false
     @State private var renaming: MusicPlaylist?
     @State private var name = ""
     @State private var selection = MusicBatchSelection()
 
     static var title: String { L10n.text("My Playlists") }
+    private static let platforms = [MusicPlatform.kugou, .qq] + MusicPlatform.accountPlatforms.filter { $0 != .kugou && $0 != .qq }
 
     var body: some View {
-        let playlists = store.playlists.playlists
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                #if !os(iOS)
+                HStack {
+                    Text(Self.title).font(.largeTitle.weight(.bold)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    MusicDownloadsLink()
+                }
+                .tvFocusSection()
+                #endif
+                platformPicker
                 #if os(tvOS)
                 MusicNowPlayingButton()
                 #endif
-                MusicDownloadsLink()
-                VStack(alignment: .leading, spacing: 14) {
-                    #if os(macOS)
-                    Text(Self.title).font(.largeTitle.weight(.bold))
-                    #endif
-                    if selection.active {
-                        let ids = Set(playlists.map(\.id))
-                        let chosen = playlists.filter { selection.ids.contains($0.id) }
-                        MusicBatchActions(selection: $selection, available: ids, tracks: chosen.flatMap(\.tracks),
-                                          deleteTitle: "Delete Selected Playlists") {
-                            store.playlists.deletePlaylists(Set(chosen.map(\.id)))
-                        }
+                if let platform {
+                    if let account = store.musicAccounts.accounts[platform] {
+                        MusicAccountPlaylistLibrary(account: account, openSettings: { accountSettings = platform })
+                            .id(account.id)
                     } else {
-                        HStack {
-                            Button { name = ""; creating = true } label: {
-                                Label(L10n.text("New Playlist"), systemImage: "plus")
-                            }
-                            .controlButton()
-                            Spacer(minLength: 8)
-                            MusicSelectButton(selection: $selection).disabled(playlists.isEmpty)
+                        EmptyResults(symbol: "person.crop.circle", title: platform.name,
+                                     action: L10n.text("Sign In"), actionSymbol: "person.crop.circle") {
+                            accountSettings = platform
                         }
+                        .padding(.vertical, 24)
                         .tvFocusSection()
                     }
-                }
-                .padding(.vertical, 12)
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3),
-                              alignment: .leading, spacing: 18) {
-                        RouteLink { MusicLikedView() } label: {
-                            MusicPlaylistCover(title: MusicLikedView.title, artwork: nil,
-                                               count: store.favorites.musicTracks.count, symbol: "heart.fill", tint: Brand.rose)
-                        }
-                        .cardButton()
-                        .disabled(selection.active)
-                        ForEach(playlists) { playlist in playlistLink(playlist, asTile: true) }
-                    }
                 } else {
-                    playlistRows(playlists)
+                    localPlaylists
                 }
-                #else
-                playlistRows(playlists)
-                #endif
             }
             .glassRowInsets()
             .pageContainer()
         }
         .screenBackdrop()
+        #if os(iOS)
         .screenTitle(Self.title)
-        #if os(macOS)
+        .toolbar { ToolbarItem(placement: .primaryAction) { MusicDownloadsLink() } }
+        #elseif os(macOS)
+        .navigationTitle(Self.title)
         .toolbar(removing: .title)
+        #else
+        .toolbar(.hidden, for: .navigationBar)
         #endif
+        .task { store.musicAccounts.reload() }
         .musicPlayerInset()
         #if os(tvOS)
         .onPlayPauseCommand { store.music.toggle() }
+        .fullScreenCover(item: $accountSettings) { MusicAccountSettingsPage(platform: $0) }
+        #else
+        .sheet(item: $accountSettings) { MusicAccountSettingsPage(platform: $0) }
         #endif
         .musicPlaylistNamePrompt(L10n.text("New Playlist"), isPresented: $creating, name: $name, confirm: L10n.text("Create")) {
             store.playlists.create(name: name, fallback: L10n.text("Untitled Playlist"))
@@ -171,6 +423,70 @@ struct MusicPlaylistsView: View {
                                  name: $name, confirm: L10n.text("Rename")) {
             if let renaming { store.playlists.rename(renaming.id, to: name) }
         }
+    }
+
+    private var platformPicker: some View {
+        ChipRow {
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    platformChip(nil)
+                    ForEach(Self.platforms) { platformChip($0) }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .padding(.bottom, 12)
+        .tvFocusSection()
+    }
+
+    private func platformChip(_ choice: MusicPlatform?) -> some View {
+        Chip(title: choice?.name ?? L10n.text("Default"), selected: platform == choice) {
+            if platform != choice { selection.end(); platform = choice }
+        }
+        .accessibilityIdentifier("music.playlists.platform." + (choice?.rawValue ?? "default"))
+    }
+
+    @ViewBuilder private var localPlaylists: some View {
+        let playlists = store.playlists.playlists
+        Group {
+            if selection.active {
+                let ids = Set(playlists.map(\.id))
+                let chosen = playlists.filter { selection.ids.contains($0.id) }
+                MusicBatchActions(selection: $selection, available: ids, tracks: chosen.flatMap(\.tracks),
+                                  deleteTitle: "Delete Selected Playlists") {
+                    store.playlists.deletePlaylists(Set(chosen.map(\.id)))
+                }
+            } else {
+                HStack {
+                    Button { name = ""; creating = true } label: {
+                        Label(L10n.text("New Playlist"), systemImage: "plus")
+                    }
+                    .controlButton()
+                    Spacer(minLength: 8)
+                    MusicSelectButton(selection: $selection).disabled(playlists.isEmpty)
+                }
+                .tvFocusSection()
+            }
+        }
+        .padding(.vertical, 12)
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3),
+                      alignment: .leading, spacing: 18) {
+                RouteLink { MusicLikedView() } label: {
+                    MusicPlaylistCover(title: MusicLikedView.title, artwork: nil,
+                                       count: store.favorites.musicTracks.count, symbol: "heart.fill", tint: Brand.rose)
+                }
+                .cardButton()
+                .disabled(selection.active)
+                ForEach(playlists) { playlist in playlistLink(playlist, asTile: true) }
+            }
+        } else {
+            playlistRows(playlists)
+        }
+        #else
+        playlistRows(playlists)
+        #endif
     }
 
     private func playlistRows(_ playlists: [MusicPlaylist]) -> some View {

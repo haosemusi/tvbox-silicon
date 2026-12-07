@@ -889,7 +889,10 @@
 "No Lyrics" = "No Lyrics";
 "Neither catalog has lyrics for this song." = "Neither catalog has lyrics for this song.";
 "Lyrics from %@" = "Lyrics from %@";
+"Song or artist" = "Song or artist";
 "Song, artist, album or playlist" = "Song, artist, album or playlist";
+"Top Results" = "Top Results";
+"Singles" = "Singles";
 "Recently Played" = "Recently Played";
 "Continue Playing" = "Continue Playing";
 "Stopped at %@" = "Stopped at %@";
@@ -1438,7 +1441,7 @@
 "TV Movie" = "TV Movie";
 
 "iCloud Sync" = "iCloud Sync";
-"Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.";
+"Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.";
 "Danmaku Area" = "Danmaku Area";
 "One Line" = "One Line";
 "Top Quarter" = "Top Quarter";
@@ -1490,6 +1493,8 @@
 "Top Charts" = "Top Charts";
 "Recommended Playlists" = "Recommended Playlists";
 "New Albums" = "New Albums";
+"Top Songs" = "Top Songs";
+"No Albums" = "No Albums";
 "Recommended Artists" = "Recommended Artists";
 "More Charts" = "More Charts";
 "Add from File…" = "Add from File…";
@@ -2522,7 +2527,15 @@
 "Info from Apple Music" = "Info from Apple Music";
 "Open in Apple Music" = "Open in Apple Music";
 "Released %@" = "Released %@";
+"My Music" = "My Music";
 "My Playlists" = "My Playlists";
+"Import to Default Playlists" = "Import to Default Playlists";
+"Import Available Songs?" = "Import Available Songs?";
+"Import Available Songs" = "Import Available Songs";
+"The platform lists %lld songs. JustSee loaded %lld that can be imported." = "The platform lists %lld songs. JustSee loaded %lld that can be imported.";
+"The destination playlist is no longer available." = "The destination playlist is no longer available.";
+"All these songs are already in “%@”." = "All these songs are already in “%@”.";
+"Imported %lld songs into “%@”." = "Imported %lld songs into “%@”.";
 "Add to Playlist" = "Add to Playlist";
 "New Playlist" = "New Playlist";
 "Remove from Playlist" = "Remove from Playlist";
@@ -3414,6 +3427,10 @@
 "Music Platform Accounts" = "Music Platform Accounts";
 "Daily Recommendations" = "Daily Recommendations";
 "Personal Radio" = "Personal Radio";
+"Music Cloud Drive" = "Music Cloud Drive";
+"Collected Artists" = "Collected Artists";
+"No Collected Artists" = "No Collected Artists";
+"No Collected Playlists" = "No Collected Playlists";
 "Collected Playlists" = "Collected Playlists";
 "Unable to Load Playlists" = "Unable to Load Playlists";
 "Scan with %@" = "Scan with %@";
@@ -3616,3 +3633,8 @@
 "Hide Records" = "Hide Records";
 "The turntable couldn't be loaded." = "The turntable couldn't be loaded.";
 "Glass and Studio are for Pro members." = "Glass and Studio are for Pro members.";
+
+"Add to Kugou Playlist" = "Add to Kugou Playlist";
+"Added to “%@”" = "Added to “%@”";
+"Unable to Add to Playlist: %@" = "Unable to Add to Playlist: %@";
+"Kugou’s default favorites playlist could not be found." = "Kugou’s default favorites playlist could not be found.";

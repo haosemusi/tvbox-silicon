@@ -8,22 +8,62 @@ import UIKit
 
 @MainActor @Observable final class MusicAccounts {
     private(set) var accounts: [MusicPlatform: MusicAccount] = [:]
-    var platforms: [MusicPlatform] { MusicPlatform.accountPlatforms.filter { accounts[$0] != nil } }
+    var kugouPlaylistRevision = 0
+    private var kugouFavorites = Set<String>()
+    private var savingKugouFavorites = Set<KugouFavoriteKey>()
+
+    private struct KugouFavoriteKey: Hashable {
+        let account: UUID
+        let track: String
+    }
+
+    func isKugouFavorite(_ track: MusicTrack, account: MusicAccount) -> Bool {
+        accounts[.kugou] == account && !kugouFavorites.isDisjoint(with: track.kugouFavoriteIDs)
+    }
+
+    func isSavingKugouFavorite(_ track: MusicTrack, account: MusicAccount) -> Bool {
+        savingKugouFavorites.contains(.init(account: account.id, track: track.id))
+    }
+
+    func addKugouFavorite(_ track: MusicTrack, account: MusicAccount) async throws {
+        guard accounts[.kugou] == account else { throw MusicProviderError.authRequired }
+        let key = KugouFavoriteKey(account: account.id, track: track.id)
+        guard !isKugouFavorite(track, account: account), savingKugouFavorites.insert(key).inserted else { return }
+        defer { savingKugouFavorites.remove(key) }
+        try await MusicAccountClient.shared.addToKugouFavorites(track, account: account)
+        guard accounts[.kugou] == account else { return }
+        kugouFavorites.formUnion(track.kugouFavoriteIDs)
+        kugouPlaylistRevision += 1
+    }
+
+    func refreshKugouFavorites() async {
+        guard let account = accounts[.kugou] else { return }
+        let revision = kugouPlaylistRevision
+        guard let tracks = try? await MusicAccountClient.shared.kugouFavoriteTracks(for: account),
+              !Task.isCancelled, accounts[.kugou] == account, kugouPlaylistRevision == revision else { return }
+        kugouFavorites = Set(tracks.flatMap(\.kugouFavoriteIDs))
+    }
 
     func reload() {
         for platform in MusicPlatform.accountPlatforms {
-            do { accounts[platform] = try MusicAccountVault.shared.account(platform) }
+            do { setAccount(try MusicAccountVault.shared.account(platform), for: platform) }
             catch { continue }
         }
     }
 
     func signedIn(_ account: MusicAccount) {
-        accounts[account.platform] = account
+        setAccount(account, for: account.platform)
     }
 
     func signOut(_ platform: MusicPlatform) throws {
         try MusicAccountVault.shared.signOut(platform)
-        accounts[platform] = nil
+        setAccount(nil, for: platform)
+    }
+
+    private func setAccount(_ account: MusicAccount?, for platform: MusicPlatform) {
+        guard accounts[platform] != account else { return }
+        if platform == .kugou { kugouFavorites.removeAll() }
+        accounts[platform] = account
     }
 }
 
@@ -307,22 +347,47 @@ private struct MusicSMSForm: View {
     }
 }
 
-/// Kugou discovery mixes highlighted entry points, song previews and shelves of covers.
-struct MusicKugouHome: View {
+/// Kugou discovery mixes shortcuts, song previews and shelves of covers.
+private struct MusicKugouHome: View {
+    @Environment(Store.self) private var store
     let account: MusicAccount
-    let openSettings: () -> Void
+    @State private var radioTask: Task<Void, Never>?
+    @State private var radioError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
-            Label(account.nickname, systemImage: "person.crop.circle")
-                .font(.headline)
-                .foregroundStyle(.secondary)
-
             HStack(spacing: 12) {
-                feature(.daily, icon: "calendar.badge.clock", tint: Brand.rose)
-                feature(.radio, icon: "waveform", tint: Brand.teal)
+                Text(account.platform.name).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                RouteLink { MusicKugouSearchPage(account: account) } label: {
+                    Label(L10n.text("Search %@", account.platform.name), systemImage: "magnifyingglass")
+                        .labelStyle(.iconOnly)
+                }
+                .controlButton()
+                .help(L10n.text("Search %@", account.platform.name))
+                .accessibilityIdentifier("music.kugou.search")
             }
             .tvFocusSection()
+
+            HStack(spacing: 12) {
+                RouteLink { MusicAccountTracksPage(account: account, feed: .daily) } label: {
+                    Text(MusicAccountFeed.daily.title)
+                }
+                .accessibilityIdentifier("music.kugou.daily")
+                Button(action: playRadio) {
+                    HStack(spacing: 6) {
+                        Text(MusicAccountFeed.radio.title)
+                        if radioTask != nil { ProgressView().appControlSize(.small) }
+                    }
+                }
+                .disabled(radioTask != nil)
+                .accessibilityIdentifier("music.kugou.radio")
+            }
+            .controlButton()
+            .tvFocusSection()
+            if let radioError {
+                Text(radioError).font(.subheadline).foregroundStyle(Brand.rose)
+            }
 
             playlists(charts: true)
             playlists(charts: false)
@@ -338,14 +403,14 @@ struct MusicKugouHome: View {
             }
             MusicKugouShelf(title: L10n.text("Recommended Artists"), empty: L10n.text("No Results"),
                             load: { try await MusicAccountClient.shared.kugouRecommendedArtists() }) { artist in
-                RouteLink { MusicAccountTracksPage(account: account, feed: .kugou(.artist(artist))) } label: {
+                RouteLink { MusicKugouArtistPage(account: account, artist: artist) } label: {
                     MusicKugouDiscoveryCard(title: artist.name, artwork: artist.artwork, isArtist: true)
                 }
                 .cardButton(.circle)
             }
-            MusicPlatformLibrary(account: account, showsDiscovery: false, openSettings: openSettings)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onDisappear { radioTask?.cancel() }
     }
 
     private func playlists(charts: Bool) -> some View {
@@ -356,7 +421,7 @@ struct MusicKugouHome: View {
             return try await client.recommendedPlaylists(.kugou)
         }) { item in
             let feed: MusicAccountFeed = charts ? .kugou(.chart(item)) : .playlist(item)
-            RouteLink { MusicAccountTracksPage(account: account, feed: feed) } label: {
+            RouteLink { MusicAccountTracksPage(account: account, feed: feed, showsDownloadActions: charts) } label: {
                 MusicPlaylistCover(title: item.name, artwork: item.artwork, count: item.count,
                                    symbol: charts ? "chart.bar" : "music.note.list", size: MusicDownloadsView.tile)
             }
@@ -364,21 +429,385 @@ struct MusicKugouHome: View {
         }
     }
 
-    private func feature(_ feed: MusicAccountFeed, icon: String, tint: Color) -> some View {
-        RouteLink { MusicAccountTracksPage(account: account, feed: feed) } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: icon).font(.title2.weight(.semibold)).foregroundStyle(tint)
-                    .accessibilityHidden(true)
-                Text(feed.title).font(.headline).foregroundStyle(.primary)
+    private func playRadio() {
+        guard radioTask == nil else { return }
+        radioError = nil
+        radioTask = Task {
+            defer { radioTask = nil }
+            do {
+                let tracks = try await MusicAccountClient.shared.tracks(.radio, platform: .kugou)
+                guard !Task.isCancelled, store.musicAccounts.accounts[.kugou] == account else { return }
+                guard !tracks.isEmpty else { radioError = L10n.text("No Songs"); return }
+                store.music.play(MusicQueue(tracks: tracks, source: MusicAccountFeed.radio.title), showsPlayer: false)
+            } catch {
+                guard !Task.isCancelled, store.musicAccounts.accounts[.kugou] == account else { return }
+                let failure = MusicProviderError(error)
+                radioError = failure == .authRequired ? L10n.text("Sign in to this music platform again.") : failure.localizedDescription
             }
-            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(tint.opacity(0.15), in: RoundedRectangle(cornerRadius: 16))
-            .contentShape(RoundedRectangle(cornerRadius: 16))
         }
-        .cardButton(.roundedRectangle(radius: 16))
-        .accessibilityIdentifier(feed == .daily ? "music.kugou.daily" : "music.kugou.radio")
+    }
+}
+
+struct MusicAccountPlaylistLibrary: View {
+    let account: MusicAccount
+    let openSettings: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 16) {
+                avatar
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(account.platform.name).font(.subheadline).foregroundStyle(.secondary)
+                    Text(account.nickname).font(.title2.bold()).lineLimit(2)
+                    shortcuts
+                }
+                Spacer(minLength: 0)
+            }
+            MusicPlatformLibrary(account: account, showsDiscovery: false, openSettings: openSettings)
+            if account.platform == .kugou {
+                MusicKugouShelf(title: L10n.text("Collected Artists"), empty: L10n.text("No Collected Artists"), load: {
+                    try await MusicAccountClient.shared.kugouCollectedArtists(for: account)
+                }) { artist in
+                    RouteLink { MusicKugouArtistPage(account: account, artist: artist) } label: {
+                        MusicKugouDiscoveryCard(title: artist.name, artwork: artist.artwork, isArtist: true)
+                    }
+                    .cardButton(.circle)
+                }
+                .accessibilityIdentifier("music.kugou.collectedArtists")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("music.playlists.account." + account.platform.rawValue)
+    }
+
+    @ViewBuilder private var avatar: some View {
+        let size = MusicLayout.art * 1.6
+        Group {
+            if let url = account.avatar {
+                MusicArtwork(url: url, size: size, symbol: "person.crop.circle", cornerRadius: size / 2)
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: size * 0.95)).foregroundStyle(Brand.accent)
+                    .frame(width: size, height: size)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var shortcuts: some View {
+        HStack(spacing: 8) {
+            if account.platform == .kugou {
+                RouteLink {
+                    MusicAccountTracksPage(account: account, feed: .kugou(.cloud), showsDownloadActions: false)
+                } label: {
+                    Label(MusicKugouFeed.cloud.title, systemImage: "icloud").labelStyle(.iconOnly)
+                }
+                .help(MusicKugouFeed.cloud.title)
+                .accessibilityIdentifier("music.kugou.cloud")
+            }
+            RouteLink { MusicRecentlyPlayedView() } label: {
+                Label(L10n.text("Recently Played"), systemImage: "clock").labelStyle(.iconOnly)
+            }
+            .help(L10n.text("Recently Played"))
+            RouteLink { MusicAccountDiscoveryPage(platform: account.platform) } label: {
+                Label(L10n.text("Discover"), systemImage: "safari").labelStyle(.iconOnly)
+            }
+            .help(L10n.text("Discover"))
+            Button(action: openSettings) {
+                Label(L10n.text("Music Settings"), systemImage: "gearshape").labelStyle(.iconOnly)
+            }
+            .help(L10n.text("Music Settings"))
+        }
+        .controlButton()
+        .tvFocusSection()
+    }
+}
+
+private struct MusicAccountDiscoveryPage: View {
+    @Environment(Store.self) private var store
+    let platform: MusicPlatform
+    @State private var showsAccountSettings = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                #if os(tvOS)
+                MusicNowPlayingButton()
+                #endif
+                if let account = store.musicAccounts.accounts[platform] {
+                    Group {
+                        if platform == .kugou {
+                            MusicKugouHome(account: account)
+                        } else {
+                            MusicPlatformLibrary(account: account) { showsAccountSettings = true }
+                        }
+                    }
+                    .id(account.id)
+                } else {
+                    EmptyResults(symbol: "person.crop.circle", title: L10n.text("Sign in to this music platform again."),
+                                 action: L10n.text("Music Settings"), actionSymbol: "person.crop.circle") {
+                        showsAccountSettings = true
+                    }
+                }
+            }
+            .glassRowInsets()
+            .pageContainer()
+        }
+        .screenTitle(L10n.text("Discover"))
+        .screenBackdrop()
+        .musicPlayerInset()
+        #if os(tvOS)
+        .onPlayPauseCommand { store.music.toggle() }
+        .fullScreenCover(isPresented: $showsAccountSettings) { MusicAccountSettingsPage(platform: platform) }
+        #else
+        .sheet(isPresented: $showsAccountSettings) { MusicAccountSettingsPage(platform: platform) }
+        #endif
+    }
+}
+
+private struct MusicKugouSearchPage: View {
+    private struct Request {
+        let id = UUID()
+        let keyword: String
+        let delayed: Bool
+        let kinds: [MusicSearchKind]
+    }
+
+    @Environment(Store.self) private var store
+    @AppStorage("musicKugouSearchHistory", store: Profiles.shared.currentDefaults) private var historyData = Data()
+    let account: MusicAccount
+    @State private var query = ""
+    @State private var kind: MusicSearchKind = .top
+    @State private var request = Request(keyword: "", delayed: false, kinds: [])
+    @State private var results: [MusicSearchKind: MusicKugouSearchResults] = [:]
+    @State private var failures: [MusicSearchKind: MusicProviderError] = [:]
+    @State private var pending: Set<MusicSearchKind> = []
+
+    private var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var title: String { L10n.text("Search %@", account.platform.name) }
+    private var shownKinds: [MusicSearchKind] { kind == .top ? MusicSearchKind.filters : [kind] }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                #if os(tvOS)
+                if !keyword.isEmpty, keyword != request.keyword {
+                    SearchQueryButton(query: keyword) { submit(keyword) }
+                }
+                #endif
+                if !keyword.isEmpty { categories }
+                if request.keyword.isEmpty {
+                    RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }, pick: submit)
+                } else {
+                    resultSections
+                }
+            }
+            .glassRowInsets()
+            .pageContainer()
+            .tvFocusSection()
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            PageSearchInput(text: $query, prompt: L10n.text("Song, artist, album or playlist"), fieldID: "music.kugou.search.field",
+                            submit: { submit(keyword) }, clearsText: true) { query = "" }
+                .padding(.vertical, 8)
+                .pageContainer()
+        }
+        .screenTitle(title)
+        .screenBackdrop()
+        .musicPlayerInset()
+        #if os(tvOS)
+        .onPlayPauseCommand { store.music.toggle() }
+        #endif
+        .onChange(of: keyword) { _, keyword in
+            guard keyword != request.keyword else { return }
+            #if os(tvOS)
+            if keyword.isEmpty { search(keyword) }
+            #else
+            search(keyword, delayed: true)
+            #endif
+        }
+        .task(id: request.id) { [request] in
+            guard !request.kinds.isEmpty, !Task.isCancelled else { return }
+            await load(request)
+        }
+    }
+
+    private var categories: some View {
+        ChipRow {
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach([MusicSearchKind.top] + MusicSearchKind.filters, id: \.self) { category in
+                        Chip(title: categoryTitle(category), selected: kind == category) { kind = category }
+                            .accessibilityIdentifier("music.kugou.search.category." + category.rawValue)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        .tvFocusSection()
+    }
+
+    @ViewBuilder private var resultSections: some View {
+        let preview = kind == .top
+        let loading = shownKinds.contains(where: pending.contains)
+        let hasResults = shownKinds.contains { results[$0]?.isEmpty == false }
+        let hasErrors = shownKinds.contains { failures[$0] != nil }
+        ForEach(shownKinds, id: \.self) { category in
+            if let result = results[category], !result.isEmpty {
+                if preview {
+                    SectionHeader(title: categoryTitle(category)) { kind = category }
+                }
+                resultContent(result, preview: preview)
+                    .padding(.bottom, preview ? 16 : 0)
+            } else if let failure = failures[category] {
+                if preview { SectionHeader(title: categoryTitle(category)) }
+                let message = failure == .authRequired ? L10n.text("Sign in to this music platform again.") : failure.localizedDescription
+                ErrorState(title: L10n.text("Unable to Search Music"), message: message, details: failure.detail,
+                           retry: { search(request.keyword, retry: category) }, busy: false)
+            }
+        }
+        if loading {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+        } else if !hasResults, !hasErrors {
+            EmptyResults(symbol: "magnifyingglass", title: L10n.text(kind == .songs ? "No Matching Songs" : "No Results"))
+        }
+    }
+
+    @ViewBuilder private func resultContent(_ result: MusicKugouSearchResults, preview: Bool) -> some View {
+        switch result {
+        case .songs(let tracks):
+            let shown = preview ? tracks.prefix(3) : tracks[...]
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, track in
+                MusicTrackRow(track: track, artistOnly: true, favoriteAccount: account) {
+                    remember(request.keyword)
+                    store.music.play(MusicQueue(tracks: tracks, start: index, source: title))
+                }
+            }
+        case .artists(let artists):
+            resultCards(artists, preview: preview) { artist in
+                RouteLink { MusicKugouArtistPage(account: account, artist: artist) } label: {
+                    MusicKugouDiscoveryCard(title: artist.name, artwork: artist.artwork, isArtist: true)
+                }
+                .cardButton(.circle)
+            }
+        case .albums(let albums):
+            resultCards(albums, preview: preview) { album in
+                MusicKugouAlbumLink(account: account, album: album)
+            }
+        case .playlists(let playlists):
+            resultCards(playlists, preview: preview) { playlist in
+                RouteLink { MusicAccountTracksPage(account: account, feed: .playlist(playlist)) } label: {
+                    MusicPlaylistCover(title: playlist.name, artwork: playlist.artwork, count: playlist.count,
+                                       size: MusicDownloadsView.tile)
+                }
+                .cardButton()
+            }
+        }
+    }
+
+    @ViewBuilder private func resultCards<Item: Identifiable, Card: View>(
+        _ items: [Item], preview: Bool, @ViewBuilder card: @escaping (Item) -> Card
+    ) -> some View {
+        let size = MusicDownloadsView.tile
+        let spacing = MusicDownloadsView.tileSpacing
+        if preview {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: spacing) { ForEach(items.prefix(12), content: card) }
+            }
+            .scrollClipDisabled()
+        } else {
+            let columns = [GridItem(.adaptive(minimum: size), spacing: spacing, alignment: .topLeading)]
+            LazyVGrid(columns: columns, alignment: .leading, spacing: spacing * 1.5) { ForEach(items, content: card) }
+        }
+    }
+
+    private func categoryTitle(_ category: MusicSearchKind) -> String {
+        switch category {
+        case .top: L10n.text("Top Results")
+        case .songs: L10n.text("Singles")
+        default: category.name
+        }
+    }
+
+    private func remember(_ keyword: String) {
+        guard Incognito.remembers else { return }
+        historyData = SearchHistory.encode(SearchHistory.adding(keyword, to: SearchHistory.decode(historyData)))
+    }
+
+    private func submit(_ keyword: String) {
+        guard !keyword.isEmpty else { return }
+        query = keyword
+        remember(keyword)
+        if request.keyword != keyword || (request.delayed && !pending.isEmpty) { search(keyword) }
+    }
+
+    private func search(_ keyword: String, delayed: Bool = false, retry: MusicSearchKind? = nil) {
+        if let retry {
+            failures[retry] = nil
+            pending.insert(retry)
+        } else {
+            results = [:]
+            failures = [:]
+            pending = keyword.isEmpty ? [] : Set(MusicSearchKind.filters)
+        }
+        request = Request(keyword: keyword, delayed: delayed, kinds: MusicSearchKind.filters.filter(pending.contains))
+    }
+
+    private func load(_ request: Request) async {
+        if request.delayed { try? await Task.sleep(for: .milliseconds(350)) }
+        guard !Task.isCancelled, request.id == self.request.id else { return }
+        let kinds = request.kinds.filter(pending.contains)
+        guard !kinds.isEmpty else { return }
+        await withTaskGroup(of: (MusicSearchKind, Result<MusicKugouSearchResults, MusicProviderError>).self) { group in
+            for category in kinds {
+                group.addTask { [account, keyword = request.keyword] in
+                    do {
+                        let result = try await MusicAccountClient.shared.searchKugou(keyword, kind: category, account: account)
+                        return (category, .success(result))
+                    } catch {
+                        return (category, .failure(MusicProviderError(error)))
+                    }
+                }
+            }
+            for await (category, result) in group {
+                guard !Task.isCancelled, request.id == self.request.id else { return }
+                switch result {
+                case .success(let found): results[category] = found
+                case .failure(let failure): failures[category] = failure
+                }
+                pending.remove(category)
+            }
+        }
+    }
+}
+
+private struct MusicKugouArtistPage: View {
+    @Environment(Store.self) private var store
+    let account: MusicAccount
+    let artist: MusicKugouArtist
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                #if os(tvOS)
+                MusicNowPlayingButton()
+                #endif
+                MusicKugouSongsSection(account: account, kind: .artist(artist))
+                MusicKugouShelf(title: L10n.text("Albums"), empty: L10n.text("No Albums"), load: {
+                    try await MusicAccountClient.shared.kugouArtistAlbums(artist, account: account)
+                }) { album in
+                    MusicKugouAlbumLink(account: account, album: album)
+                }
+            }
+            .glassRowInsets()
+            .pageContainer()
+        }
+        .screenTitle(artist.name)
+        .screenBackdrop()
+        .musicPlayerInset()
+        #if os(tvOS)
+        .onPlayPauseCommand { store.music.toggle() }
+        #endif
     }
 }
 
@@ -390,19 +819,24 @@ private struct MusicKugouSongsSection: View {
     @State private var failure: MusicProviderError?
     @State private var retry = 0
 
+    private var title: String {
+        if case .artist = kind { return L10n.text("Top Songs") }
+        return kind.title
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let tracks, !tracks.isEmpty {
-                MusicKugouSectionLink(title: kind.title) {
+                MusicKugouSectionLink(title: title) {
                     MusicAccountTracksPage(account: account, feed: .kugou(kind), initialTracks: tracks)
                 }
                 ForEach(Array(tracks.prefix(3).enumerated()), id: \.element.id) { index, track in
-                    MusicTrackRow(track: track, artistOnly: true) {
+                    MusicTrackRow(track: track, artistOnly: true, favoriteAccount: account) {
                         store.music.play(MusicQueue(tracks: tracks, start: index, source: kind.title))
                     }
                 }
             } else {
-                SectionHeader(title: kind.title)
+                SectionHeader(title: title)
                 if failure != nil || tracks != nil {
                     MusicKugouShelfStatus(message: failure?.localizedDescription ?? L10n.text("No Songs")) { retry += 1 }
                 } else {
@@ -414,6 +848,10 @@ private struct MusicKugouSongsSection: View {
         .task(id: retry) {
             failure = nil
             tracks = nil
+            guard store.musicAccounts.accounts[account.platform] == account else {
+                failure = .authRequired
+                return
+            }
             do { tracks = try await MusicAccountClient.shared.tracks(.kugou(kind), platform: account.platform) }
             catch {
                 if !Task.isCancelled { failure = MusicProviderError(error) }
@@ -502,6 +940,20 @@ private struct MusicKugouShelf<Item: Identifiable & Sendable, Card: View>: View 
     }
 }
 
+private struct MusicKugouAlbumLink: View {
+    let account: MusicAccount
+    let album: MusicCollection
+
+    var body: some View {
+        let details = [album.subtitle, album.year].compactMap { $0 }.joined(separator: " · ")
+        RouteLink { MusicAccountTracksPage(account: account, feed: .kugou(.album(album))) } label: {
+            MusicKugouDiscoveryCard(title: album.title, subtitle: details.isEmpty ? nil : details,
+                                    artwork: album.artwork, isArtist: false)
+        }
+        .cardButton()
+    }
+}
+
 private struct MusicKugouDiscoveryCard: View {
     let title: String
     var subtitle: String?
@@ -537,7 +989,8 @@ private struct MusicKugouShelfStatus: View {
     }
 }
 
-struct MusicPlatformLibrary: View {
+private struct MusicPlatformLibrary: View {
+    @Environment(Store.self) private var store
     let account: MusicAccount
     var showsDiscovery = true
     let openSettings: () -> Void
@@ -576,12 +1029,12 @@ struct MusicPlatformLibrary: View {
                 if error == .authRequired {
                     Button(L10n.text("Music Settings"), action: openSettings).controlButton()
                 }
-            } else if playlists.isEmpty {
+            } else if showsDiscovery && playlists.isEmpty {
                 EmptyResults(symbol: "music.note.list", title: L10n.text("No Playlists"))
             }
-            playlistSection(L10n.text("Collected Playlists"), items: playlists.filter(\.collected))
-            playlistSection(L10n.text("My Playlists"), items: playlists.filter { !$0.collected })
             if showsDiscovery {
+                playlistSection(L10n.text("Collected Playlists"), items: playlists.filter(\.collected))
+                playlistSection(L10n.text("My Playlists"), items: playlists.filter { !$0.collected })
                 let ownedIDs = Set(playlists.map(\.id))
                 playlistSection(L10n.text("Recommended Playlists"), items: recommendations.filter { !ownedIDs.contains($0.id) })
                 if recommendationsLoading {
@@ -595,9 +1048,13 @@ struct MusicPlatformLibrary: View {
                     .controlButton()
                     .tvFocusSection()
                 }
+            } else if !loading, error == nil {
+                playlistShelf(account.platform.name, items: playlists.filter { !$0.collected }, empty: L10n.text("No Playlists"))
+                playlistShelf(L10n.text("Collected Playlists"), items: playlists.filter(\.collected), empty: L10n.text("No Collected Playlists"))
+                    .accessibilityIdentifier("music.\(account.platform.rawValue).collectedPlaylists")
             }
         }
-        .task(id: retry) {
+        .task(id: [retry, account.platform == .kugou ? store.musicAccounts.kugouPlaylistRevision : 0]) {
             loading = true
             error = nil
             defer { if !Task.isCancelled { loading = false } }
@@ -614,6 +1071,32 @@ struct MusicPlatformLibrary: View {
             defer { if !Task.isCancelled { recommendationsLoading = false } }
             do { recommendations = try await MusicAccountClient.shared.recommendedPlaylists(account.platform) }
             catch { if !Task.isCancelled { recommendationsFailed = true } }
+        }
+    }
+
+    @ViewBuilder private func playlistShelf(_ title: String, items: [MusicAccountPlaylist], empty: String? = nil) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: title)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: MusicDownloadsView.tileSpacing) {
+                        ForEach(items) { playlist in
+                            RouteLink { MusicAccountTracksPage(account: account, feed: .playlist(playlist)) } label: {
+                                MusicPlaylistCover(title: playlist.name, artwork: playlist.artwork, count: playlist.count,
+                                                   size: MusicDownloadsView.tile)
+                            }
+                            .cardButton()
+                        }
+                    }
+                }
+                .scrollClipDisabled()
+            }
+            .tvFocusSection()
+        } else if let empty {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeader(title: title)
+                Text(empty).font(.subheadline).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -660,16 +1143,18 @@ private struct MusicAccountTracksPage: View {
     let account: MusicAccount
     let feed: MusicAccountFeed
     private let initialTracks: [MusicTrack]?
+    private let showsDownloadActions: Bool
     @State private var tracks: [MusicTrack]
     @State private var retry = 0
     @State private var loading: Bool
     @State private var error: MusicProviderError?
     @State private var selection = MusicBatchSelection()
 
-    init(account: MusicAccount, feed: MusicAccountFeed, initialTracks: [MusicTrack]? = nil) {
+    init(account: MusicAccount, feed: MusicAccountFeed, initialTracks: [MusicTrack]? = nil, showsDownloadActions: Bool = true) {
         self.account = account
         self.feed = feed
         self.initialTracks = initialTracks
+        self.showsDownloadActions = showsDownloadActions
         _tracks = State(initialValue: initialTracks ?? [])
         _loading = State(initialValue: initialTracks == nil)
     }
@@ -696,10 +1181,20 @@ private struct MusicAccountTracksPage: View {
                     EmptyResults(symbol: "music.note", title: L10n.text("No Songs"))
                     Button(L10n.text("Retry")) { retry += 1 }.controlButton()
                 } else {
-                    if !selection.active { trackActions.padding(.bottom, 14).tvFocusSection() }
+                    if !selection.active {
+                        VStack(alignment: .leading, spacing: 8) {
+                            trackActions
+                            if case .playlist(let playlist) = feed {
+                                MusicPlaylistImportMenu(account: account, playlist: playlist, tracks: tracks)
+                            }
+                        }
+                        .padding(.bottom, 14)
+                        .tvFocusSection()
+                    }
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
                         MusicTrackRow(track: track, isSelected: selection.active ? selection.ids.contains(track.id) : nil,
-                                      artistOnly: account.platform == .kugou) {
+                                      artistOnly: account.platform == .kugou, favoriteAccount: account,
+                                      showsDownloadActions: showsDownloadActions) {
                             if selection.active { selection.toggle(track.id) }
                             else { play(from: index) }
                         }
@@ -710,7 +1205,7 @@ private struct MusicAccountTracksPage: View {
             .pageContainer()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selection.active, let collection {
+            if showsDownloadActions, selection.active, let collection {
                 downloadActions(collection)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
@@ -725,7 +1220,7 @@ private struct MusicAccountTracksPage: View {
         #if os(tvOS)
         .onPlayPauseCommand { store.music.toggle() }
         #endif
-        .task(id: retry) {
+        .task(id: [retry, account.platform == .kugou && collection != nil ? store.musicAccounts.kugouPlaylistRevision : 0]) {
             selection.end()
             guard store.musicAccounts.accounts[account.platform] == account else {
                 tracks = []
@@ -750,17 +1245,19 @@ private struct MusicAccountTracksPage: View {
         HStack {
             Button { play(from: 0) } label: { Label(L10n.text("Play All"), systemImage: "play.fill") }
                 .controlButton()
-            if let collection {
-                if account.platform == .kugou {
-                    Button { selection.begin() } label: {
-                        Label(L10n.text("Select Songs"), systemImage: "checkmark.circle")
+            if showsDownloadActions {
+                if let collection {
+                    if account.platform == .kugou {
+                        Button { selection.begin() } label: {
+                            Label(L10n.text("Select Songs"), systemImage: "checkmark.circle")
+                        }
+                        .controlButton()
+                    } else {
+                        MusicDownloadButton(tracks: tracks, collection: collection).controlButton()
                     }
-                    .controlButton()
-                } else {
-                    MusicDownloadButton(tracks: tracks, collection: collection).controlButton()
+                } else if account.platform == .kugou {
+                    MusicDownloadButton(tracks: tracks).controlButton()
                 }
-            } else if account.platform == .kugou {
-                MusicDownloadButton(tracks: tracks).controlButton()
             }
             if feed == .radio {
                 Button { retry += 1 } label: { Label(L10n.text("Refresh"), systemImage: "arrow.clockwise") }

@@ -34,26 +34,35 @@ public struct URLSessionMusicTransport: MusicTransport {
     public init(session: URLSession = .shared) { self.session = session }
 
     public func send(_ request: URLRequest, limit: Int) async throws -> MusicHTTPResponse {
+        try await send(request, limit: limit, prefixCheck: nil)
+    }
+
+    func send(_ request: URLRequest, limit: Int,
+              prefixCheck: (count: Int, canStop: @Sendable (MusicHTTPResponse) -> Bool)?) async throws -> MusicHTTPResponse {
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MusicProviderError.invalidResponse("not HTTP") }
+        defer { bytes.task.cancel() }
+        var headers: [String: String] = [:]
+        for (name, value) in http.allHeaderFields {
+            if let name = name as? String, let value = value as? String { headers[name.lowercased()] = value }
+        }
         var body = Data()
         body.reserveCapacity(min(limit, max(0, Int(http.expectedContentLength))))
         var truncated = false
+        let prefixSize = prefixCheck?.count ?? 0
         var chunk = [UInt8]()
         chunk.reserveCapacity(16_384)
         for try await byte in bytes {
             chunk.append(byte)
+            if let prefixCheck, body.isEmpty, chunk.count == prefixSize {
+                let prefix = MusicHTTPResponse(status: http.statusCode, headers: headers, body: Data(chunk), truncated: true)
+                if prefixCheck.canStop(prefix) { return prefix }
+            }
             if chunk.count == 16_384 { body.append(contentsOf: chunk); chunk.removeAll(keepingCapacity: true) }
             if body.count + chunk.count >= limit { truncated = true; break }
         }
         body.append(contentsOf: chunk)
         if body.count > limit { body = body.prefix(limit) }
-        // Leaving the loop early cancels the rest of the transfer.
-        bytes.task.cancel()
-        var headers: [String: String] = [:]
-        for (name, value) in http.allHeaderFields {
-            if let name = name as? String, let value = value as? String { headers[name.lowercased()] = value }
-        }
         return MusicHTTPResponse(status: http.statusCode, headers: headers, body: body, truncated: truncated)
     }
 }

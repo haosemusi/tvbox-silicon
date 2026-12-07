@@ -87,6 +87,7 @@ public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
     }
 
     public var artistLine: String { artists.joined(separator: " / ") }
+    public var isKugouCloudFile: Bool { accountMedia?.kugouCloudFile != nil }
 
     /// Whether every word typed is in the title, an artist or the album, ignoring case and width: what searching
     /// Liked Songs keeps (#1854).
@@ -396,6 +397,8 @@ public enum MusicProviderError: LocalizedError, Hashable, Sendable {
 
 /// Viewer choices for music, kept in user defaults.
 public struct MusicPreferences: Equatable, Sendable {
+    public static let qualityKey = "musicQuality"
+    public static let downloadQualityKey = "musicDownloadQuality"
     public var quality: MusicQualityPreference
     public var downloadQuality: MusicAudioQuality
     public var disabled: Set<MusicProviderID>
@@ -419,21 +422,29 @@ public struct MusicPreferences: Equatable, Sendable {
 
     public static func load(_ defaults: UserDefaults = .standard) -> MusicPreferences { load(defaults, keys: keysVault) }
     static func load(_ defaults: UserDefaults, keys vault: SecretVault) -> MusicPreferences {
-        MusicPreferences(quality: defaults.string(forKey: "musicQuality").flatMap(MusicQualityPreference.init(rawValue:)) ?? .losslessPreferred,
+        MusicPreferences(quality: loadQuality(defaults),
                          downloadQuality: loadDownloadQuality(defaults),
                          disabled: Set((defaults.stringArray(forKey: "musicDisabledProviders") ?? []).map(MusicProviderID.init(rawValue:))),
                          keys: vault.decoded([String: String].self) ?? [:])
     }
 
-    static func loadDownloadQuality(_ defaults: UserDefaults = .standard) -> MusicAudioQuality {
-        defaults.string(forKey: "musicDownloadQuality").flatMap(MusicAudioQuality.init(rawValue:)) ?? .lossless
+    public static func loadQuality(_ defaults: UserDefaults = .standard) -> MusicQualityPreference {
+        defaults.string(forKey: qualityKey).flatMap(MusicQualityPreference.init(rawValue:)) ?? .losslessPreferred
     }
 
-    public func save(_ defaults: UserDefaults = .standard) { save(defaults, keys: Self.keysVault) }
-    func save(_ defaults: UserDefaults, keys vault: SecretVault) {
-        defaults.set(quality.rawValue, forKey: "musicQuality")
-        defaults.set(downloadQuality.rawValue, forKey: "musicDownloadQuality")
-        defaults.set(disabled.map(\.rawValue).sorted(), forKey: "musicDisabledProviders")
+    public static func loadDownloadQuality(_ defaults: UserDefaults = .standard) -> MusicAudioQuality {
+        defaults.string(forKey: downloadQualityKey).flatMap(MusicAudioQuality.init(rawValue:)) ?? .lossless
+    }
+
+    public func save(_ defaults: UserDefaults = .standard, changedSince previous: MusicPreferences? = nil) {
+        save(defaults, keys: Self.keysVault, changedSince: previous)
+    }
+
+    func save(_ defaults: UserDefaults, keys vault: SecretVault, changedSince previous: MusicPreferences? = nil) {
+        if quality != previous?.quality { defaults.set(quality.rawValue, forKey: Self.qualityKey) }
+        if downloadQuality != previous?.downloadQuality { defaults.set(downloadQuality.rawValue, forKey: Self.downloadQualityKey) }
+        if disabled != previous?.disabled { defaults.set(disabled.map(\.rawValue).sorted(), forKey: "musicDisabledProviders") }
+        guard keys != previous?.keys else { return }
         let keys = keys.filter { !$0.value.isEmpty }
         guard keys != vault.decoded([String: String].self) ?? [:] else { return }
         do { try vault.encode(keys.isEmpty ? nil : keys) } catch {
