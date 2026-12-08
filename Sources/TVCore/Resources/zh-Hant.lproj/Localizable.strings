@@ -634,7 +634,8 @@
 "Unable to save playback history: %@" = "播放記錄儲存失敗：%@";
 "This history source is no longer in the current subscription. Restore that subscription to continue." = "目前訂閱中已沒有此記錄的影片來源，請恢復原訂閱後繼續觀看。";
 "This favorite's source is no longer in the current subscription. Restore that subscription to open it." = "目前的訂閱中已沒有此收藏的影片源，請恢復原訂閱後再開啟。";
-"The saved episode is no longer available from this source. Choose an episode again." = "此來源已沒有記錄中的劇集，請重新選擇集數。";
+"The saved episode %@ at %@ is no longer available from this source. Choose an episode again." = "此來源已沒有記錄中的劇集「%@」（上次看到 %@），請重新選擇集數。";
+"The saved episode %@ is no longer available from this source. Choose an episode again." = "此來源已沒有記錄中的劇集「%@」，請重新選擇集數。";
 "Unable to resume playback: %@" = "無法繼續播放：%@";
 "The player could not restore the saved position. Try again." = "播放器無法恢復上次進度，請重試。";
 "Automatically match the current episode" = "自動配對目前集數";
@@ -2168,6 +2169,12 @@
 "Sunset" = "日落";
 "Songti" = "宋體";
 "Kaiti" = "楷體";
+"Custom Font" = "自訂字體";
+"Upload Font…" = "上傳字體…";
+"Replace Font…" = "替換字體…";
+"Remove Custom Font" = "移除自訂字體";
+"Font Options" = "字體選項";
+"This font can’t be used. Choose a .ttf, .otf, .ttc or .otc file." = "無法使用此字體。請選擇 .ttf、.otf、.ttc 或 .otc 字體檔案。";
 "Search Chapters" = "搜尋章節";
 "Current Chapter" = "目前章節";
 "This source checks for a web browser, which Apple TV doesn't have. Read it on iPhone, iPad or Mac." = "此書源要求網頁瀏覽器驗證，而 Apple TV 沒有瀏覽器。請在 iPhone、iPad 或 Mac 上閱讀。";
@@ -2469,6 +2476,10 @@
 "Curl" = "仿真";
 "Tap to Turn Pages" = "點按翻頁";
 "Background Image" = "背景圖片";
+"Custom Font" = "自訂字體";
+"Choose Font…" = "選擇字體…";
+"Change Font…" = "更換字體…";
+"This font can't be used." = "無法使用這個字體。";
 "Choose Image…" = "選擇圖片…";
 "Change Image…" = "更換圖片…";
 "Image Opacity" = "圖片不透明度";
@@ -2589,6 +2600,7 @@
 "Show Video Tags" = "顯示影片標籤";
 "Battery Percentage" = "電量百分比";
 "Always Show" = "始終顯示";
+"Transparent Background" = "透明背景";
 "Show Time and Battery in Full Screen" = "全螢幕時顯示時間和電量";
 "Cache More" = "快取更多";
 "Watched to %@" = "看到 %@";
@@ -3399,6 +3411,7 @@
 "A source's row shows the picks on its home page. Its name opens the source." = "點播來源欄目顯示該來源首頁的推薦，點名稱可打開該來源。";
 "Add a Source's Row" = "加入點播來源欄目";
 "Picks from this source" = "此點播來源的推薦";
+"Press Left or Right to adjust. Press Select to seek." = "按左鍵或右鍵調整進度，按選取鍵跳轉。";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "按住欄目可以移動或移除它。關閉的欄目只是不在「立即觀看」中顯示。";
 "Drag a row, or use its arrows, to move it. A section you switch off only leaves Watch Now." = "拖移欄目或使用箭頭來移動它。關閉的欄目只是不在「立即觀看」中顯示。";
 "Tap Edit to drag rows into place. A section you switch off only leaves Watch Now." = "點一下「編輯」後拖移欄目調整順序。關閉的欄目只是不在「立即觀看」中顯示。";
@@ -3538,6 +3551,8 @@
 // Word-timed lyrics import.
 "TTML Lyrics" = "TTML 歌詞";
 "Online TTML Lyrics" = "線上 TTML 歌詞";
+"Lyrics in Now Playing" = "在「正在播放」中顯示歌詞";
+"Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it." = "在 CarPlay 和鎖定畫面上，以正在唱的那句歌詞作為標題，歌名和歌手顯示在它下面。";
 "AMLL TTML DB Address" = "AMLL TTML DB 位址";
 "Official AMLL Service" = "AMLL 官方服務";
 "Custom Mirror" = "自訂鏡像";
@@ -3553,6 +3568,15 @@
 "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing." = "請在同一首歌曲播放期間選擇小於 1 MB 的 UTF-8 TTML 檔案。";
 "Choose Lyrics…" = "選擇歌詞…";
 "Song title or artist" = "歌名或歌手";
+"Lyrics Source" = "歌詞來源";
+"Music Platforms" = "音樂平台";
+"Search TTML Lyrics" = "搜尋 TTML 歌詞";
+"Song title" = "歌曲名稱";
+"Search AMLL TTML DB by song title for word-synced lyrics. Automatic online lyrics stays as set in Music Settings." = "在 AMLL TTML DB 依歌名搜尋逐詞歌詞。音樂設定中的自動線上歌詞選項保持不變。";
+"Unable to Search TTML Lyrics" = "無法搜尋 TTML 歌詞";
+"Try searching again in a moment." = "請稍後重新搜尋。";
+"Unable to Download TTML Lyrics" = "無法下載 TTML 歌詞";
+"Try this entry again or choose another one." = "請重試此項目或選擇其他項目。";
 "The lyrics found for this song" = "為這首歌自動找到的歌詞";
 "Pick the entry that matches the song playing. It is kept for this song." = "選擇與正在播放的歌曲相符的項目，這首歌會一直使用它。";
 "No lyrics in this entry." = "這個項目沒有歌詞。";
@@ -3674,8 +3698,18 @@
 "Hide Records" = "隱藏唱片";
 "The turntable couldn't be loaded." = "無法載入唱機。";
 "Glass and Studio are for Pro members." = "「玻璃」和「錄音室」樣式僅限 Pro 會員使用。";
-
 "Add to Kugou Playlist" = "加入酷狗歌單";
 "Added to “%@”" = "已加入「%@」";
 "Unable to Add to Playlist: %@" = "無法加入歌單：%@";
 "Kugou’s default favorites playlist could not be found." = "找不到酷狗帳號的預設收藏歌單。";
+
+"Create the playlist “%@”?" = "建立歌單「%@」？";
+"Add songs to “%@”?" = "將歌曲加入「%@」？";
+"Checking your playlists…" = "正在查看歌單…";
+"Checked your playlists" = "查看了歌單";
+"Making a playlist…" = "正在建立歌單…";
+"Made a playlist" = "建立了歌單";
+"Making “%@”…" = "正在建立「%@」…";
+"Made “%@”" = "建立了「%@」";
+"Adding to the playlist…" = "正在加入歌單…";
+"Added to the playlist" = "加入了歌單";

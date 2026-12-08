@@ -634,7 +634,8 @@
 "Unable to save playback history: %@" = "再生履歴を保存できません：%@";
 "This history source is no longer in the current subscription. Restore that subscription to continue." = "現在の購読にこの配信元がありません。元の購読を復元してください。";
 "This favorite's source is no longer in the current subscription. Restore that subscription to open it." = "このお気に入りのソースは現在のサブスクリプションにありません。元のサブスクリプションを戻してから開いてください。";
-"The saved episode is no longer available from this source. Choose an episode again." = "保存したエピソードが見つかりません。もう一度選択してください。";
+"The saved episode %@ at %@ is no longer available from this source. Choose an episode again." = "このソースには記録に残っているエピソード「%@」（前回 %@ まで視聴）がありません。エピソードを選び直してください。";
+"The saved episode %@ is no longer available from this source. Choose an episode again." = "このソースには記録に残っているエピソード「%@」がありません。エピソードを選び直してください。";
 "Unable to resume playback: %@" = "続きから再生できません：%@";
 "The player could not restore the saved position. Try again." = "前回の再生位置を復元できませんでした。もう一度お試しください。";
 "Automatically match the current episode" = "現在のエピソードを自動検索";
@@ -2168,6 +2169,12 @@
 "Sunset" = "サンセット";
 "Songti" = "宋体";
 "Kaiti" = "楷書";
+"Custom Font" = "カスタムフォント";
+"Upload Font…" = "フォントをアップロード…";
+"Replace Font…" = "フォントを置き換える…";
+"Remove Custom Font" = "カスタムフォントを削除";
+"Font Options" = "フォントのオプション";
+"This font can’t be used. Choose a .ttf, .otf, .ttc or .otc file." = "このフォントは使用できません。.ttf、.otf、.ttc、.otc 形式のフォントファイルを選択してください。";
 "Search Chapters" = "章を検索";
 "Current Chapter" = "現在の章";
 "This source checks for a web browser, which Apple TV doesn't have. Read it on iPhone, iPad or Mac." = "この書籍ソースはブラウザによる確認を必要としますが、Apple TV にはブラウザがありません。iPhone、iPad、Mac でお読みください。";
@@ -2469,6 +2476,10 @@
 "Curl" = "めくり";
 "Tap to Turn Pages" = "タップでページをめくる";
 "Background Image" = "背景画像";
+"Custom Font" = "カスタムフォント";
+"Choose Font…" = "フォントを選択…";
+"Change Font…" = "フォントを変更…";
+"This font can't be used." = "このフォントは使用できません。";
 "Choose Image…" = "画像を選択…";
 "Change Image…" = "画像を変更…";
 "Image Opacity" = "画像の不透明度";
@@ -2589,6 +2600,7 @@
 "Show Video Tags" = "ビデオタグを表示";
 "Battery Percentage" = "バッテリー残量（%）";
 "Always Show" = "常に表示";
+"Transparent Background" = "背景を透明にする";
 "Show Time and Battery in Full Screen" = "フルスクリーンで時刻とバッテリーを表示";
 "Cache More" = "さらにキャッシュ";
 "Watched to %@" = "%@ まで視聴";
@@ -3399,6 +3411,7 @@
 "A source's row shows the picks on its home page. Its name opens the source." = "ソースの列には、そのソースのホームのおすすめが表示されます。名前を選ぶとソースが開きます。";
 "Add a Source's Row" = "ソースの列を追加";
 "Picks from this source" = "このソースのおすすめ";
+"Press Left or Right to adjust. Press Select to seek." = "左右ボタンで再生位置を調整し、選択ボタンで移動します。";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "列を長押しすると移動したり外したりできます。オフにした項目は「今すぐ観る」に表示されなくなるだけです。";
 "Drag a row, or use its arrows, to move it. A section you switch off only leaves Watch Now." = "列をドラッグするか矢印で移動できます。オフにした項目は「今すぐ観る」に表示されなくなるだけです。";
 "Tap Edit to drag rows into place. A section you switch off only leaves Watch Now." = "「編集」をタップして列をドラッグで並べ替えます。オフにした項目は「今すぐ観る」に表示されなくなるだけです。";
@@ -3538,6 +3551,8 @@
 // Word-timed lyrics import.
 "TTML Lyrics" = "TTML歌詞";
 "Online TTML Lyrics" = "オンラインTTML歌詞";
+"Lyrics in Now Playing" = "「再生中」に歌詞を表示";
+"Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it." = "CarPlay とロック画面で、歌っている行をタイトルとして表示し、その下に曲名とアーティストを表示します。";
 "AMLL TTML DB Address" = "AMLL TTML DBのアドレス";
 "Official AMLL Service" = "AMLL公式サービス";
 "Custom Mirror" = "カスタムミラー";
@@ -3553,6 +3568,15 @@
 "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing." = "同じ曲の再生中に、1 MB未満のUTF-8 TTMLファイルを選んでください。";
 "Choose Lyrics…" = "歌詞を選ぶ…";
 "Song title or artist" = "曲名またはアーティスト";
+"Lyrics Source" = "歌詞の提供元";
+"Music Platforms" = "音楽サービス";
+"Search TTML Lyrics" = "TTML歌詞を検索";
+"Song title" = "曲名";
+"Search AMLL TTML DB by song title for word-synced lyrics. Automatic online lyrics stays as set in Music Settings." = "曲名でAMLL TTML DBの単語ごとのタイミング付き歌詞を検索します。音楽設定のオンライン歌詞の自動取得設定は変わりません。";
+"Unable to Search TTML Lyrics" = "TTML歌詞を検索できません";
+"Try searching again in a moment." = "しばらくしてから検索し直してください。";
+"Unable to Download TTML Lyrics" = "TTML歌詞をダウンロードできません";
+"Try this entry again or choose another one." = "この項目を再試行するか、別の項目を選んでください。";
 "The lyrics found for this song" = "この曲に自動で見つかった歌詞";
 "Pick the entry that matches the song playing. It is kept for this song." = "再生中の曲に合うものを選んでください。この曲ではそれが使われ続けます。";
 "No lyrics in this entry." = "この項目には歌詞がありません。";
@@ -3674,8 +3698,18 @@
 "Hide Records" = "レコードを隠す";
 "The turntable couldn't be loaded." = "ターンテーブルを読み込めませんでした。";
 "Glass and Studio are for Pro members." = "「ガラス」と「スタジオ」は Pro メンバー専用です。";
-
 "Add to Kugou Playlist" = "KuGouのプレイリストに追加";
 "Added to “%@”" = "「%@」に追加しました";
 "Unable to Add to Playlist: %@" = "プレイリストに追加できませんでした：%@";
 "Kugou’s default favorites playlist could not be found." = "KuGouの既定のお気に入りプレイリストが見つかりません。";
+
+"Create the playlist “%@”?" = "プレイリスト「%@」を作成しますか？";
+"Add songs to “%@”?" = "「%@」に曲を追加しますか？";
+"Checking your playlists…" = "プレイリストを確認しています…";
+"Checked your playlists" = "プレイリストを確認しました";
+"Making a playlist…" = "プレイリストを作成しています…";
+"Made a playlist" = "プレイリストを作成しました";
+"Making “%@”…" = "「%@」を作成しています…";
+"Made “%@”" = "「%@」を作成しました";
+"Adding to the playlist…" = "プレイリストに追加しています…";
+"Added to the playlist" = "プレイリストに追加しました";

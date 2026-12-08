@@ -13,7 +13,12 @@ struct TraktAccountView: View {
 
     var body: some View {
         SettingsPage(title: L10n.text("Trakt"), symbol: "list.and.film", glassCards: true) {
-            if let tokens {
+            if !Trakt.isAvailable {
+                SettingsGroup {
+                    SettingsRow(symbol: "exclamationmark.triangle.fill", tint: Brand.amber, title: L10n.text("Not Available"),
+                                subtitle: L10n.text("This build has no Trakt key, so Trakt sign-in is unavailable.")) { EmptyView() }
+                }
+            } else if let tokens {
                 SettingsGroup(footer: TraktNote.signedIn) {
                     SettingsRow(symbol: "person.crop.circle.fill", tint: .red, title: tokens.username ?? L10n.text("Signed In"),
                                 subtitle: L10n.text("Signed in to Trakt")) {

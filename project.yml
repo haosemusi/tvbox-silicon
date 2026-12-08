@@ -16,8 +16,8 @@ settings:
     # a view there is safe, so keep the compile-time checks and drop the runtime trap.
     # https://developer.apple.com/forums/thread/802729
     OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-dynamic-actor-isolation
-    MARKETING_VERSION: '1.8.44'
-    CURRENT_PROJECT_VERSION: '83'
+    MARKETING_VERSION: '1.8.45'
+    CURRENT_PROJECT_VERSION: '84'
     # Use the bundle names from the checked-in Info.plists. Build scripts use the target names.
     GENERATE_INFOPLIST_FILE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO

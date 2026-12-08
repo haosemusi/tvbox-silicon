@@ -46,6 +46,8 @@ struct SitesView: View {
     #if !os(tvOS)
     /// The health the list or grid is narrowed to, from a count in the summary above it (#3892); nil shows every source.
     @State private var healthFilter: SourceHealth.Status?
+    /// How tall the health summary above the list is, and for which group (`KeepsScrollPosition`, #5440).
+    @State private var summary: KeepsScrollPosition.Lead?
     #endif
     @State private var choosingSearched = false
     @State private var arranging = false
@@ -172,6 +174,11 @@ struct SitesView: View {
                     .transaction(value: query) { $0.animation = nil }
                 }
                 #if !os(tvOS)
+                // Where the page was scrolled to stays put when the health summary above the list changes height:
+                // opening the first source of a group that answers gave the summary its bar and counts while the page
+                // was away, and the list came back that much lower than it was left (#5440). The group change below
+                // still takes a new group to its top.
+                .modifier(KeepsScrollPosition(lead: summary))
                 // Another group starts at its top (#2920). Kept where the last one was scrolled to, a short group
                 // drew nothing: the lazy stack stayed pages tall and the scroll view still far down it, below its
                 // few sources. Removing the subscription being shown did the same, falling back to the first group.
@@ -363,6 +370,7 @@ struct SitesView: View {
             let filtering = pick == nil && query.isEmpty
             if filtering {
                 SourceHealthSummary(sites: group.sites, filter: $healthFilter, wide: !listed)
+                    .onGeometryChange(for: KeepsScrollPosition.Lead.self) { [id = group.id] in .init(id: id, height: $0.size.height) } action: { summary = $0 }
             }
             let shown = filtering ? group.sites.filter { healthFilter == nil || store.health(of: $0) == healthFilter } : group.sites
             if listed {
@@ -455,10 +463,10 @@ struct SitesView: View {
             }
             return AnyView(Group {
                 if let index, index > 0 {
-                    Button(L10n.text("Move Left")) { store.moveSourceGroup(id, onto: subscriptions[index - 1], includeHidden: false) }
+                    Button(L10n.text("Move Left")) { store.moveSourceGroup(id, by: -1, includeHidden: false) }
                 }
                 if let index, index < subscriptions.count - 1 {
-                    Button(L10n.text("Move Right")) { store.moveSourceGroup(id, onto: subscriptions[index + 1], includeHidden: false) }
+                    Button(L10n.text("Move Right")) { store.moveSourceGroup(id, by: 1, includeHidden: false) }
                 }
             })
         })
@@ -2350,6 +2358,7 @@ struct SiteView: View {
                                     }
                             }
                         }
+                        .levelsPosterTitles()
                         .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
                         .opacity(browser.busy && !browser.videos.isEmpty ? 0.55 : 1).animation(.smooth, value: browser.busy)
                         if !browser.videos.isEmpty && (site.isTelegram || browser.hasMore || browser.loadingMore || browser.moreError != nil) {
@@ -3915,9 +3924,10 @@ struct VideoDetailView: View {
             // drop the match and let the next one try, while another match is left. A config-center entry
             // keeps its page instead — it has no episodes by design, and dropping it would hide its settings.
             if value.episodes.isEmpty, ConfigCenter.page(of: value, site: client.site) == nil { onDetailFailed?() }
-            // Start on the line watched last (#362), else on one that can play: not one from a drive the viewer has no
+            // Start on the line watched last (#362), else on the season the title names when the lines are
+            // seasons (#5329), else on one that can play: not one from a drive the viewer has no
             // way to sign in to.
-            if selectedFlag == nil { selectedFlag = watchedFlag ?? CloudDrive.preferredFlag(flags) }
+            if selectedFlag == nil { selectedFlag = watchedFlag ?? seasonFlag ?? CloudDrive.preferredFlag(flags) }
             #if os(tvOS)
             Task { try? await Task.sleep(for: .milliseconds(100)); playFocused = true }
             #endif
@@ -4068,15 +4078,15 @@ struct VideoDetailView: View {
         tmdb.details?.facts ?? ""
     }
     private var ratingValues: [RatingValue] {
-        tmdb.details?.ratingValues(douban: nil).filter { $0.site != .douban } ?? []
+        tmdb.ratedDetails?.ratingValues(douban: nil).filter { $0.site != .douban } ?? []
     }
     private var doubanScoreLink: DoubanScoreLink? {
         let score = doubanRating
-        guard let value = RatingValue.douban(score, tmdb.details?.ratings) else { return nil }
+        guard let value = RatingValue.douban(score, tmdb.ratedDetails?.ratings) else { return nil }
         let subject: DoubanComments.Subject?
         if let sourceDouban, sourceDouban.score != nil {
             subject = DoubanComments.Subject(sourceDouban.id, mediaType: sourceDouban.mediaType)
-        } else if let mediaType = tmdb.details?.mediaType {
+        } else if let mediaType = tmdb.ratedDetails?.mediaType {
             subject = DoubanComments.Subject(score?.subjectID, mediaType: mediaType)
         } else {
             subject = nil
@@ -4117,7 +4127,7 @@ struct VideoDetailView: View {
     }
     /// TMDB's backdrop banner once its picture is in, the source's cover and title until then.
     @ViewBuilder private var tmdbHero: some View {
-        if let details = tmdb.details, let backdrop = details.backdrop, backdrop == loadedBackdrop {
+        if let details = tmdb.ratedDetails, let backdrop = details.backdrop, backdrop == loadedBackdrop {
             let banner = TMDBBanner(details: details, backdrop: backdrop, unmatched: tmdb.answer?.unmatched ?? "",
                                     source: sourceName, douban: doubanScoreLink, fetchesDouban: false) { playControl }
             banner.frame(height: bannerHeight).transition(.opacity)
@@ -4791,9 +4801,12 @@ struct VideoDetailView: View {
         store.playbackHistory.entries.first { watchScopes.contains($0.context.id) }
     }
     /// Where an episode stopped last time, when it is the one watched last, on its line or another (#1300); any other
-    /// starts at 0.
+    /// starts at 0. After switching sources the new page's own history is empty, so the same episode watched partway
+    /// on the source before goes on from there (#5388).
     private func resumePosition(for episode: Episode) -> Double? {
-        watchHistory?.resumePosition(for: episode, among: currentVideo().episodes)
+        if let same = watchHistory?.resumePosition(for: episode, among: currentVideo().episodes) { return same }
+        let video = currentVideo()
+        return store.playbackHistory.crossSourcePosition(for: episode, among: video.episodes, title: video.name, year: video.year)
     }
     /// The line of the episode playing, else of the one watched last, while the details still have it: the page opens
     /// on that line so the episode shows in its list, not on the first line (#362).
@@ -4805,6 +4818,13 @@ struct VideoDetailView: View {
         let context = watchHistory?.context
         #endif
         return context?.episode(in: episodes)?.flag
+    }
+    /// The line naming the season this title names, when the lines are seasons (第1季…第4季 under a
+    /// 第四季 title): the page opens on that season's episodes, not the first season's (#5329).
+    /// Lines that name no season (4K线) never match, so ordinary lines are unchanged.
+    private var seasonFlag: String? {
+        guard let season = SeasonTitles.parse(video.name).season else { return nil }
+        return flags.first { SeasonTitles.parse($0).season == season }
     }
 
     #if os(iOS)
@@ -6180,8 +6200,10 @@ struct EpisodeRow: View {
                 .frame(width: Self.metrics.icon + 6)
                 // The name first, then the badges, then the gap: the badges give way from the end rather than squeeze
                 // the name ("Episo / de 2"), and the spacer does not take half of what is left from them.
+                // One line, truncated in the middle: which episode it is sits at the end of a file name
+                // (第3期上, E05), where two lines of tail truncation cut it off (#5283).
                 Text(parts.title).font(.system(size: Self.metrics.text, weight: loading || current ? .semibold : .medium))
-                    .lineLimit(2).multilineTextAlignment(.leading).layoutPriority(2)
+                    .lineLimit(1).truncationMode(.middle).multilineTextAlignment(.leading).layoutPriority(2)
                 // No minimum of its own: the row's spacing already parts the name from the rest, and the 8 points it held
                 // were what a 4K badge lacked in Apple TV's five-column grid.
                 Spacer(minLength: 0)

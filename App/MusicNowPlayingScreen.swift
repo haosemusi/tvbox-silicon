@@ -348,7 +348,7 @@ struct MusicNowPlayingScreen: View {
             if music.offersRepeat { MusicRepeatPicker(music: music) }
             // The look of this screen; also in Music Settings.
             Picker(selection: $skin) {
-                ForEach(MusicPlayerSkin.offered) { Text($0.name).tag($0) }
+                MusicPlayerStyleChoices()
             } label: {
                 Label(L10n.text("Player Style"), systemImage: "paintpalette")
             }
@@ -727,7 +727,7 @@ private struct PresentationLanded: UIViewControllerRepresentable {
         var landed: @MainActor () -> Void
         private var link: CADisplayLink?
         private weak var shape: CALayer?
-        private var searches = 0
+        private var searchDeadline: CFTimeInterval = 0
         private var fallback: Task<Void, Never>?
 
         init(landed: @escaping @MainActor () -> Void) {
@@ -752,7 +752,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
                 let link = CADisplayLink(target: self, selector: #selector(follow))
                 link.add(to: .main, forMode: .common)
                 self.link = link
+                searchDeadline = 0
             }
+            fallback?.cancel()
             fallback = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
@@ -774,9 +776,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
             guard let window = view.window else { return }
             let full = window.layer.bounds.size
             if shape == nil {
-                // Looked for over the first few frames only, as the zoom gets going; not found, UIKit's end decides.
-                guard searches < 8 else { return }
-                searches += 1
+                // Looked for briefly as the zoom gets going; not found, UIKit's end decides.
+                if searchDeadline == 0 { searchDeadline = CACurrentMediaTime() + 0.35 }
+                guard CACurrentMediaTime() < searchDeadline else { return }
                 shape = Self.growing(in: window.layer, to: full)
             }
             guard let drawn = shape?.presentation()?.bounds.size else { return }
@@ -787,7 +789,9 @@ private struct PresentationLanded: UIViewControllerRepresentable {
 
         /// The layer whose size is being animated, now at least a third of the window but not yet all of it.
         private static func growing(in layer: CALayer, to full: CGSize) -> CALayer? {
-            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") }),
+            // The zoom animates a "match-bounds" key, and that layer's own bounds stay zero while it runs (iOS 27
+            // simulator): match the key's end, and don't ask for the model size to be full screen.
+            if let keys = layer.animationKeys(), keys.contains(where: { $0.hasSuffix("bounds") || $0.hasPrefix("bounds.size") }),
                let size = layer.presentation()?.bounds.size,
                size.width > full.width / 3, size.height > full.height / 3,
                size.width < full.width - 1.5 || size.height < full.height - 1.5 {

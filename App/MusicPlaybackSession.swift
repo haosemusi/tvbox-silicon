@@ -90,6 +90,12 @@ typealias MusicTrack = TVCore.MusicTrack
     /// The songs after this one play in random order; turning it off puts the queue back as it came.
     private(set) var shuffled = false
     private var unshuffled: [MusicTrack]?
+    /// Shuffle as a mode, like Repeat (#5180): remembered across launches, and a new list of songs starts shuffled.
+    /// Set by turning shuffle on or off while songs play. What a source sends (an audiobook's chapters, a podcast's
+    /// episodes) always starts in its own order, and turning shuffle on there doesn't shuffle the next album.
+    private var shuffleMode = UserDefaults.standard.bool(forKey: "musicShuffle") {
+        didSet { UserDefaults.standard.set(shuffleMode, forKey: "musicShuffle") }
+    }
     /// The player's own volume, under the system's; remembered across launches.
     var volume: Double = UserDefaults.standard.object(forKey: "musicVolume") == nil ? 1 : UserDefaults.standard.double(forKey: "musicVolume") {
         didSet { cancelSleepFade(); player.volume = Float(volume); UserDefaults.standard.set(volume, forKey: "musicVolume") }
@@ -306,6 +312,18 @@ typealias MusicTrack = TVCore.MusicTrack
         _ = lyricBoundaryRevision
         return lyrics?.index(at: lyricsTime)
     }
+    /// Every voice singing at this instant, refreshed at exact starts/ends as well as after seeks.
+    var currentLyricIndices: Set<Int> {
+        _ = position
+        _ = lyricBoundaryRevision
+        guard let lyrics else { return [] }
+        let time = lyricsTime, singing = lyrics.activeIndices(at: time)
+        // Between two lines the one sung last stays lit until the next starts, as an LRC line does, so the lyrics
+        // don't all fade in a gap.
+        if singing.isEmpty, lyrics.synced, let last = lyrics.index(at: time) { return [last] }
+        return singing
+    }
+
     /// Read by the active lyric's display frames, independently of the quarter-second progress observer.
     var lyricsTime: Double { (seekingTo ?? (player.currentItem == nil ? position : currentSeconds)) + lyricsOffset }
     /// The lyrics the listener picked for this song instead of the ones found by themselves (#3995).
@@ -361,16 +379,22 @@ typealias MusicTrack = TVCore.MusicTrack
     /// Shows `candidate`'s lyrics for this song from now on (#3995). False, and nothing changes, when that entry has no
     /// lyrics or its catalog doesn't answer.
     func useLyrics(_ candidate: MusicLyricsCandidate) async -> Bool {
-        guard let songID = track?.id else { return false }
+        guard !Task.isCancelled, let songID = track?.id else { return false }
         lyricsChoiceRevision += 1
         let revision = lyricsChoiceRevision
         guard let found = await MusicLyricsSearch().lyrics(for: candidate) else {
             if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
             return false
         }
-        guard lyricsChoiceRevision == revision, track?.id == songID else { return false }
+        guard !Task.isCancelled, lyricsChoiceRevision == revision, track?.id == songID else {
+            if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
+            return false
+        }
         let shown = await inAppScript(found, songID: songID)
-        guard lyricsChoiceRevision == revision, track?.id == songID else { return false }
+        guard !Task.isCancelled, lyricsChoiceRevision == revision, track?.id == songID else {
+            if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
+            return false
+        }
         lyricsPreferences.setChoice(candidate, for: songID)
         lyricsChoice = candidate
         lyricsTask?.cancel()
@@ -401,7 +425,7 @@ typealias MusicTrack = TVCore.MusicTrack
 
     /// Associates an imported file with the song that was playing when the file picker opened.
     func importLyrics(_ text: String, name: String, for songID: String) async -> Bool {
-        guard track?.id == songID else { return false }
+        guard !Task.isCancelled, track?.id == songID else { return false }
         lyricsChoiceRevision += 1
         let revision = lyricsChoiceRevision
         guard var found = await Task.detached(priority: .userInitiated, operation: {
@@ -410,10 +434,16 @@ typealias MusicTrack = TVCore.MusicTrack
             if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
             return false
         }
-        guard lyricsChoiceRevision == revision, track?.id == songID else { return false }
+        guard !Task.isCancelled, lyricsChoiceRevision == revision, track?.id == songID else {
+            if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
+            return false
+        }
         found.sourceName = name
         let shown = await inAppScript(found, songID: songID)
-        guard lyricsChoiceRevision == revision, track?.id == songID else { return false }
+        guard !Task.isCancelled, lyricsChoiceRevision == revision, track?.id == songID else {
+            if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
+            return false
+        }
         guard lyricsPreferences.setImportedLyrics(found, for: songID) else {
             if lyricsChoiceRevision == revision, track?.id == songID { reloadAutomaticLyrics() }
             return false
@@ -444,12 +474,24 @@ typealias MusicTrack = TVCore.MusicTrack
     /// Plays one song on its own.
     func play(_ track: MusicTrack) { play(MusicQueue(tracks: [track])) }
 
-    /// Plays a queue from its current song, at `position` when continuing.
-    func play(_ queue: MusicQueue, at position: Double? = nil, stream: Channel? = nil, showsPlayer: Bool = true) {
+    /// Plays a queue from its current song, at `position` when continuing; shuffled when shuffle is on for songs,
+    /// unless `keepingOrder` (a saved queue played again as it was), and shows the player unless `showsPlayer` is off.
+    func play(_ queue: MusicQueue, at position: Double? = nil, stream: Channel? = nil,
+              showsPlayer: Bool = true, keepingOrder: Bool = false) {
         guard let current = queue.current else { return }
         givenStream = stream.map { (current.id, $0) }
-        self.queue = queue
-        shuffled = false; unshuffled = nil
+        if shuffleMode, !keepingOrder, current.source == nil, queue.tracks.count > 1 {
+            // The chosen song first, then every other song of the list in random order, those before it too: a song
+            // picked from the middle of an album doesn't leave the ones above it out. Shuffle off puts the list back (#5180).
+            unshuffled = queue.tracks
+            var others = queue.tracks
+            others.remove(at: queue.index)
+            self.queue = MusicQueue(tracks: [current] + others.shuffled(), start: 0, source: queue.source, collection: queue.collection)
+            shuffled = true
+        } else {
+            self.queue = queue
+            shuffled = false; unshuffled = nil
+        }
         consecutiveFailures = 0
         loadCurrent(at: position)
         #if os(tvOS)
@@ -498,7 +540,7 @@ typealias MusicTrack = TVCore.MusicTrack
             return
         }
         guard let point = library.resumePoint else { return }
-        play(point.queue, at: point.position)
+        play(point.queue, at: point.position, keepingOrder: true)
         // `play` clears the shuffle flag, so put back what the point saved (#1728):
         // without this the queue stays shuffled but the App and CarPlay show it off.
         shuffled = point.shuffled; unshuffled = point.unshuffled
@@ -538,6 +580,8 @@ typealias MusicTrack = TVCore.MusicTrack
             self.queue = MusicQueue(tracks: Array(queue.tracks[...queue.index]) + upcoming, start: queue.index, source: queue.source, collection: queue.collection)
         }
         shuffled.toggle()
+        // Turned on or off while songs play, it's how the next list starts too (#5180).
+        if current.source == nil { shuffleMode = shuffled }
     }
 
     /// Plays `tracks` after this song; with nothing playing, plays them now.

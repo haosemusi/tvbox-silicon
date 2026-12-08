@@ -70,6 +70,7 @@ struct MobilePlayerView: View {
     @StoredSetting(BatteryPercentage.key) private var batteryPercentage = false
     /// The time and battery kept on the picture while the controls are hidden (#3061, #2089).
     @StoredSetting(PlayerStatusBadge.alwaysKey) private var alwaysShowsStatus = false
+    @StoredSetting(PlayerStatusBadge.transparentKey) private var transparentStatus = false
     @StoredSetting(SkipInterval.key) private var skipInterval = SkipInterval.standard
     /// The speed picked for this title (#3813), which the session can change as an episode begins.
     private var speed: Float { session.chosenSpeed }
@@ -362,6 +363,7 @@ struct MobilePlayerView: View {
                     .accessibilityIdentifier("player.liveTitle")
                 Spacer(minLength: 0)
                 if showsStatus && chromeVisible && !locked { PlayerStatusBadge(grouped: false) }
+                liveFavoriteButton
             }
             if chromeVisible && !locked && showsTransport && !scrubbingBar { infoRow }
         }
@@ -1217,7 +1219,7 @@ struct MobilePlayerView: View {
                     .accessibilityLabel(L10n.text("Back"))
                     .accessibilityIdentifier("player.close")
                 Spacer(minLength: 0)
-                HStack(spacing: 0) { toolbar; optionsMenu }.chromeGroup()
+                HStack(spacing: 0) { toolbar(); optionsMenu }.chromeGroup()
             }
             .simultaneousGesture(TapGesture().onEnded { keepChrome() })
         } else if pinnedAtTop {
@@ -1232,11 +1234,11 @@ struct MobilePlayerView: View {
             HStack(spacing: 8) {
                 screenBackButton
                 Spacer(minLength: 0)
-                HStack(spacing: 0) { toolbar; optionsMenu }.chromeGroup().fixedSize()
+                HStack(spacing: 0) { toolbar(showsLiveFavorite: false); optionsMenu }.chromeGroup().fixedSize()
             }
             HStack(alignment: .top, spacing: 8) {
                 screenBackButton
-                FlowLayout(spacing: 0) { toolbar; optionsMenu }
+                FlowLayout(spacing: 0) { toolbar(showsLiveFavorite: false); optionsMenu }
             }
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
@@ -1253,7 +1255,7 @@ struct MobilePlayerView: View {
     }
 
     private var screenTopRow: some View {
-        PlayerTopBar {
+        PlayerTopBar(fitsButtons: upright) {
             screenBackButton
             // An iPhone held upright has the time and battery at the end of the title's row, where the status bar was:
             // in the buttons' capsule they'd push Back down beside the title.
@@ -1262,14 +1264,33 @@ struct MobilePlayerView: View {
                 if titleStatus { Spacer(minLength: 0); PlayerStatusBadge(grouped: false) }
             }
             .shadow(color: .black.opacity(0.6), radius: 4)
-            HStack(spacing: 0) {
-                if statusBadge { PlayerStatusBadge() }
-                toolbar; optionsMenu
+            // Upright, the Picture Size and Picture Aspect Ratio shortcuts (#5305) show while the buttons still fit beside
+            // Back: with both, the capsule was wider than the row on most iPhones, so Back dropped to the title's row, and
+            // with a live room's buttons it ran off the screen. Short of room the ratio goes first, then the size; both
+            // stay in Options. `PlayerTopBar` offers that room, and `ViewThatFits` takes the first set it holds.
+            Group {
+                if upright {
+                    ViewThatFits(in: .horizontal) {
+                        screenButtons(.both)
+                        screenButtons(.size)
+                        screenButtons(.none)
+                    }
+                } else {
+                    screenButtons(.both)
+                }
             }
-            .chromeGroup()
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
+    }
+
+    /// The full-screen buttons in their capsule, with these picture shortcuts among them.
+    private func screenButtons(_ shortcuts: PictureShortcuts) -> some View {
+        HStack(spacing: 0) {
+            if statusBadge { PlayerStatusBadge() }
+            toolbar(shortcuts); optionsMenu
+        }
+        .chromeGroup()
     }
 
     /// The time and battery at the start of the full-screen buttons (#996): on iPad, and on an iPhone held sideways.
@@ -1293,8 +1314,11 @@ struct MobilePlayerView: View {
         .padding(.bottom, 2)
     }
 
-    /// The buttons share one glass capsule with the options menu (`chromeGroup`), so none has glass of its own.
-    @ViewBuilder private var toolbar: some View {
+    /// The one-tap Picture Size button and the Picture Aspect Ratio menu among the full-screen buttons.
+    private enum PictureShortcuts { case none, size, both }
+
+    /// The favorite button beside the live room's title, and in the player's toolbar where the title is not below it.
+    @ViewBuilder private var liveFavoriteButton: some View {
         if LiveCatalog.isRoomAddress(channel.url) {
             let favorite = store.isFavorite(channel)
             Button { store.toggleFavorite(channel); poke() } label: {
@@ -1306,106 +1330,124 @@ struct MobilePlayerView: View {
             .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
             .accessibilityIdentifier("player.liveFavorite")
         }
-        // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay. Hiding the AirPlay button
-        // (#3358) leaves that menu: it is how a video reaches those devices.
-        if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
-            if showsAirPlayButton {
-                AirPlayButton()
-                    .frame(width: 44, height: 44)
-                    .contentShape(Circle())
+    }
+
+    /// The buttons share one glass capsule with the options menu (`chromeGroup`), so none has glass of its own.
+    ///
+    /// Boxed, with its larger groups boxed inside: as one type, the row's buttons made a generic type deep enough that a
+    /// Debug build on an iPhone ran out of its 1 MB main-thread stack building it, and playing anything crashed.
+    private func toolbar(_ shortcuts: PictureShortcuts = .both, showsLiveFavorite: Bool = true) -> AnyView {
+        AnyView(HStack(spacing: 0) {
+            if showsLiveFavorite { liveFavoriteButton }
+            // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay. Hiding the AirPlay button
+            // (#3358) leaves that menu: it is how a video reaches those devices.
+            if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
+                if showsAirPlayButton {
+                    AirPlayButton()
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+            } else {
+                PlayOnButton(channel: channel, session: session, browser: tvBrowser) { receiver in
+                    session.player.pause()
+                    playingOn = receiver
+                }
             }
-        } else {
-            PlayOnButton(channel: channel, session: session, browser: tvBrowser) { receiver in
-                session.player.pause()
-                playingOn = receiver
-            }
-        }
-        // A live room the stream dropped out of keeps playing silence or a frozen frame until a failure is
-        // reported; one button asks its platform for a fresh address right now, the way the automatic retry
-        // does (`refreshLive`). Only a live room: a video's refresh is its timeline's scrub or Retry.
-        if session.isLive {
-            Button {
-                session.refreshLive()
-            } label: {
-                Image(systemName: "arrow.clockwise").font(.playerGlyph).frame(width: 24, height: 24)
-            }
-            .chromeButton()
-            .disabled(session.loading)
-            .accessibilityLabel(L10n.text("Refresh"))
-            .accessibilityIdentifier("player.liveRefresh")
-        }
-        if pip.supported && allowsPictureInPicture {
-            Button { pip.toggle() } label: {
-                Image(systemName: pip.active ? "pip.exit" : "pip.enter").font(.playerGlyph).frame(width: 24, height: 24)
-            }
-            .chromeButton()
-            .disabled(!pip.possible && !pip.active)
-            .accessibilityLabel(L10n.text("Picture in Picture"))
-            .accessibilityIdentifier("player.pip")
-        }
-        // Keep the shortcuts on wide full-screen players. Both menus are also available in Options.
-        if !inline && !upright {
-            if showsPictureSizeButton {
-                Button { videoFill = videoFill.nextSize } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.playerGlyph).frame(width: 24, height: 24)
+            // A live room the stream dropped out of keeps playing silence or a frozen frame until a failure is
+            // reported; one button asks its platform for a fresh address right now, the way the automatic retry
+            // does (`refreshLive`). Only a live room: a video's refresh is its timeline's scrub or Retry.
+            if session.isLive {
+                Button {
+                    session.refreshLive()
+                } label: {
+                    Image(systemName: "arrow.clockwise").font(.playerGlyph).frame(width: 24, height: 24)
                 }
                 .chromeButton()
-                .accessibilityLabel(L10n.text("Picture Size"))
-                .accessibilityValue(videoFill.title)
-                .accessibilityIdentifier("player.videoFillButton")
+                .disabled(session.loading)
+                .accessibilityLabel(L10n.text("Refresh"))
+                .accessibilityIdentifier("player.liveRefresh")
             }
-            Menu {
-                pictureAspectPicker
-            } label: {
-                Image(systemName: "aspectratio").font(.playerGlyph).frame(width: 24, height: 24)
-            }
-            .menuOrder(.fixed)
-            .chromeButton()
-            .accessibilityLabel(L10n.text("Picture Aspect Ratio"))
-            .accessibilityValue(pictureAspect.title)
-            .accessibilityIdentifier("player.pictureAspectButton")
-        }
-        if showsDanmakuButton {
-            Menu {
-                Group {
-                    Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), systemImage: "text.bubble") }
-                    Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), systemImage: "slider.horizontal.3") }
-                    Picker(selection: $danmakuArea) {
-                        ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
-                    } label: { Label(L10n.text("Danmaku Area"), systemImage: "rectangle.tophalf.inset.filled") }
-                    .pickerStyle(.menu)
-                    DanmakuStyleSnapshotPickers(fontSize: frozenStyleFontSize, opacity: frozenStyleOpacity)
-                    PlayerDanmakuListButton(session: session, frozenEmpty: menuFreeze?.danmakuEmpty) { showsDanmakuList = true }
+            // Keep the shortcuts on full-screen players, upright included: a portrait short left in Fill is
+            // cropped, and the one-tap switch back to Fit was only reachable after turning the phone sideways.
+            // Both menus stay available in Options too. Upright they give way when the row is full (`screenTopRow`).
+            if !inline, shortcuts != .none { AnyView(Group {
+                if showsPictureSizeButton {
+                    Button { videoFill = videoFill.nextSize } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.playerGlyph).frame(width: 24, height: 24)
+                    }
+                    .chromeButton()
+                    .accessibilityLabel(L10n.text("Picture Size"))
+                    .accessibilityValue(videoFill.title)
+                    .accessibilityIdentifier("player.videoFillButton")
                 }
-                .onAppear { freezeMenus() }
-                .onDisappear { menuFreeze = nil }
-            } label: {
-                // A wide, tall mark: a size down it sits level with AirPlay and the options beside it.
-                // A text bubble, filled while comments show: the state at a glance. Subtitles' captions bubble sits beside it.
-                Image(systemName: showsDanmaku ? "text.bubble.fill" : "text.bubble").font(.playerGlyph).frame(width: 24, height: 24)
-            }
-            .chromeButton()
-            .accessibilityLabel(L10n.text("Danmaku"))
-            .accessibilityIdentifier("player.danmakuMenu")
-            .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
-        }
-        if showsSubtitlesButton { subtitlesButton }
-        if canRotate && !rotatesLivePicture { rotationButton }
-        // A live room's qualities are stream addresses fetched on the spot (#679), and a stalled one asks for
-        // them often — a menu dug out of the options each time wears thin (#3269). One button beside the rest,
-        // the way a TV player already has one (`PlayerView`). A video's qualities stay in the options menu,
-        // where they change once and stay.
-        if session.isLive, session.qualities.count > 1 {
-            Menu {
-                QualityPicker(session: session)
-            } label: {
-                Image(systemName: "sparkles.tv").font(.playerGlyph).frame(width: 24, height: 24)
-            }
-            .chromeButton()
-            .accessibilityLabel(L10n.text("Quality"))
-            .accessibilityIdentifier("player.qualityMenu")
-            .simultaneousGesture(TapGesture().onEnded { keepChrome() })
-        }
+                if shortcuts == .both {
+                    Menu {
+                        pictureAspectPicker
+                    } label: {
+                        Image(systemName: "aspectratio").font(.playerGlyph).frame(width: 24, height: 24)
+                    }
+                    .menuOrder(.fixed)
+                    .chromeButton()
+                    .accessibilityLabel(L10n.text("Picture Aspect Ratio"))
+                    .accessibilityValue(pictureAspect.title)
+                    .accessibilityIdentifier("player.pictureAspectButton")
+                }
+            }) }
+            if showsDanmakuButton { AnyView(Group {
+                Menu {
+                    Group {
+                        Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), systemImage: "text.bubble") }
+                        Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), systemImage: "slider.horizontal.3") }
+                        Picker(selection: $danmakuArea) {
+                            ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
+                        } label: { Label(L10n.text("Danmaku Area"), systemImage: "rectangle.tophalf.inset.filled") }
+                        .pickerStyle(.menu)
+                        DanmakuStyleSnapshotPickers(fontSize: frozenStyleFontSize, opacity: frozenStyleOpacity)
+                        PlayerDanmakuListButton(session: session, frozenEmpty: menuFreeze?.danmakuEmpty) { showsDanmakuList = true }
+                    }
+                    .onAppear { freezeMenus() }
+                    .onDisappear { menuFreeze = nil }
+                } label: {
+                    // A wide, tall mark: a size down it sits level with AirPlay and the options beside it.
+                    // A text bubble, filled while comments show: the state at a glance. Subtitles' captions bubble sits beside it.
+                    Image(systemName: showsDanmaku ? "text.bubble.fill" : "text.bubble").font(.playerGlyph).frame(width: 24, height: 24)
+                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text("Danmaku"))
+                .accessibilityIdentifier("player.danmakuMenu")
+                .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
+            }) }
+            if showsSubtitlesButton { subtitlesButton }
+            // Turns the picture even with Portrait Orientation Lock on, the way the system's own rotation can't.
+            // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
+            if !inline, showsRotateButton, PlayerOrientation.available, horizontalSizeClass == .compact || verticalSizeClass == .compact { AnyView(Group {
+                let landscape = verticalSizeClass == .compact
+                Button {
+                    decidedCacheOrientation = true
+                    PlayerOrientation.set(landscape: !landscape)
+                } label: {
+                    Image(systemName: landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate").font(.playerGlyph).frame(width: 24, height: 24)
+                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text(landscape ? "Rotate to Portrait" : "Rotate to Landscape"))
+                .accessibilityIdentifier("player.rotate")
+            }) }
+            // A live room's qualities are stream addresses fetched on the spot (#679), and a stalled one asks for
+            // them often — a menu dug out of the options each time wears thin (#3269). One button beside the rest,
+            // the way a TV player already has one (`PlayerView`). A video's qualities stay in the options menu,
+            // where they change once and stay.
+            if session.isLive, menuFreeze?.qualities ?? (session.qualities.count > 1) { AnyView(Group {
+                Menu {
+                    QualityPicker(session: session)
+                } label: {
+                    Image(systemName: "sparkles.tv").font(.playerGlyph).frame(width: 24, height: 24)
+                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text("Quality"))
+                .accessibilityIdentifier("player.qualityMenu")
+                .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
+            }) }
+        })
     }
 
     // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
@@ -1538,6 +1580,7 @@ struct MobilePlayerView: View {
                     Toggle(isOn: $showsStatus) { Label(L10n.text("Show Time and Battery"), systemImage: "battery.75percent") }
                     if showsStatus { Toggle(isOn: $batteryPercentage) { Label(L10n.text("Battery Percentage"), systemImage: "percent") } }
                     if showsStatus { Toggle(isOn: $alwaysShowsStatus) { Label(L10n.text("Always Show"), systemImage: "pin") } }
+                    if showsStatus && alwaysShowsStatus { Toggle(isOn: $transparentStatus) { Label(L10n.text("Transparent Background"), systemImage: "circle.dashed") } }
                 }
             }
             .menuActionDismissBehavior(.disabled)
@@ -1600,8 +1643,12 @@ struct MobilePlayerView: View {
     }
     /// The speeds, under a line saying so when the video can't play as fast as some of them (`PlaybackSession.speedLimit`).
     @ViewBuilder private var speedPicker: some View {
+        // The speed playing first, then the rest in order: a menu opens at its top, and with fine control on the
+        // speed in use sat a dozen rows down, where it took a swipe to find (#5174).
+        let speeds = PlaybackSpeed.menuSpeeds()
+        let offered = speeds.contains(speed) ? [speed] + speeds.filter { $0 != speed } : speeds
         let picker = Picker(L10n.text("Playback Speed"), selection: Binding(get: { speed }, set: { session.setSpeed($0) })) {
-            ForEach(PlaybackSpeed.menuSpeeds(), id: \.self) { Text(Self.speedLabel($0)).tag($0) }
+            ForEach(offered, id: \.self) { Text(Self.speedLabel($0)).tag($0) }
         }
         .pickerStyle(.inline)
         // A line of its own: iOS leaves out the titles of a menu's sections.
@@ -1794,6 +1841,11 @@ struct MobilePlayerView: View {
                     previewLength: inline ? SlideScrubBar.compactPreview : 160) { stepButtons }
                 // Gone mid-drag (the next episode began): what made way for the frame comes back.
                 .onDisappear { scrubbingBar = false }
+        } else if let duration = session.replayProgressDuration {
+            HStack(alignment: .bottom) {
+                ReplayProgressBar(session: session, duration: duration, hold: hold)
+                stepButtons
+            }
         } else {
             HStack {
                 Spacer(minLength: 0)
@@ -2328,8 +2380,16 @@ private struct PlayerTopBar: SwiftUI.Layout {
     var spacing: CGFloat = 12
     var rowSpacing: CGFloat = 10
     var minimumTitle: CGFloat = 160
+    /// The buttons are a `ViewThatFits`: they are offered the room beside Back and answer with the widest set of
+    /// buttons it holds, instead of what all of them would take (an iPhone held upright, #5305).
+    var fitsButtons = false
 
     private enum Arrangement { case oneRow, titleBelow, buttonsAlone }
+
+    private func buttonsSize(_ subviews: LayoutSubviews, back: CGSize, width: CGFloat?) -> CGSize {
+        guard fitsButtons, let width else { return subviews[2].sizeThatFits(.unspecified) }
+        return subviews[2].sizeThatFits(ProposedViewSize(width: max(0, width - back.width - spacing), height: nil))
+    }
 
     private func arrangement(_ width: CGFloat, back: CGSize, buttons: CGSize) -> Arrangement {
         if back.width + spacing + minimumTitle + spacing + buttons.width <= width { return .oneRow }
@@ -2338,7 +2398,7 @@ private struct PlayerTopBar: SwiftUI.Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
         guard subviews.count == 3 else { return .zero }
-        let back = subviews[0].sizeThatFits(.unspecified), buttons = subviews[2].sizeThatFits(.unspecified)
+        let back = subviews[0].sizeThatFits(.unspecified), buttons = buttonsSize(subviews, back: back, width: proposal.width)
         let width = proposal.width ?? back.width + subviews[1].sizeThatFits(.unspecified).width + buttons.width + 2 * spacing
         func title(_ room: CGFloat) -> CGSize { subviews[1].sizeThatFits(ProposedViewSize(width: room, height: nil)) }
         switch arrangement(width, back: back, buttons: buttons) {
@@ -2354,10 +2414,11 @@ private struct PlayerTopBar: SwiftUI.Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) {
         guard subviews.count == 3 else { return }
-        let back = subviews[0].sizeThatFits(.unspecified), buttons = subviews[2].sizeThatFits(.unspecified)
+        let back = subviews[0].sizeThatFits(.unspecified), buttons = buttonsSize(subviews, back: back, width: bounds.width)
         /// Places a subview with its vertical centre at `middle`; the title gets `room` and truncates to it.
         func place(_ index: Int, x: CGFloat, middle: CGFloat, room: CGFloat? = nil) {
-            let size = room.map { subviews[index].sizeThatFits(ProposedViewSize(width: $0, height: nil)) } ?? subviews[index].sizeThatFits(.unspecified)
+            let size = index == 2 ? buttons
+                : room.map { subviews[index].sizeThatFits(ProposedViewSize(width: $0, height: nil)) } ?? subviews[index].sizeThatFits(.unspecified)
             subviews[index].place(at: CGPoint(x: x, y: middle - size.height / 2), proposal: ProposedViewSize(width: size.width, height: size.height))
         }
         switch arrangement(bounds.width, back: back, buttons: buttons) {
@@ -2662,6 +2723,8 @@ struct PlayerStatusBadge: View {
     static let key = "player.showsTimeAndBattery"
     /// Kept on the picture while the controls are hidden (`PlayerStatusCorner`, #3061, #2089); off unless chosen.
     static let alwaysKey = "player.timeAndBatteryAlways"
+    /// The corner readout without its tinted capsule (#5401); off unless chosen.
+    static let transparentKey = "player.timeAndBatteryTransparent"
     /// The Mac player's own switch, off unless chosen: the Mac had no readout before (#3327), and the menu bar has
     /// the time and battery outside full screen.
     static let macKey = "player.mac.showsTimeAndBattery"
@@ -2746,10 +2809,11 @@ private struct BatteryGauge: View {
 /// The time and battery kept over the picture while the controls are hidden, with Always Show on (#3061, #2089,
 /// #3327): small, on a light tint of its own so it reads over a bright picture.
 struct PlayerStatusCorner: View {
+    @StoredSetting(PlayerStatusBadge.transparentKey) private var transparent = false
     var body: some View {
         PlayerStatusBadge(grouped: false)
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(.black.opacity(0.3), in: Capsule())
+            .background(.black.opacity(transparent ? 0 : 0.3), in: Capsule())
             .shadow(color: .black.opacity(0.35), radius: 3)
             .foregroundStyle(.white)
             .environment(\.colorScheme, .dark)
@@ -3186,6 +3250,7 @@ private final class AVKitParts: @unchecked Sendable {
     @ObservationIgnored private var token: Any?
     /// The item's loaded ranges, which grow while it is paused too.
     @ObservationIgnored private var loading: NSKeyValueObservation?
+    @ObservationIgnored private var durationObservation: NSKeyValueObservation?
 
     func attach(_ player: AVPlayer) {
         detach()
@@ -3201,6 +3266,8 @@ private final class AVKitParts: @unchecked Sendable {
         if let token { player?.removeTimeObserver(token) }
         token = nil
         loading = nil
+        durationObservation = nil
+        item = nil
         dropReader()
         dropPreviewAsset()
     }
@@ -3405,14 +3472,21 @@ private final class AVKitParts: @unchecked Sendable {
             loading = item?.observe(\.loadedTimeRanges, options: [.new]) { [weak self] _, _ in
                 Task { @MainActor [weak self] in self?.measureLoaded() }
             }
+            durationObservation = item?.observe(\.duration, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.measureDuration() }
+            }
         }
         let seconds = time.seconds
         position = seconds.isFinite ? max(0, seconds) : 0
-        let length = player.currentItem?.duration.seconds ?? 0
+        measureDuration()
+        measureLoaded()
+    }
+
+    private func measureDuration() {
+        let length = player?.currentItem?.duration.seconds ?? 0
         let finite = length.isFinite ? max(0, length) : 0
         // Observation reports every assignment, even of the same value; the duration rarely changes.
         if finite != duration { duration = finite }
-        measureLoaded()
     }
 
     /// Changed by a second or more, so the bar isn't redrawn for every few packets.

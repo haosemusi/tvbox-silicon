@@ -10,15 +10,7 @@ struct DoubanScoreLink: View {
     var body: some View {
         if let subject {
             RouteLink { DoubanCommentsView(subject: subject) } label: {
-                HStack(spacing: 5) {
-                    RatingBadge(value: value, size: size)
-                    Image(systemName: "chevron.right").font(.system(size: size * 0.62, weight: .semibold))
-                }
-                #if !os(tvOS)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(.primary.opacity(0.09), in: Capsule())
-                .overlay { Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
-                #endif
+                RatingBadge(value: value, size: size).contentShape(Rectangle())
             }
             #if os(tvOS)
             .glassPill(lift: 1.04)
@@ -34,7 +26,8 @@ struct DoubanScoreLink: View {
     }
 }
 
-/// A single row of the detail page's ratings, with the Douban link first when available.
+/// The detail page's ratings, with the Douban link first when available. Badges wrap at the width they are given,
+/// so every score stays visible on a phone.
 struct DetailRatingRow: View {
     let douban: DoubanScoreLink?
     let values: [RatingValue]
@@ -42,21 +35,13 @@ struct DetailRatingRow: View {
 
     var body: some View {
         if douban != nil || !values.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                row
-                ScrollView(.horizontal) { row }.scrollIndicators(.hidden)
+            RatingFlowLayout(spacing: size * 0.62, lineSpacing: size * 0.5) {
+                if let douban {
+                    DoubanScoreLink(value: douban.value, subject: douban.subject, size: size)
+                }
+                ForEach(values) { RatingBadge(value: $0, size: size) }
             }
         }
-    }
-
-    private var row: some View {
-        HStack(spacing: size * 0.62) {
-            if let douban {
-                DoubanScoreLink(value: douban.value, subject: douban.subject, size: size)
-            }
-            RatingBadgeRow(values: values, size: size)
-        }
-        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

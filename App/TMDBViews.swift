@@ -225,11 +225,15 @@ struct CatalogRatings: View {
     private(set) var phase: Phase = .idle
     /// The latest step worth showing: "thinking" between steps keeps the one before.
     private(set) var step: TMDBMatch.Step = .starting
-    private(set) var details: TMDBMatch.Details? { didSet { refreshDouban() } }
+    private(set) var details: TMDBMatch.Details? { didSet { refreshDouban(); refreshRatings() } }
     /// Douban's score for the matched work.
     private(set) var douban: DoubanRating.Score?
     private var doubanFor: CatalogRatingTitle?
     @ObservationIgnored private var doubanTask: Task<Void, Never>?
+    /// Other sites' scores for the matched work: the details' own, else what the Worker keeps for the title.
+    private(set) var ratings: ExternalRatings?
+    @ObservationIgnored private var ratingsFor: String?
+    @ObservationIgnored private var ratingsTask: Task<Void, Never>?
     private(set) var answer: TMDBMatch.Answer?
     /// The viewer chose the work (or "none of these") for this video.
     private(set) var chosen = false
@@ -239,17 +243,84 @@ struct CatalogRatings: View {
     /// TMDB's facts line; the scores show as badges (`TMDBMatch.Details.ratingValues`).
     var facts: String { details?.facts ?? "" }
 
+    /// The details with the scores filled in from the Worker's kept ratings when TMDB's answer had none.
+    var ratedDetails: TMDBMatch.Details? {
+        guard var details else { return nil }
+        guard let ratings else { return details }
+        details.ratings = ratings
+        return details
+    }
+
     private func refreshDouban() {
         let tag = details.map(CatalogRatingTitle.init)
         guard tag != doubanFor else { return }
         doubanTask?.cancel()
-        doubanFor = tag; douban = nil
+        doubanFor = tag; douban = tag?.cachedDoubanScore()
         guard let tag else { return }
         doubanTask = Task { [weak self] in
             let score = await tag.doubanScore()
             if !Task.isCancelled, let self, self.doubanFor == tag {
-                withAnimation(.smooth(duration: 0.3)) { self.douban = score }
+                withAnimation(.smooth(duration: 0.3)) { self.douban = score ?? self.douban }
             }
+        }
+    }
+
+    /// Details from the Worker can come before Trakt's scores do (it waits 2.5 seconds and keeps the rest for later),
+    /// and older kept details have none at all. Ask the ratings endpoint for what it has, then show them.
+    private func refreshRatings() {
+        guard let details else {
+            ratingsTask?.cancel(); ratingsTask = nil
+            ratingsFor = nil
+            ratings = nil
+            return
+        }
+        let key = "\(details.mediaType.rawValue):\(details.id)"
+        let known = LibraryRatings.shared.ratings(details.mediaType, details.id)
+        let merged = Self.merged(known, details.ratings)
+        if merged != ratings { ratings = merged }
+        guard ratingsFor != key else { return }
+        ratingsTask?.cancel()
+        ratingsFor = key
+        guard details.ratings?.rottenTomatoes == nil else { return }
+        let title = LibraryRatings.Title(type: details.mediaType, id: details.id, name: details.name,
+                                         originalName: details.originalName, year: details.year)
+        ratingsTask = Task { [weak self] in
+            await LibraryRatings.shared.load([title], attempts: 2)
+            guard !Task.isCancelled else { return }
+            let kept = LibraryRatings.shared.ratings(details.mediaType, details.id)
+            guard let self, self.ratingsFor == key else { return }
+            let merged = Self.merged(kept, details.ratings)
+            if merged != self.ratings {
+                withAnimation(.smooth(duration: 0.3)) { self.ratings = merged }
+            }
+        }
+    }
+
+    /// What the details gave and what the ratings endpoint keeps, field by field: either may have asked Trakt first.
+    private static func merged(_ first: ExternalRatings?, _ second: ExternalRatings?) -> ExternalRatings? {
+        switch (first, second) {
+        case (nil, _): return second
+        case (_, nil): return first
+        case let (first?, second?):
+            var value = first
+            value.trakt = value.trakt ?? second.trakt
+            value.imdb = value.imdb ?? second.imdb
+            value.letterboxd = value.letterboxd ?? second.letterboxd
+            value.metascore = value.metascore ?? second.metascore
+            if let tomatoes = second.rottenTomatoes {
+                var kept = value.rottenTomatoes ?? tomatoes
+                if kept.critics == nil {
+                    kept.critics = tomatoes.critics
+                    kept.criticsState = tomatoes.criticsState
+                }
+                if kept.audience == nil {
+                    kept.audience = tomatoes.audience
+                    kept.audienceState = tomatoes.audienceState
+                }
+                value.rottenTomatoes = kept
+            }
+            value.douban = value.douban ?? second.douban
+            return value
         }
     }
 

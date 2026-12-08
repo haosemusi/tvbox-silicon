@@ -256,6 +256,7 @@ struct CloudFolderView: View {
                         }
                     }
                 }
+                .levelsPosterTitles()
             }
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
             .padding(.horizontal, Layout.gutter).padding(.vertical, 16)

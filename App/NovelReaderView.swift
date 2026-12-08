@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import TVCore
 #if os(iOS)
 import PhotosUI
@@ -572,6 +573,11 @@ struct NovelReaderView: View {
     #elseif os(macOS)
     @State private var picksBackground = false
     #endif
+    #if !os(tvOS)
+    @State private var picksFont = false
+    @State private var fontFailed = false
+    @State private var customFontActions = false
+    #endif
     @State private var backgroundFailed = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -742,6 +748,14 @@ struct NovelReaderView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { model.save(force: true) }
+            // Backgrounded mid-swipe, the gesture's onEnded never fires and the page stays
+            // half-turned on return (#3152): drop the drag. A turn already animating owns
+            // `drag` and finishes it, so it is left alone.
+            if phase != .active, !turning, drag != 0 {
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { drag = 0 }
+            }
         }
         .onDisappear { model.save(force: true) }
     }
@@ -1274,8 +1288,7 @@ struct NovelReaderView: View {
         .defaultFocus($controlFocus, "contents")
         #endif
         #if os(macOS)
-        .ignoresSafeArea(.container, edges: .top)
-        .background { ReaderHidesWindowButtons() }
+        .modifier(ReaderBarsInTitleBar())
         #endif
     }
 
@@ -1509,9 +1522,27 @@ struct NovelReaderView: View {
                 Spacer(minLength: 0)
             }
             #endif
+            // Chosen with no custom font on this device, the text is in the system font.
+            let chosen = store.font == .custom && !fonts.hasCustomFont ? NovelFontChoice.system : store.font
+            #if os(tvOS)
+            // Apple TV adds no font file, so Custom is offered only when one is there.
+            let offered = NovelFontChoice.allCases.filter { $0 != .custom || fonts.hasCustomFont }
+            #else
+            // One row for every font (#5081): the last tile adds a font from a .ttf, .otf or .ttc file, then is that
+            // font. Tapped again while chosen, or held, it offers Change Font… and Remove.
+            let offered = NovelFontChoice.allCases
+            #endif
             HStack(spacing: 8) {
-                ForEach(NovelFontChoice.allCases) { choice in
-                    Button { store.font = choice } label: {
+                ForEach(offered) { choice in
+                    Button {
+                        #if !os(tvOS)
+                        if choice == .custom {
+                            if !fonts.hasCustomFont { picksFont = true; return }
+                            if chosen == .custom { customFontActions = true; return }
+                        }
+                        #endif
+                        store.font = choice
+                    } label: {
                         #if os(tvOS)
                         // Apple TV: the tabs' glass pills, the chosen one lighter.
                         HStack(spacing: 10) {
@@ -1521,28 +1552,68 @@ struct NovelReaderView: View {
                         .frame(maxWidth: .infinity)
                         #else
                         HStack(spacing: 6) {
-                            Text(choice.title).font(choice.font(size: 16))
+                            if choice == .custom, !fonts.hasCustomFont {
+                                Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+                            }
+                            Text(choice.title).font(choice.font(size: 16)).lineLimit(1).minimumScaleFactor(0.7)
                             if fonts.downloading.contains(choice) { ProgressView().appControlSize(.mini) }
                         }
+                        .padding(.horizontal, 4)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(store.font == choice ? AnyShapeStyle(colors.text.opacity(0.14)) : AnyShapeStyle(colors.text.opacity(0.05)),
+                        .background(chosen == choice ? AnyShapeStyle(colors.text.opacity(0.14)) : AnyShapeStyle(colors.text.opacity(0.05)),
                                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(colors.text.opacity(store.font == choice ? 0.6 : 0), lineWidth: 1.5)
+                                .strokeBorder(colors.text.opacity(chosen == choice ? 0.6 : 0), lineWidth: 1.5)
                         }
                         #endif
                     }
                     #if os(tvOS)
-                    .glassPill(lift: 1.04, selected: store.font == choice)
+                    .glassPill(lift: 1.04, selected: chosen == choice)
                     #else
                     .buttonStyle(.plain)
                     #endif
-                    .accessibilityAddTraits(store.font == choice ? .isSelected : [])
+                    .accessibilityAddTraits(chosen == choice ? .isSelected : [])
+                    #if !os(tvOS)
+                    .accessibilityLabel(choice == .custom && !fonts.hasCustomFont ? L10n.text("Choose Font…") : choice.title)
+                    .accessibilityIdentifier(choice == .custom ? "novel.font.choose" : "novel.font.\(choice.rawValue)")
+                    .contextMenu {
+                        if choice == .custom, fonts.hasCustomFont { customFontMenu }
+                    }
+                    #endif
                 }
             }
+            #if !os(tvOS)
+            .confirmationDialog(L10n.text("Custom Font"), isPresented: $customFontActions, titleVisibility: .visible) {
+                customFontMenu
+            }
+            .fileImporter(isPresented: $picksFont, allowedContentTypes: [.font]) { result in
+                guard case .success(let url) = result else { return }
+                Task {
+                    let used = await fonts.importFont(url)
+                    fontFailed = !used
+                    if used { store.font = .custom }
+                }
+            }
+            #endif
+            #if !os(tvOS)
+            if fontFailed {
+                Text(L10n.text("This font can't be used.")).font(.caption).opacity(0.75)
+            }
+            #endif
         }
     }
+
+    #if !os(tvOS)
+    @ViewBuilder private var customFontMenu: some View {
+        Button(L10n.text("Change Font…")) { picksFont = true }
+        Button(L10n.text("Remove"), role: .destructive) {
+            fonts.removeCustomFont()
+            if store.font == .custom { store.font = .system }
+        }
+        .accessibilityIdentifier("novel.font.remove")
+    }
+    #endif
 
     private func settingLabel(_ title: String) -> some View {
         Text(title).font(.caption).opacity(0.75).lineLimit(1).frame(width: labelWidth, alignment: .leading)
@@ -2050,9 +2121,16 @@ private struct NovelReaderSpeedControl: View {
             .accessibilityLabel(L10n.text("Increase Reading Speed"))
         }
         #else
+        // An icon over its name, as the bar's other controls: alone it was the one button there with no label.
         Button { showsSpeed = true } label: {
-            Image(systemName: "speedometer").font(.headline).frame(width: 36, height: 36)
+            VStack(spacing: 4) {
+                Image(systemName: "speedometer").font(.system(size: 18, weight: .regular)).frame(height: 22)
+                Text(L10n.text("Reading Speed")).font(.caption2).lineLimit(1).minimumScaleFactor(0.5)
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         // Above the button: it sits in the bar at the foot of the screen, and a popover hung below it had no room there and
         // was squeezed to a sliver (#4798, #5085). The comic reader's is in its top bar, so its popover hangs below.
         .popover(isPresented: $showsSpeed, arrowEdge: .bottom) {
@@ -2175,6 +2253,7 @@ private struct NovelReaderContents: View {
 
     private func contentsBody(horizontalPadding: CGFloat) -> some View {
         VStack(spacing: 0) {
+            #if os(tvOS)
             Picker(L10n.text("Show"), selection: $showsBookmarks) {
                 Text(L10n.text("Contents")).tag(false)
                 Text(L10n.text("Bookmarks")).tag(true)
@@ -2183,6 +2262,18 @@ private struct NovelReaderContents: View {
             .labelsHidden()
             .padding(.horizontal, horizontalPadding).padding(.vertical, 8)
             .accessibilityIdentifier("novel.reader.contentsKind")
+            #else
+            // In the reading theme's own colours: the system's segmented control stayed grey on a sepia or green page.
+            HStack(spacing: 0) {
+                contentsKind(L10n.text("Contents"), bookmarks: false)
+                contentsKind(L10n.text("Bookmarks"), bookmarks: true)
+            }
+            .padding(2)
+            .background(colors.text.opacity(0.08), in: Capsule())
+            .padding(.horizontal, horizontalPadding).padding(.vertical, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("novel.reader.contentsKind")
+            #endif
             if showsBookmarks {
                 bookmarkList
             } else {
@@ -2198,6 +2289,21 @@ private struct NovelReaderContents: View {
 }
 
 extension NovelReaderContents {
+    #if !os(tvOS)
+    fileprivate func contentsKind(_ title: String, bookmarks: Bool) -> some View {
+        let selected = showsBookmarks == bookmarks
+        return Button { withAnimation(.snappy(duration: 0.2)) { showsBookmarks = bookmarks } } label: {
+            Text(title).font(.footnote.weight(selected ? .semibold : .regular)).lineLimit(1)
+                .foregroundStyle(colors.text.opacity(selected ? 1 : 0.7))
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(colors.text.opacity(selected ? 0.18 : 0), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    #endif
+
     @ViewBuilder fileprivate var bookmarkList: some View {
         if bookmarks.isEmpty {
             ContentUnavailableView(L10n.text("No Bookmarks"), systemImage: "bookmark",

@@ -635,7 +635,8 @@
 "Unable to save playback history: %@" = "Unable to save playback history: %@";
 "This history source is no longer in the current subscription. Restore that subscription to continue." = "This history source is no longer in the current subscription. Restore that subscription to continue.";
 "This favorite's source is no longer in the current subscription. Restore that subscription to open it." = "This favorite's source is no longer in the current subscription. Restore that subscription to open it.";
-"The saved episode is no longer available from this source. Choose an episode again." = "The saved episode is no longer available from this source. Choose an episode again.";
+"The saved episode %@ at %@ is no longer available from this source. Choose an episode again." = "The saved episode %@ at %@ is no longer available from this source. Choose an episode again.";
+"The saved episode %@ is no longer available from this source. Choose an episode again." = "The saved episode %@ is no longer available from this source. Choose an episode again.";
 "Unable to resume playback: %@" = "Unable to resume playback: %@";
 "The player could not restore the saved position. Try again." = "The player could not restore the saved position. Try again.";
 "Automatically match the current episode" = "Automatically match the current episode";
@@ -2171,6 +2172,12 @@
 "Sunset" = "Sunset";
 "Songti" = "Songti";
 "Kaiti" = "Kaiti";
+"Custom Font" = "Custom Font";
+"Upload Font…" = "Upload Font…";
+"Replace Font…" = "Replace Font…";
+"Remove Custom Font" = "Remove Custom Font";
+"Font Options" = "Font Options";
+"This font can’t be used. Choose a .ttf, .otf, .ttc or .otc file." = "This font can’t be used. Choose a .ttf, .otf, .ttc or .otc file.";
 "Search Chapters" = "Search Chapters";
 "Current Chapter" = "Current Chapter";
 "This source checks for a web browser, which Apple TV doesn't have. Read it on iPhone, iPad or Mac." = "This source checks for a web browser, which Apple TV doesn't have. Read it on iPhone, iPad or Mac.";
@@ -2472,6 +2479,10 @@
 "Curl" = "Curl";
 "Tap to Turn Pages" = "Tap to Turn Pages";
 "Background Image" = "Background Image";
+"Custom Font" = "Custom Font";
+"Choose Font…" = "Choose Font…";
+"Change Font…" = "Change Font…";
+"This font can't be used." = "This font can't be used.";
 "Choose Image…" = "Choose Image…";
 "Change Image…" = "Change Image…";
 "Image Opacity" = "Image Opacity";
@@ -2592,6 +2603,7 @@
 "Show Video Tags" = "Show Video Tags";
 "Battery Percentage" = "Battery Percentage";
 "Always Show" = "Always Show";
+"Transparent Background" = "Transparent Background";
 "Show Time and Battery in Full Screen" = "Show Time and Battery in Full Screen";
 "Cache More" = "Cache More";
 "Watched to %@" = "Watched to %@";
@@ -3399,6 +3411,7 @@
 "A source's row shows the picks on its home page. Its name opens the source." = "A source's row shows the picks on its home page. Its name opens the source.";
 "Add a Source's Row" = "Add a Source's Row";
 "Picks from this source" = "Picks from this source";
+"Press Left or Right to adjust. Press Select to seek." = "Press Left or Right to adjust. Press Select to seek.";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now.";
 "Drag a row, or use its arrows, to move it. A section you switch off only leaves Watch Now." = "Drag a row, or use its arrows, to move it. A section you switch off only leaves Watch Now.";
 "Tap Edit to drag rows into place. A section you switch off only leaves Watch Now." = "Tap Edit to drag rows into place. A section you switch off only leaves Watch Now.";
@@ -3538,6 +3551,8 @@
 // Word-timed lyrics import.
 "TTML Lyrics" = "TTML Lyrics";
 "Online TTML Lyrics" = "Online TTML Lyrics";
+"Lyrics in Now Playing" = "Lyrics in Now Playing";
+"Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it." = "Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it.";
 "AMLL TTML DB Address" = "AMLL TTML DB Address";
 "Official AMLL Service" = "Official AMLL Service";
 "Custom Mirror" = "Custom Mirror";
@@ -3553,6 +3568,15 @@
 "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing." = "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing.";
 "Choose Lyrics…" = "Choose Lyrics…";
 "Song title or artist" = "Song title or artist";
+"Lyrics Source" = "Lyrics Source";
+"Music Platforms" = "Music Platforms";
+"Search TTML Lyrics" = "Search TTML Lyrics";
+"Song title" = "Song title";
+"Search AMLL TTML DB by song title for word-synced lyrics. Automatic online lyrics stays as set in Music Settings." = "Search AMLL TTML DB by song title for word-synced lyrics. Automatic online lyrics stays as set in Music Settings.";
+"Unable to Search TTML Lyrics" = "Unable to Search TTML Lyrics";
+"Try searching again in a moment." = "Try searching again in a moment.";
+"Unable to Download TTML Lyrics" = "Unable to Download TTML Lyrics";
+"Try this entry again or choose another one." = "Try this entry again or choose another one.";
 "The lyrics found for this song" = "The lyrics found for this song";
 "Pick the entry that matches the song playing. It is kept for this song." = "Pick the entry that matches the song playing. It is kept for this song.";
 "No lyrics in this entry." = "No lyrics in this entry.";
@@ -3674,8 +3698,18 @@
 "Hide Records" = "Hide Records";
 "The turntable couldn't be loaded." = "The turntable couldn't be loaded.";
 "Glass and Studio are for Pro members." = "Glass and Studio are for Pro members.";
-
 "Add to Kugou Playlist" = "Add to Kugou Playlist";
 "Added to “%@”" = "Added to “%@”";
 "Unable to Add to Playlist: %@" = "Unable to Add to Playlist: %@";
 "Kugou’s default favorites playlist could not be found." = "Kugou’s default favorites playlist could not be found.";
+
+"Create the playlist “%@”?" = "Create the playlist “%@”?";
+"Add songs to “%@”?" = "Add songs to “%@”?";
+"Checking your playlists…" = "Checking your playlists…";
+"Checked your playlists" = "Checked your playlists";
+"Making a playlist…" = "Making a playlist…";
+"Made a playlist" = "Made a playlist";
+"Making “%@”…" = "Making “%@”…";
+"Made “%@”" = "Made “%@”";
+"Adding to the playlist…" = "Adding to the playlist…";
+"Added to the playlist" = "Added to the playlist";

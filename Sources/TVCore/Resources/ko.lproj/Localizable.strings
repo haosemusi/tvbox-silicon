@@ -628,7 +628,8 @@
 "Unable to save playback history: %@" = "재생 기록을 저장할 수 없습니다: %@";
 "This history source is no longer in the current subscription. Restore that subscription to continue." = "이 기록의 소스가 현재 구독에 더 이상 없습니다. 계속하려면 해당 구독을 복원하세요.";
 "This favorite's source is no longer in the current subscription. Restore that subscription to open it." = "이 즐겨찾기의 소스가 현재 구독에 더 이상 없습니다. 열려면 해당 구독을 복원하세요.";
-"The saved episode is no longer available from this source. Choose an episode again." = "저장된 회차를 이 소스에서 더 이상 사용할 수 없습니다. 회차를 다시 선택하세요.";
+"The saved episode %@ at %@ is no longer available from this source. Choose an episode again." = "저장된 회차를 이 소스에서 더 이상 사용할 수 없습니다: %@ (%@까지 시청). 회차를 다시 선택하세요.";
+"The saved episode %@ is no longer available from this source. Choose an episode again." = "저장된 회차를 이 소스에서 더 이상 사용할 수 없습니다: %@. 회차를 다시 선택하세요.";
 "Unable to resume playback: %@" = "이어서 재생할 수 없습니다: %@";
 "The player could not restore the saved position. Try again." = "플레이어가 저장된 위치를 복원하지 못했습니다. 다시 시도하세요.";
 "Automatically match the current episode" = "현재 회차 자동 매칭";
@@ -2142,6 +2143,12 @@
 "Sunset" = "석양";
 "Songti" = "Songti";
 "Kaiti" = "Kaiti";
+"Custom Font" = "사용자 지정 글꼴";
+"Upload Font…" = "글꼴 업로드…";
+"Replace Font…" = "글꼴 교체…";
+"Remove Custom Font" = "사용자 지정 글꼴 제거";
+"Font Options" = "글꼴 옵션";
+"This font can’t be used. Choose a .ttf, .otf, .ttc or .otc file." = "이 글꼴을 사용할 수 없습니다. .ttf, .otf, .ttc 또는 .otc 글꼴 파일을 선택하세요.";
 "Search Chapters" = "챕터 검색";
 "Current Chapter" = "현재 챕터";
 "This source checks for a web browser, which Apple TV doesn't have. Read it on iPhone, iPad or Mac." = "이 소스는 웹 브라우저 확인을 요구하지만 Apple TV에는 브라우저가 없습니다. iPhone, iPad 또는 Mac에서 읽으세요.";
@@ -2443,6 +2450,10 @@
 "Curl" = "말아 넘기기";
 "Tap to Turn Pages" = "탭하여 페이지 넘기기";
 "Background Image" = "배경 이미지";
+"Custom Font" = "사용자 지정 글꼴";
+"Choose Font…" = "글꼴 선택…";
+"Change Font…" = "글꼴 변경…";
+"This font can't be used." = "이 글꼴은 사용할 수 없습니다.";
 "Choose Image…" = "이미지 선택…";
 "Change Image…" = "이미지 변경…";
 "Image Opacity" = "이미지 불투명도";
@@ -2563,6 +2574,7 @@
 "Show Video Tags" = "비디오 태그 표시";
 "Battery Percentage" = "배터리 퍼센트";
 "Always Show" = "항상 표시";
+"Transparent Background" = "투명 배경";
 "Show Time and Battery in Full Screen" = "전체 화면에서 시간 및 배터리 표시";
 "Cache More" = "추가 캐싱";
 "Watched to %@" = "%@까지 시청함";
@@ -3359,6 +3371,7 @@
 "A source's row shows the picks on its home page. Its name opens the source." = "소스 행에는 해당 소스 홈의 추천이 표시됩니다. 이름을 누르면 소스가 열립니다.";
 "Add a Source's Row" = "소스 행 추가";
 "Picks from this source" = "이 소스의 추천";
+"Press Left or Right to adjust. Press Select to seek." = "왼쪽 또는 오른쪽 버튼으로 재생 위치를 조정하고 선택 버튼을 눌러 이동합니다.";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "행을 길게 눌러 이동하거나 제거할 수 있습니다. 끈 섹션은 ‘지금 보기’에서만 사라집니다.";
 "Drag a row, or use its arrows, to move it. A section you switch off only leaves Watch Now." = "행을 드래그하거나 화살표로 이동할 수 있습니다. 끈 섹션은 ‘지금 보기’에서만 사라집니다.";
 "Tap Edit to drag rows into place. A section you switch off only leaves Watch Now." = "‘편집’을 탭한 다음 행을 드래그해 순서를 바꿉니다. 끈 섹션은 ‘지금 보기’에서만 사라집니다.";
@@ -3498,6 +3511,8 @@
 // Word-timed lyrics import.
 "TTML Lyrics" = "TTML 가사";
 "Online TTML Lyrics" = "온라인 TTML 가사";
+"Lyrics in Now Playing" = "지금 재생 중에 가사 표시";
+"Shows the line being sung as the title in CarPlay and on the Lock Screen, with the song and artist under it." = "CarPlay와 잠금 화면에서 지금 부르는 가사 한 줄을 제목으로 표시하고, 그 아래에 곡명과 아티스트를 표시합니다.";
 "AMLL TTML DB Address" = "AMLL TTML DB 주소";
 "Official AMLL Service" = "AMLL 공식 서비스";
 "Custom Mirror" = "사용자 지정 미러";
@@ -3513,6 +3528,15 @@
 "Choose a UTF-8 TTML file smaller than 1 MB while the same song is playing." = "같은 곡이 재생되는 동안 1 MB 미만의 UTF-8 TTML 파일을 선택하세요.";
 "Choose Lyrics…" = "가사 선택…";
 "Song title or artist" = "곡 제목 또는 아티스트";
+"Lyrics Source" = "가사 제공원";
+"Music Platforms" = "음악 서비스";
+"Search TTML Lyrics" = "TTML 가사 검색";
+"Song title" = "곡 제목";
+"Search AMLL TTML DB by song title for word-synced lyrics. Automatic online lyrics stays as set in Music Settings." = "곡 제목으로 AMLL TTML DB의 단어별 타이밍 가사를 검색합니다. 음악 설정의 온라인 가사 자동 검색 설정은 유지됩니다.";
+"Unable to Search TTML Lyrics" = "TTML 가사를 검색할 수 없음";
+"Try searching again in a moment." = "잠시 후 다시 검색하세요.";
+"Unable to Download TTML Lyrics" = "TTML 가사를 다운로드할 수 없음";
+"Try this entry again or choose another one." = "이 항목을 다시 시도하거나 다른 항목을 선택하세요.";
 "The lyrics found for this song" = "이 곡에 자동으로 찾은 가사";
 "Pick the entry that matches the song playing. It is kept for this song." = "재생 중인 곡과 맞는 항목을 고르세요. 이 곡에는 계속 그 가사가 쓰입니다.";
 "No lyrics in this entry." = "이 항목에는 가사가 없습니다.";
@@ -3674,8 +3698,18 @@
 "Hide Records" = "레코드 숨기기";
 "The turntable couldn't be loaded." = "턴테이블을 불러올 수 없습니다.";
 "Glass and Studio are for Pro members." = "'글라스'와 '스튜디오'는 Pro 회원 전용입니다.";
-
 "Add to Kugou Playlist" = "쿠거우 플레이리스트에 추가";
 "Added to “%@”" = "‘%@’에 추가했습니다";
 "Unable to Add to Playlist: %@" = "플레이리스트에 추가할 수 없습니다: %@";
 "Kugou’s default favorites playlist could not be found." = "쿠거우 기본 즐겨찾기 플레이리스트를 찾을 수 없습니다.";
+
+"Create the playlist “%@”?" = "플레이리스트 ‘%@’을(를) 만들겠습니까?";
+"Add songs to “%@”?" = "‘%@’에 노래를 추가하겠습니까?";
+"Checking your playlists…" = "플레이리스트를 확인하는 중…";
+"Checked your playlists" = "플레이리스트를 확인함";
+"Making a playlist…" = "플레이리스트를 만드는 중…";
+"Made a playlist" = "플레이리스트를 만듦";
+"Making “%@”…" = "‘%@’ 만드는 중…";
+"Made “%@”" = "‘%@’ 만듦";
+"Adding to the playlist…" = "플레이리스트에 추가하는 중…";
+"Added to the playlist" = "플레이리스트에 추가함";

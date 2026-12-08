@@ -49,7 +49,8 @@ import Observation
     public func ratings(_ type: TMDBMatch.MediaType, _ id: Int) -> ExternalRatings? { ratings["\(type.rawValue):\(id)"] }
 
     /// Asks for the titles not asked lately; twice when some come back without scores, as the Worker fetches them.
-    public func load(_ titles: [Title], now: Date = .now) async {
+    /// `attempts` controls the retries: a detail page asks twice too, as its cached details may predate the scores.
+    public func load(_ titles: [Title], now: Date = .now, attempts: Int = 2) async {
         var due: [Title] = []
         for title in titles where !asking.contains(title.key) && !due.contains(title) {
             if let at = checked[title.key], now.timeIntervalSince(at) < (ratings[title.key] == nil ? Self.missKeep : Self.keep) { continue }
@@ -59,14 +60,15 @@ import Observation
         guard !due.isEmpty else { return }
         asking.formUnion(due.map(\.key))
         defer { asking.subtract(due.map(\.key)) }
-        for attempt in 0..<2 {
+        let tries = max(1, attempts)
+        for attempt in 0..<tries {
             guard let answer = try? await fetch(due) else { return }
             for title in due {
                 checked[title.key] = now
                 if let value = answer[title.key] ?? nil { ratings[title.key] = value }
             }
             save()
-            guard attempt == 0, due.contains(where: { ratings[$0.key] == nil }) else { break }
+            guard attempt + 1 < tries, due.contains(where: { ratings[$0.key] == nil }) else { break }
             try? await Task.sleep(for: retryDelay)
             if Task.isCancelled { break }
         }

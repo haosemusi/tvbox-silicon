@@ -819,6 +819,18 @@ enum KubaiSymbols {
         "wifi": "k-wifi-blue",
         "xmark.circle": "k-circle-x-red"
     ]
+
+    /// A symbol's artwork in a colour of its own for the rows that ask for that tint; any other tint gets the one above.
+    /// Appearance & Tab Bar's rows (#5307): their artwork was grey, or indigo like Icon Style's on the same page.
+    static let tinted: [String: [Color: String]] = [
+        "arrow.down.right.and.arrow.up.left": [.yellow: "k-minimize-yellow"],
+        "arrow.up.arrow.down": [.teal: "k-arrow-up-down-teal"],
+        "circle.lefthalf.filled": [.cyan: "k-moon-cyan"],
+        "dock.rectangle": [.mint: "k-panel-bottom-mint"],
+        "house.fill": [.green: "k-home-green"]
+    ]
+
+    static func artwork(_ symbol: String, tint: Color) -> String? { tinted[symbol]?[tint] ?? settings[symbol] }
 }
 
 /// The tile that leads a row: its Kubai artwork where `KubaiSymbols` has one (grey when the row is off, a grey tint on
@@ -828,7 +840,7 @@ struct SettingsIcon: View {
     var tint: Color = .gray
     @AppStorage(IconStyle.key) private var style = IconStyle.kubai
     var body: some View {
-        if style == .kubai, let artwork = KubaiSymbols.settings[symbol] {
+        if style == .kubai, let artwork = KubaiSymbols.artwork(symbol, tint: tint) {
             Image(artwork).resizable().interpolation(.high).scaledToFit()
                 .frame(width: FormMetrics.icon * 1.12, height: FormMetrics.icon * 1.12)
                 .grayscale(tint == .gray && !artwork.hasSuffix("-gray") ? 1 : 0)
@@ -1195,12 +1207,10 @@ struct FormSettingsView: View {
             // Only the main profile's library syncs (#1456).
             if store.profile.isMain {
                 // Next to the other sync: what's watched, checked in on Trakt (#2957). Builds without a Trakt app ID
-                // used to hide the entry entirely; it now shows greyed out with why, instead of vanishing (#3116).
-                // Hiding it may have been deliberate — a keyless entry does nothing — but a missing entry reads as a bug.
+                // show Not Available and open a page that explains why, instead of hiding the entry (#3116).
                 Section {
                     FormLink(symbol: "list.and.film", tint: .red, title: L10n.text("Trakt"),
                              value: Trakt.isAvailable ? nil : L10n.text("Not Available")) { TraktAccountView() }
-                        .disabled(!Trakt.isAvailable)
                         .settingsAnchor(.trakt)
                         .accessibilityIdentifier("settings.trakt")
                 } footer: {
@@ -1656,13 +1666,12 @@ struct FormSettingsView: View {
                 .accessibilityIdentifier("settings.iCloud")
                 .settingsAnchor(.iCloudSync)
                 if store.profile.isMain {
-                    // Builds without a Trakt app ID show it greyed out with why, instead of hiding it (#3116).
+                    // Builds without a Trakt app ID show Not Available and open a page that explains why (#3116).
                     Button { openRoute?(Route { AnyView(TraktAccountView()) }) } label: {
                         StatusTile(artwork: "k-clapperboard-indigo", title: L10n.text("Trakt"),
                                    status: !Trakt.isAvailable ? L10n.text("Not Available") : L10n.text(traktSignedIn ? "Signed In" : "Not Signed In"),
                                    on: Trakt.isAvailable && traktSignedIn)
                     }
-                    .disabled(!Trakt.isAvailable)
                     .accessibilityIdentifier("settings.trakt")
                     .settingsAnchor(.trakt)
                 }
@@ -2178,10 +2187,8 @@ private extension FormSettingsView {
         add(.iCloudSync, title: L10n.text("iCloud Sync"), section: secGeneral, subtitle: SettingsNote.iCloud,
             keywords: ["icloud", "sync", "cloudkit", "同步"])
         if store.profile.isMain {
-            if Trakt.isAvailable {
-                add(.trakt, title: L10n.text("Trakt"), section: secGeneral,
-                    keywords: ["trakt", "scrobble", "watched", "sync", "同步", "观看记录", "看过"])
-            }
+            add(.trakt, title: L10n.text("Trakt"), section: secGeneral,
+                keywords: ["trakt", "scrobble", "watched", "sync", "同步", "观看记录", "看过"])
         }
 
         add(.watchNow, title: L10n.text("Watch Now"), section: secGeneral,
@@ -2888,7 +2895,7 @@ struct AppearanceSettingsView: View {
                     Text(L10n.text("Light")).tag("light")
                     Text(L10n.text("Dark")).tag("dark")
                 } label: {
-                    FormLabel(symbol: "circle.lefthalf.filled", tint: .gray, title: L10n.text("Appearance"))
+                    FormLabel(symbol: "circle.lefthalf.filled", tint: .cyan, title: L10n.text("Appearance"))
                 }
                 .accessibilityIdentifier("settings.appearance")
                 .settingsAnchor(.appearance)
@@ -2918,7 +2925,7 @@ struct AppearanceSettingsView: View {
                 Picker(selection: Binding(get: { store.launchSection ?? .home }, set: { store.launchSection = $0 })) {
                     ForEach(AppSection.launchChoices.filter { !store.hiddenSections.contains($0) }) { Text($0.title).tag($0) }
                 } label: {
-                    FormLabel(symbol: "house.fill", tint: .gray, title: L10n.text("Launch Page"))
+                    FormLabel(symbol: "house.fill", tint: .green, title: L10n.text("Launch Page"))
                 }
                 .accessibilityIdentifier("settings.launchPage")
                 .settingsAnchor(.launchPage)
@@ -2926,13 +2933,13 @@ struct AppearanceSettingsView: View {
             SettingsGroup {
                 EditTabBarRow().settingsAnchor(.editTabBar)
                 Toggle(isOn: $showsTabLabels) {
-                    FormLabel(symbol: "dock.rectangle", tint: .gray, title: L10n.text("Tab Bar Labels"))
+                    FormLabel(symbol: "dock.rectangle", tint: .mint, title: L10n.text("Tab Bar Labels"))
                 }
                 .settingsSwitch()
                 .settingsAnchor(.tabBarLabels)
                 if #available(iOS 26, *) {
                     Toggle(isOn: $collapsesTabBar) {
-                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .gray, title: L10n.text("Collapse Tab Bar When Scrolling"))
+                        FormLabel(symbol: "arrow.down.right.and.arrow.up.left", tint: .yellow, title: L10n.text("Collapse Tab Bar When Scrolling"))
                     }
                     .settingsSwitch()
                     .accessibilityIdentifier("settings.collapseTabBar")
@@ -4409,8 +4416,6 @@ private struct TVPlayURLPage: View {
     static let shown = 20
     /// Rows shown on Apple TV before the reader asks for the rest.
     static let collapsed = 3
-    /// Grid cards shown on iOS and macOS before the reader expands the section: six, two full rows of a phone's three.
-    static let gridPreview = 6
     private(set) var people: [Contributor]
     private var checking = false
     private let defaults: UserDefaults
@@ -4458,6 +4463,19 @@ private struct ContributorAvatar: View {
     }
 }
 
+#if !os(tvOS)
+/// The Contributors and Supporters grids (#5371): cards at least 96 pt wide, 12 pt apart, as many across as fit.
+/// Collapsed, they show two full rows of however many fit, so no window width leaves one card alone on a row
+/// (a Mac window fits five or six; a phone three).
+enum AckGrid {
+    static let minimum: CGFloat = 96, spacing: CGFloat = 12
+    static let columns = [GridItem(.adaptive(minimum: minimum), spacing: spacing)]
+    /// The columns an adaptive grid of this width lays out.
+    static func across(_ width: CGFloat) -> Int { max(1, Int((width + spacing) / (minimum + spacing))) }
+    static func preview(_ across: Int) -> Int { across * 2 }
+}
+#endif
+
 #if os(tvOS)
 /// Everyone with commits in the last 30 days, most first. Apple TV can't open their GitHub pages, so the rows only show them.
 struct ContributorsSection: View {
@@ -4489,6 +4507,8 @@ struct ContributorsSection: View {
 /// Everyone with commits in the last 30 days, most first; a row opens the person's GitHub page.
 struct ContributorsSection: View {
     @State private var expanded = false
+    /// Cards across the grid at its current width (#5371).
+    @State private var across = 3
     private var list: ContributorList { .shared }
 
     var body: some View {
@@ -4496,11 +4516,11 @@ struct ContributorsSection: View {
             Section {
                 SettingsCardContainer {
                     let visible = Array(
-                        list.people.prefix(expanded ? ContributorList.shown : ContributorList.gridPreview)
+                        list.people.prefix(expanded ? ContributorList.shown : AckGrid.preview(across))
                     )
                     VStack(spacing: 0) {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 96), spacing: 12)],
+                            columns: AckGrid.columns,
                             spacing: 16
                         ) {
                             ForEach(visible) { person in
@@ -4516,9 +4536,10 @@ struct ContributorsSection: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: Int.self) { AckGrid.across($0.size.width) } action: { across = $0 }
                         .padding(8)
 
-                        if list.people.count > ContributorList.gridPreview {
+                        if list.people.count > AckGrid.preview(across) {
                             Divider().padding(.horizontal, 16)
                             Button { expanded.toggle() } label: {
                                 HStack {
@@ -4572,8 +4593,6 @@ struct ContributorsSection: View {
     static let shown = 20
     /// Rows shown on Apple TV before the reader asks for the rest.
     static let collapsed = 3
-    /// Grid cards shown on iOS and macOS before the reader expands the section: six, two full rows of a phone's three.
-    static let gridPreview = 6
     private(set) var people: [Supporter]
     private var checking = false
     private let defaults: UserDefaults
@@ -4652,6 +4671,8 @@ struct SupportersSection: View {
 /// The last people to buy Pro, newest first. Names only: the user asked for no dates.
 struct SupportersSection: View {
     @State private var expanded = false
+    /// Cards across the grid at its current width (#5371).
+    @State private var across = 3
     private var list: SupporterList { .shared }
 
     var body: some View {
@@ -4659,11 +4680,11 @@ struct SupportersSection: View {
             Section {
                 SettingsCardContainer {
                     let visible = Array(
-                        list.people.prefix(expanded ? SupporterList.shown : SupporterList.gridPreview)
+                        list.people.prefix(expanded ? SupporterList.shown : AckGrid.preview(across))
                     )
                     VStack(spacing: 0) {
                         LazyVGrid(
-                            columns: [GridItem(.adaptive(minimum: 96), spacing: 12)],
+                            columns: AckGrid.columns,
                             spacing: 16
                         ) {
                             ForEach(visible) { person in
@@ -4671,9 +4692,10 @@ struct SupportersSection: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: Int.self) { AckGrid.across($0.size.width) } action: { across = $0 }
                         .padding(8)
 
-                        if list.people.count > SupporterList.gridPreview {
+                        if list.people.count > AckGrid.preview(across) {
                             Divider().padding(.horizontal, 16)
                             Button { expanded.toggle() } label: {
                                 HStack {

@@ -10,6 +10,11 @@
   `origin/main` moved during the build, pull and rebuild. Never deploy the website or push from a tree behind it.
 - For signed JustSee builds, inherit `ICLOUD_KVSTORE_BUNDLE_IDENTIFIER` from `project.yml` on all platforms.
   Use the project default even when TestFlight signing requires a different `PRODUCT_BUNDLE_IDENTIFIER`.
+- **Internal JustSee builds must come from the latest local workspace.** A detached signing worktree is only a
+  snapshot; archive from one only after running
+  `python3 Scripts/check-internal-source.py --source <build-worktree>` from the main checkout. Run it again
+  immediately before uploading. It must print `OK`; if it lists differences, sync or rebuild first. This check
+  includes uncommitted and untracked files and ignores only the project's signing settings.
 
 ## Verifying
 
