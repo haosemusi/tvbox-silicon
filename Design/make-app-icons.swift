@@ -1,53 +1,22 @@
 // Builds the Mac icon and the icon picker artwork from the default iOS icon and optional alternate deliveries:
 // - --set: "iOS App Icons PNG Set", whose 02_1024x1024_FullBleed_PNG/NN_Name_1024x1024.png are opaque full-square
 //   masters.
-// - --themes: "Tobe / 10 Color Themes", a folder of NN-name/NN-name-1024.png, opaque full-square masters.
-// - --logos: the "logos" delivery (2026-11-16), folders of opaque full-square PNGs (1254 px, scaled to 1024). Two of
-//   them are icons: picacg/v2 (Panda) and Arc/v1_2 (Arc). Its unchan.md has the prompts they were made from.
-// - --pro: "黑金与粉红-图标集" (2026-12-05), <Colour>/iOS/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png, opaque
-//   full-square masters: Black Gold and Pink, the icons only Pro members can pick. Black Gold is the Yingxia Pro app's
-//   own icon (YINGXIA_APP_ICON in Scripts/testflight-upload.sh).
-//
-// Usage (from the repository root):
-//   swift Design/make-app-icons.swift [--set <folder>] [--themes <folder>] [--logos <folder>] [--pro <folder>]
-// Then run Design/make-tvos-icon.swift, which draws the Apple TV icon from the iOS one.
-//
-// Writes:
-// - Config/macOS/Assets.xcassets/AppIcon.appiconset: the default iOS icon on the Mac's rounded plate with a margin
-//   and a shadow, as macOS 15 and earlier draw icons as they are.
-// - Config/iOS/Assets.xcassets/AppIcon-<Name>.appiconset: the alternate deliveries. Classic's dark and tinted
-//   versions come from Design/make-ios-icon.swift.
-// - Config/AppIcons.xcassets/AppIconArt-<Name>.imageset: 512 px artwork of every icon, Classic too, for the picker
-//   and for the Mac, which draws the chosen one on the same plate as its Dock icon (AppIcons.dockImage).
+// The set supplies the three alternates. The default comes from the checked-in iOS AppIcon.
+// Usage: swift Design/make-app-icons.swift [--set <folder>]
+// Writes the macOS default, the iOS alternates and the shared artwork for the picker and Mac Dock.
 import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-/// Folder in the Tobe delivery → icon name. Keep in step with AppIconChoice.
-let themes: [(folder: String, name: String)] = [
-    ("01-porcelain", "Porcelain"), ("02-obsidian", "Obsidian"), ("03-azure", "Azure"), ("04-aurora", "Aurora"),
-    ("05-daybreak", "Daybreak"), ("06-iris", "Iris"), ("07-lagoon", "Lagoon"), ("08-rose-quartz", "RoseQuartz"),
-    ("09-citrus", "Citrus"), ("10-cosmic", "Cosmic"),
-]
-/// Icons in the PNG set, by their file name's middle part, which is also the icon name. Keep in step with AppIconChoice.
-let setIcons = ["01_MediaLayers", "03_PlayTriangle", "04_MediaPocketGray", "05_SealMusic",
-                "06_ShibaManga", "07_CatCinema", "08_AnimalTrio"]
-/// Pictures in the logos delivery, by path inside it → icon name. Keep in step with AppIconChoice.
-let logos: [(file: String, name: String)] = [("picacg/v2.png", "Panda"), ("Arc/v1_2.png", "Arc")]
-/// Colours in the Pro delivery, by folder → icon name. Keep in step with AppIconChoice.
-let proIcons: [(folder: String, name: String)] = [("Black-Gold", "BlackGold"), ("Pink", "Pink")]
-/// The app's own icon; every other one is an alternate.
+// Keep in step with AppIconChoice.
+let setIcons = [("05_SealMusic", "SealMusic"), ("06_ShibaManga", "ShibaManga"), ("07_CatCinema", "CatCinema")]
 let primary = "MediaPocketPurple"
 
-var options: [String: URL] = [:]
-var arguments = CommandLine.arguments.dropFirst()
-while let flag = arguments.popFirst() {
-    guard ["--set", "--themes", "--logos", "--pro"].contains(flag), let folder = arguments.popFirst() else {
-        FileHandle.standardError.write("usage: swift Design/make-app-icons.swift [--set <folder>] [--themes <folder>] [--logos <folder>] [--pro <folder>]\n".data(using: .utf8)!)
-        exit(2)
-    }
-    options[flag] = URL(fileURLWithPath: folder)
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.isEmpty || (arguments.count == 2 && arguments[0] == "--set") else {
+    FileHandle.standardError.write(Data("usage: swift Design/make-app-icons.swift [--set <folder>]\n".utf8))
+    exit(2)
 }
 let iosCatalog = URL(fileURLWithPath: "Config/iOS/Assets.xcassets")
 let macCatalog = URL(fileURLWithPath: "Config/macOS/Assets.xcassets")
@@ -149,26 +118,9 @@ for points in [16, 32, 128, 256, 512] {
 }
 print("AppIcon → macOS AppIcon and AppIconArt-\(primary)")
 
-if let delivery = options["--set"] {
-    let masters = delivery.appendingPathComponent("02_1024x1024_FullBleed_PNG")
-    for file in setIcons {
-        makeAlternate(load(masters.appendingPathComponent("\(file)_1024x1024.png")), name: String(file.drop { $0 != "_" }.dropFirst()))
+if arguments.count == 2 {
+    let masters = URL(fileURLWithPath: arguments[1]).appendingPathComponent("02_1024x1024_FullBleed_PNG")
+    for (file, name) in setIcons {
+        makeAlternate(load(masters.appendingPathComponent("\(file)_1024x1024.png")), name: name)
     }
 }
-if let delivery = options["--themes"] {
-    for theme in themes {
-        makeAlternate(load(delivery.appendingPathComponent(theme.folder).appendingPathComponent("\(theme.folder)-1024.png")), name: theme.name)
-    }
-}
-if let delivery = options["--logos"] {
-    for logo in logos { makeAlternate(scaled(load(delivery.appendingPathComponent(logo.file)), to: 1024), name: logo.name) }
-}
-if let delivery = options["--pro"] {
-    for icon in proIcons {
-        makeAlternate(load(delivery.appendingPathComponent("\(icon.folder)/iOS/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png")), name: icon.name)
-    }
-}
-
-// Classic's picker artwork comes from its iOS set.
-artSet(load(iosCatalog.appendingPathComponent("AppIcon-Classic.appiconset/AppIcon.png")), name: "Classic")
-print("Classic → AppIconArt-Classic")

@@ -35,7 +35,15 @@ if [ ! -f "$LICENSE" ]; then
   exit 1
 fi
 mkdir -p "$DEST"
-cp "$NODE" "$DEST/node"
+# Keep the downloaded binary intact. The app's Node worker needs its exported entry points.
+(
+  NODE_COPY=$(mktemp "$DEST/.node.XXXXXX")
+  trap 'rm -f "$NODE_COPY"' EXIT
+  cp -p "$NODE" "$NODE_COPY"
+  xcrun strip -x "$NODE_COPY"
+  /usr/bin/codesign --force --sign - "$NODE_COPY"
+  mv -f "$NODE_COPY" "$DEST/node"
+)
 cp "$LICENSE" "$DEST/LICENSE.node"
 cp Runtime/ScriptHost/host.mjs Runtime/ScriptHost/LICENSE.assets "$DEST/"
 cp Runtime/sandbox/spider.sb "$DEST/"

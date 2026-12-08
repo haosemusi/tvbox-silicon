@@ -1020,6 +1020,8 @@ extension View {
     }
 }
 
+#endif
+
 /// The notes under settings switches, shared by Settings and the pages under it.
 enum SettingsNote {
     static var playbackInfo: String { L10n.text("Shows the video's format, resolution, frame rate and bitrate in a corner of the player.") }
@@ -1045,6 +1047,7 @@ enum SettingsNote {
     }
 }
 
+#if !os(tvOS)
 struct FormSettingsView: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
@@ -1057,14 +1060,13 @@ struct FormSettingsView: View {
     @AppStorage(VideoEnhancement.upscaleKey) private var upscalesVideo = false
     @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
     @AppStorage(VideoEnhancement.hdrKey) private var convertsToHDR = false
-    @AppStorage(ErrorReports.key) private var sendsErrorReports = true
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = true
+    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
+    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
     @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
     @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
     // The Mac picks it here (the iOS picker lives on the Appearance & Tab Bar page now).
     @StoredSetting("app.appearance") private var appearance = "system"
     @AppStorage(MediaBadgeSetting.key) private var showsMediaBadges = true
-    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
     @StoredSetting(AgentSettings.enabledKey) private var assistantOn = false
     private var openSection = SectionOpener()
     #if os(iOS)
@@ -1183,18 +1185,15 @@ struct FormSettingsView: View {
             #endif
 
             #if !os(iOS)
+            let syncStatus = store.iCloudSyncStatus
+            Section {
+                FormLink(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"),
+                         value: syncStatus.title, warning: syncStatus.warns) { ICloudSyncSettingsView() }
+                    .settingsAnchor(.iCloudSync)
+                    .accessibilityIdentifier("settings.iCloud")
+            }
             // Only the main profile's library syncs (#1456).
             if store.profile.isMain {
-                Section {
-                    Toggle(isOn: $syncsWithICloud) {
-                        FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
-                    }
-                    .settingsSwitch()
-                    .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-                    .settingsAnchor(.iCloudSync)
-                } footer: {
-                    Text(SettingsNote.iCloud)
-                }
                 // Next to the other sync: what's watched, checked in on Trakt (#2957). Builds without a Trakt app ID
                 // used to hide the entry entirely; it now shows greyed out with why, instead of vanishing (#3116).
                 // Hiding it may have been deliberate — a keyless entry does nothing — but a missing entry reads as a bug.
@@ -1608,7 +1607,7 @@ struct FormSettingsView: View {
         }
         }
         .settingsForm(L10n.text("Settings"), glow: true)
-        .pageSearchable(text: $searchQuery, isPresented: $searching, prompt: L10n.text("Search settings"))
+        .catalogSearchable(text: $searchQuery, prompt: L10n.text("Search settings"), isPresented: $searching)
         // Refreshed whenever Settings reappears, so a sign-in on the account page shows here.
         #if os(iOS)
         .task(id: store.profile.id) { traktSignedIn = await TraktAccount.shared.tokens != nil }
@@ -1647,16 +1646,16 @@ struct FormSettingsView: View {
                 .accessibilityIdentifier("settings.storage")
                 .settingsAnchor(.localCache)
         }
-        // Only the main profile's library syncs (#1456): iCloud and Trakt side by side, each with its state.
-        if store.profile.isMain {
-            Section {
-                HStack(spacing: 12) {
-                    Button { openRoute?(Route { AnyView(ICloudSyncSettingsView()) }) } label: {
-                        StatusTile(artwork: "k-cloud-blue", title: L10n.text("iCloud Sync"),
-                                   status: L10n.text(syncsWithICloud ? "On" : "Off"), on: syncsWithICloud)
-                    }
-                    .accessibilityIdentifier("settings.iCloud")
-                    .settingsAnchor(.iCloudSync)
+        let syncStatus = store.iCloudSyncStatus
+        Section {
+            HStack(spacing: 12) {
+                Button { openRoute?(Route { AnyView(ICloudSyncSettingsView()) }) } label: {
+                    StatusTile(artwork: "k-cloud-blue", title: L10n.text("iCloud Sync"),
+                               status: syncStatus.title, on: syncStatus == .enabled, warning: syncStatus.warns)
+                }
+                .accessibilityIdentifier("settings.iCloud")
+                .settingsAnchor(.iCloudSync)
+                if store.profile.isMain {
                     // Builds without a Trakt app ID show it greyed out with why, instead of hiding it (#3116).
                     Button { openRoute?(Route { AnyView(TraktAccountView()) }) } label: {
                         StatusTile(artwork: "k-clapperboard-indigo", title: L10n.text("Trakt"),
@@ -1667,9 +1666,9 @@ struct FormSettingsView: View {
                     .accessibilityIdentifier("settings.trakt")
                     .settingsAnchor(.trakt)
                 }
-                .buttonStyle(SettingsCardButtonStyle())
-                .settingsCardRow()
             }
+            .buttonStyle(SettingsCardButtonStyle())
+            .settingsCardRow()
         }
         // The app's own pages as a grid of tiles, as a place rather than four more rows.
         Section {
@@ -2176,9 +2175,9 @@ private extension FormSettingsView {
         add(.backup, title: L10n.text("Backup & Restore"), section: secGeneral, subtitle: BackupNote.contents,
             keywords: ["backup", "restore", "export", "import", "webdav", "jianguoyun", "备份", "恢复", "导出", "导入", "坚果云", "迁移", "バックアップ"])
 
+        add(.iCloudSync, title: L10n.text("iCloud Sync"), section: secGeneral, subtitle: SettingsNote.iCloud,
+            keywords: ["icloud", "sync", "cloudkit", "同步"])
         if store.profile.isMain {
-            add(.iCloudSync, title: L10n.text("iCloud Sync"), section: secGeneral, subtitle: SettingsNote.iCloud,
-                keywords: ["icloud", "sync", "cloudkit", "同步"])
             if Trakt.isAvailable {
                 add(.trakt, title: L10n.text("Trakt"), section: secGeneral,
                     keywords: ["trakt", "scrobble", "watched", "sync", "同步", "观看记录", "看过"])
@@ -2947,8 +2946,8 @@ struct AppearanceSettingsView: View {
 
 /// The two switches that send something off the device, each with what it sends.
 struct PrivacySettingsView: View {
-    @AppStorage(ErrorReports.key) private var sendsErrorReports = true
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = true
+    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
+    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
     @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
     @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
     var body: some View {
@@ -3513,6 +3512,7 @@ struct DiagnosticsView: View {
     @State private var entries: [LogEntry] = []
     @State private var level = "all"
     @State private var search = ""
+    @State private var showsSearch = false
     @State private var live = true
     @State private var dropped = 0
     @State private var error: String?
@@ -3587,6 +3587,11 @@ struct DiagnosticsView: View {
         HStack(spacing: 8) { actionButtons }.appControlSize(.regular)
     }
     @ViewBuilder private var actionButtons: some View {
+            Button { showsSearch.toggle(); if !showsSearch { search = "" } } label: {
+                Label(L10n.text("Search Logs"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
+            }
+            .controlButton()
+            .help(L10n.text("Search Logs"))
             Button { live.toggle() } label: {
                 Label(L10n.text(live ? "Pause Logs" : "Resume Logs"), systemImage: live ? "pause.fill" : "play.fill")
             }.controlButton()
@@ -3609,21 +3614,12 @@ struct DiagnosticsView: View {
     }
     private var filters: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(L10n.text("Search Logs"), text: $search).textFieldStyle(.plain).autocorrectionDisabled()
-                if !search.isEmpty {
-                    let clear = Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .accessibilityLabel(L10n.text("Clear Search"))
-                    #if os(tvOS)
-                    clear.glassPill()
-                    #else
-                    clear.buttonStyle(.plain)
-                    #endif
+            if showsSearch {
+                PageSearchInput(text: $search, prompt: L10n.text("Search Logs"), fieldID: "logs.search.field") {
+                    search = ""
+                    showsSearch = false
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
-            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
             ChipRow {
                 HStack(spacing: 6) {
                     levelButton("all", title: L10n.text("All Logs"), count: entries.count, color: Brand.accent)
@@ -3861,11 +3857,10 @@ struct TVSettingsView: View {
     @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
     @StoredSetting(LiveStatusProbe.enabledKey) private var showsOnAirBadges = true
     @AppStorage(DisplayModeRule.hdrOnlyKey) private var matchesHDROnly = false
-    @AppStorage(ErrorReports.key) private var sendsErrorReports = true
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = true
+    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
+    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
     @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
     @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
-    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
     @StoredSetting(AgentSettings.enabledKey) private var assistantOn = false
@@ -3895,12 +3890,15 @@ struct TVSettingsView: View {
                 }
             }
             AppLockSettingsSection()
+            let syncStatus = store.iCloudSyncStatus
+            TVSettingsSection {
+                TVSettingsLink(title: L10n.text("iCloud Sync"), value: syncStatus.title, warning: syncStatus.warns) {
+                    ICloudSyncSettingsView()
+                }
+                .accessibilityIdentifier("settings.iCloud")
+            }
             // Only the main profile's library syncs (#1456).
             if store.profile.isMain {
-                TVSettingsSection(footer: L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.")) {
-                    TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
-                        .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-                }
                 // What's watched, checked in on Trakt (#2957). Only in builds with a Trakt app ID.
                 if Trakt.isAvailable {
                     TVSettingsSection { TVSettingsLink(title: L10n.text("Trakt")) { TraktAccountView() } }

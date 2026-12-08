@@ -225,17 +225,20 @@ private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath
     let vault = SecretVault(store: MemorySecretStore(), account: "music-channel-keys", legacyFile: nil)
     defaults.set(MusicQualityPreference.losslessOnly.rawValue, forKey: "musicQuality")
 
-    var preferences = MusicPreferences.load(defaults, keys: vault)
-    #expect(preferences.quality == .losslessOnly)
-    #expect(preferences.downloadQuality == .lossless)
+    let initial = MusicPreferences.load(defaults, keys: vault)
+    #expect(initial.quality == .losslessOnly)
+    #expect(initial.downloadQuality == .lossless)
 
-    preferences.downloadQuality = .standard
-    preferences.save(defaults, keys: vault)
-    #expect(MusicPreferences.loadDownloadQuality(defaults) == .standard)
+    var preferences = initial
+    preferences.quality = .high
+    preferences.save(defaults, keys: vault, changedSince: initial)
+    #expect(defaults.object(forKey: MusicPreferences.downloadQualityKey) == nil)
     #expect(MusicPreferences.load(defaults, keys: vault) == preferences)
 
-    preferences.quality = .high
-    preferences.save(defaults, keys: vault)
+    let previous = preferences
+    preferences.downloadQuality = .standard
+    preferences.save(defaults, keys: vault, changedSince: previous)
+    #expect(MusicPreferences.loadDownloadQuality(defaults) == .standard)
     #expect(MusicPreferences.load(defaults, keys: vault) == preferences)
 }
 

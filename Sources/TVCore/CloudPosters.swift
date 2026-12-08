@@ -29,6 +29,7 @@ public actor CloudPosters {
     private let opener: @Sendable () -> Database?
     /// Opened on first use, off the caller's thread.
     private lazy var database: Database? = opener()
+    private let lookupEnabled: @Sendable () -> Bool
     private let search: @Sendable (String) async throws -> [TMDBMatch.SearchResult]
     private let spacing: Duration
     private var running: [String: Task<Work?, Never>] = [:]
@@ -41,9 +42,11 @@ public actor CloudPosters {
     /// `spacing` is the least time between two searches: about 24 a minute, under the Worker's 60, which the title pages
     /// share. `database`: where finds are kept (nil keeps none).
     init(database: @escaping @autoclosure @Sendable () -> Database? = LookupDatabase.shared, spacing: Duration = .milliseconds(2500),
+         lookupEnabled: @escaping @Sendable () -> Bool = { TMDBMatch.enabled },
          search: @escaping @Sendable (String) async throws -> [TMDBMatch.SearchResult] = { try await TMDBMatch.search($0) }) {
         opener = database
         self.spacing = spacing
+        self.lookupEnabled = lookupEnabled
         self.search = search
     }
 
@@ -62,7 +65,7 @@ public actor CloudPosters {
     /// The work for the name, asking TMDB when nothing is kept. Nil when nothing fits, the name isn't a title, or the
     /// caller went away (its card scrolled off) before its turn.
     public func work(for name: MediaName) async -> Work? {
-        guard name.isTitle, TMDBMatch.enabled else { return nil }
+        guard name.isTitle, lookupEnabled() else { return nil }
         let key = Self.key(name)
         while true {
             if let kept = kept(name) { return kept }

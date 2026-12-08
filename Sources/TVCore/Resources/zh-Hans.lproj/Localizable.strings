@@ -1441,6 +1441,27 @@
 "TV Movie" = "电视电影";
 
 "iCloud Sync" = "iCloud 同步";
+"Needs Attention" = "需要处理";
+"Only the main profile syncs with iCloud." = "只有主档案会与 iCloud 同步。";
+"Check that this device is signed in to iCloud and that this build supports iCloud sync." = "请检查此设备是否已登录 iCloud，以及当前版本是否支持 iCloud 同步。";
+"iCloud reported that this app reached its cloud storage limit." = "iCloud 报告此 App 已达到云端同步容量上限。";
+"Some data exceeds the size limit for iCloud sync." = "部分数据超过 iCloud 同步的大小上限。";
+"The app couldn't read or prepare some iCloud data." = "App 无法读取或准备部分 iCloud 同步数据。";
+"Watched titles and playback progress" = "观看记录与播放进度";
+"Saved media, channels and live categories" = "收藏的内容、频道和直播分类";
+"Subscription lists, imported files and live plugins" = "订阅列表、导入的文件和直播插件";
+"Sources & Layout" = "源与布局";
+"Source choices, folders, tab layout and Watch Now layout" = "源的选择、分组、标签栏与「立即观看」布局";
+"Playlists, music sources and extensions" = "歌单、音乐源和扩展";
+"Manga & Novels" = "漫画与小说";
+"Sources, shelves, bookmarks and reading progress" = "源、书架、书签和阅读进度";
+"Server addresses and settings" = "服务器地址与配置";
+"Playback & Metadata" = "播放与元数据";
+"Episode skip times, music quality and TMDB preferences" = "跳过片头片尾的时间、音乐音质与 TMDB 偏好";
+"Last iCloud Update" = "上次收到 iCloud 更新";
+"What Syncs" = "同步内容";
+"Accounts, passwords and downloads stay on each device." = "账号、密码和下载内容保存在各自设备上。";
+"Content dates show when this device applied iCloud data. A dash means no activity here this session." = "各项时间表示本机合并 iCloud 数据的时间。横线表示本次使用期间没有相关活动。";
 "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "在登录同一 iCloud 账户的设备间同步收藏、继续观看、订阅、来源设置、阅读进度、自建歌单，以及音乐音质和 TMDB 偏好。账号、密码和下载内容保存在各自的设备上。";
 "Danmaku Area" = "弹幕区域";
 "One Line" = "单行";
@@ -2660,6 +2681,15 @@
 "Count back from the end" = "从结尾倒数";
 
 "Match Douban Title" = "匹配豆瓣条目";
+"Douban Comments" = "豆瓣评论";
+"Short Comments" = "短评";
+"Film Reviews" = "影评";
+"Film Review" = "影评";
+"No Short Comments" = "暂无短评";
+"No Film Reviews" = "暂无影评";
+"Couldn't Load Douban Comments" = "无法加载豆瓣评论";
+"%lld out of 5 stars" = "5 星中的 %lld 星";
+"%lld helpful" = "%lld 有用";
 "Douban link or ID" = "豆瓣链接或 ID";
 "Paste the link to the title's Douban page, or the number in it." = "粘贴这部影片的豆瓣页面链接，或链接里的数字 ID。";
 "Could not find a matching Douban title." = "找不到匹配的豆瓣条目。";

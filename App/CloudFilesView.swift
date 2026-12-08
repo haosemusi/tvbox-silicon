@@ -113,6 +113,9 @@ struct CloudFolderView: View {
     #if !os(tvOS)
     /// The list's search text, and the kind of file its tabs show (nil for all).
     @State private var query = ""
+    #if os(macOS)
+    @State private var searching = false
+    #endif
     @State private var kindFilter: CloudFile.Kind?
     #endif
 
@@ -328,8 +331,7 @@ struct CloudFolderView: View {
     #if !os(tvOS)
     // MARK: The list (iPhone, iPad and Mac)
 
-    /// The folder as a page: tabs for the kinds of file in it and a row per file, straight on the page. The Mac adds a
-    /// large title with a search field and a hairline between rows; iPhone and iPad search from the system's field.
+    /// The folder as a page: tabs for the kinds of file in it and a row per file, straight on the page.
     private func browser(_ files: [CloudFile]) -> some View {
         let kinds = Self.kinds(in: files)
         let shown = CloudPins.shared.arrange(files, drive: drive).filter { file in
@@ -376,8 +378,7 @@ struct CloudFolderView: View {
         #else
         return list
             .refreshable { await load() }
-            // Always shown: on a pushed page iOS otherwise tucks the field away until the list is pulled down.
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: L10n.text("Search"))
+            .catalogSearchable(text: $query, prompt: L10n.text("Search"))
         #endif
     }
 
@@ -387,6 +388,7 @@ struct CloudFolderView: View {
     private static let pageMargin: CGFloat = 12, rowSpacing: CGFloat = 2
     #endif
 
+    #if os(macOS)
     private func macHeader(count: Int, search: Bool, layouts: Bool) -> some View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
@@ -406,17 +408,21 @@ struct CloudFolderView: View {
                 .accessibilityIdentifier("files.readComic")
             }
             if search {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(L10n.text("Search"), text: $query).textFieldStyle(.plain)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.tertiary)
+                if searching {
+                    PageSearchInput(text: $query, prompt: L10n.text("Search"), fieldID: "files.search.field") {
+                        query = ""
+                        searching = false
                     }
+                    .frame(maxWidth: 240)
+                } else {
+                    Button { searching = true } label: {
+                        Label(L10n.text("Search"), systemImage: "magnifyingglass").labelStyle(.iconOnly)
+                    }
+                    .controlButton()
+                    .help(L10n.text("Search"))
+                    .keyboardShortcut("f", modifiers: .command)
+                    .accessibilityIdentifier("files.search")
                 }
-                .font(.system(size: 13))
-                .padding(.horizontal, 12).frame(width: 240, height: 34)
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
             }
             if layouts {
                 HStack(spacing: 2) {
@@ -446,6 +452,7 @@ struct CloudFolderView: View {
         .help(L10n.text(choice ? "Show as Posters" : "Show as List"))
         .accessibilityIdentifier(choice ? "files.layout.posters" : "files.layout.list")
     }
+    #endif
 
     private func kindTab(_ kind: CloudFile.Kind?, _ title: String) -> some View {
         let on = kindFilter == kind

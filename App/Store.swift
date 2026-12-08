@@ -911,9 +911,11 @@ import TVCore
 
     /// The key of Settings › Subscriptions › Update on Launch (a global setting, shared by profiles).
     static let autoUpdateKey = "subscriptions.autoUpdate"
+    static let autoUpdateDefault = true
     /// When the setting is on, refreshes every enabled subscription when the app opens (or a profile opens).
     func autoUpdateSubscriptions() async {
-        guard UserDefaults.standard.bool(forKey: Self.autoUpdateKey) else { return }
+        let enabled = UserDefaults.standard.object(forKey: Self.autoUpdateKey) as? Bool ?? Self.autoUpdateDefault
+        guard enabled else { return }
         // The app's launch .task calls restoreSubscription() too, so an import can still be running
         // when this starts just after launch. refreshSubscriptions() drops a refresh while `importing`
         // is set, which silently lost the launch update (#3926). Wait for that import to finish
@@ -1126,40 +1128,40 @@ import TVCore
         let followed = followedShows
         let titles = followedTitles
         let playlists = playlists
-        sync.register("musicPlaylists", current: { playlists.syncValues }, apply: { playlists.adopt($0) })
+        sync.register("musicPlaylists", content: .music, current: { playlists.syncValues }, apply: { playlists.adopt($0) })
         playlists.onChange = { [weak sync] in sync?.changed("musicPlaylists") }
-        sync.register("favorites", current: { favorites.syncValues }, apply: { favorites.adopt($0) })
-        sync.register("favoriteLiveAreas", current: { favorites.liveAreaSyncValues }, apply: { favorites.adoptLiveAreas($0) })
-        sync.register("followedShows", current: { followed.syncValues }, apply: { followed.adopt($0) })
-        sync.register("followedTitles", current: { titles.syncValues }, apply: { titles.adopt($0) })
-        sync.register("history", delay: .seconds(30), modifiedAt: { $0.updatedAt },
+        sync.register("favorites", content: .favorites, current: { favorites.syncValues }, apply: { favorites.adopt($0) })
+        sync.register("favoriteLiveAreas", content: .favorites, current: { favorites.liveAreaSyncValues }, apply: { favorites.adoptLiveAreas($0) })
+        sync.register("followedShows", content: .following, current: { followed.syncValues }, apply: { followed.adopt($0) })
+        sync.register("followedTitles", content: .following, current: { titles.syncValues }, apply: { titles.adopt($0) })
+        sync.register("history", content: .history, delay: .seconds(30), modifiedAt: { $0.updatedAt },
                       current: { Dictionary(history.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { history.adopt($0.map(\.value)) })
-        sync.register("subscriptions", current: { [weak self] in self?.syncedSubscriptions ?? [:] }, apply: { [weak self] in self?.adoptSubscriptions($0) })
+        sync.register("subscriptions", content: .subscriptions, current: { [weak self] in self?.syncedSubscriptions ?? [:] }, apply: { [weak self] in self?.adoptSubscriptions($0) })
         // After the list, so a file arrives in the same merge as the subscription that names it (#1235).
-        sync.register("importedFiles", current: { [weak self] in ImportedFiles.syncedTexts(for: self?.subscriptions.map(\.address) ?? []) },
+        sync.register("importedFiles", content: .subscriptions, current: { [weak self] in ImportedFiles.syncedTexts(for: self?.subscriptions.map(\.address) ?? []) },
                       apply: { [weak self] items in
                           guard ImportedFiles.adopt(Dictionary(items.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })) else { return }
                           Task { await self?.restoreSubscriptionWhenIdle() }
                       })
-        sync.register("pinnedSources", current: { CloudSync.ranks(pinned.savedKeys) }, apply: { pinned.adopt(CloudSync.ordered($0)) })
-        sync.register("watchNowLayout", current: { CloudSync.ranks(watchNow.savedKeys) }, apply: { watchNow.adopt(CloudSync.ordered($0)) })
-        sync.register("pinnedTabs", current: { CloudSync.ranks(tabs.savedKeys) }, apply: { tabs.adopt(CloudSync.ordered($0)) })
-        sync.register("tabOrder", current: { CloudSync.ranks(layout.savedOrderKeys) }, apply: { layout.adoptOrder(CloudSync.ordered($0)) })
-        sync.register("hiddenTabs", current: { Dictionary(layout.savedHiddenKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
+        sync.register("pinnedSources", content: .sourceChoices, current: { CloudSync.ranks(pinned.savedKeys) }, apply: { pinned.adopt(CloudSync.ordered($0)) })
+        sync.register("watchNowLayout", content: .sourceChoices, current: { CloudSync.ranks(watchNow.savedKeys) }, apply: { watchNow.adopt(CloudSync.ordered($0)) })
+        sync.register("pinnedTabs", content: .sourceChoices, current: { CloudSync.ranks(tabs.savedKeys) }, apply: { tabs.adopt(CloudSync.ordered($0)) })
+        sync.register("tabOrder", content: .sourceChoices, current: { CloudSync.ranks(layout.savedOrderKeys) }, apply: { layout.adoptOrder(CloudSync.ordered($0)) })
+        sync.register("hiddenTabs", content: .sourceChoices, current: { Dictionary(layout.savedHiddenKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { layout.adoptHidden($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
-        sync.register("hiddenSources", current: { Dictionary(hidden.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
+        sync.register("hiddenSources", content: .sourceChoices, current: { Dictionary(hidden.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { hidden.adopt($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
-        sync.register("searchSources", current: { Dictionary(searched.syncItems.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
+        sync.register("searchSources", content: .sourceChoices, current: { Dictionary(searched.syncItems.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { searched.adoptSync($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
-        sync.register("hiddenLiveSources", current: { Dictionary(hiddenLive.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
+        sync.register("hiddenLiveSources", content: .sourceChoices, current: { Dictionary(hiddenLive.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { hiddenLive.adopt($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
-        sync.register("sourceOrder", current: { CloudSync.ranks(order.savedKeys) }, apply: { order.adopt(CloudSync.ordered($0)) })
+        sync.register("sourceOrder", content: .sourceChoices, current: { CloudSync.ranks(order.savedKeys) }, apply: { order.adopt(CloudSync.ordered($0)) })
         // Only "on" is an item: a new device's default (off) is no change, so it can't switch the order off everywhere.
-        sync.register("sourceOrderOn", current: { order.enabled ? ["on": true] : [:] }, apply: { if order.enabled == $0.isEmpty { order.enabled = !$0.isEmpty } })
-        sync.register("sourceFolders", current: { folders.syncValues }, apply: { folders.adopt($0.map(\.value)) })
+        sync.register("sourceOrderOn", content: .sourceChoices, current: { order.enabled ? ["on": true] : [:] }, apply: { if order.enabled == $0.isEmpty { order.enabled = !$0.isEmpty } })
+        sync.register("sourceFolders", content: .sourceChoices, current: { folders.syncValues }, apply: { folders.adopt($0.map(\.value)) })
         // AList, WebDAV and Emby servers, by address only: passwords stay in the local file (#2884).
-        sync.register("alistServers", current: { AListServers.syncValues }, apply: { AListServers.adopt($0) })
+        sync.register("alistServers", content: .mediaServers, current: { AListServers.syncValues }, apply: { AListServers.adopt($0) })
         favorites.onChange = { sync.changed("favorites") }
         favorites.onLiveAreasChange = { sync.changed("favoriteLiveAreas") }
         followed.onChange = { sync.changed("followedShows") }
@@ -1196,7 +1198,7 @@ import TVCore
     }
 
     private func setUpPreferenceSync(_ sync: CloudSync) {
-        sync.register("catalogPreferences", current: { [weak self] in self?.syncedPreferences ?? [:] }, apply: { [weak self] in
+        sync.register("catalogPreferences", content: .preferences, current: { [weak self] in self?.syncedPreferences ?? [:] }, apply: { [weak self] in
             self?.adoptPreferences($0)
         })
         lastSyncedPreferences = syncedPreferences
@@ -1237,22 +1239,22 @@ import TVCore
         let lx = LXSourceLibrary.shared, extensions = MusicExtensionLibrary.shared, manga = MangaSources.shared
         let novels = NovelSources.shared, plugins = LivePlugins.shared
         let skipDefaults = playbackDefaults
-        sync.register("episodeSkipTimes", current: { EpisodeSkipSettings.syncValues(defaults: skipDefaults) },
+        sync.register("episodeSkipTimes", content: .preferences, current: { EpisodeSkipSettings.syncValues(defaults: skipDefaults) },
                       apply: { EpisodeSkipSettings.adopt($0, defaults: skipDefaults) })
-        sync.register("musicSources", current: { lx.syncValues }, apply: { lx.adopt($0) })
-        sync.register("musicExtensions", current: { extensions.syncValues }, apply: { extensions.adopt($0) })
-        sync.register("mangaRepositories", current: { manga.syncRepositories }, apply: { manga.adoptRepositories($0) })
-        sync.register("mangaSources", current: { manga.syncValues }, apply: { manga.adopt($0) })
-        sync.register("novelLists", current: { novels.syncLists }, apply: { novels.adoptLists($0) })
-        sync.register("novelSwitches", current: { novels.syncSwitches }, apply: { novels.adoptSwitches($0) })
-        sync.register("livePluginSources", current: { plugins.syncSources }, apply: { plugins.adoptSources($0) })
-        sync.register("livePlugins", current: { plugins.syncInstalled }, apply: { plugins.adoptInstalled($0) })
-        sync.register("mangaFavorites", current: { MangaLibrary.syncValues(MangaStore.shared.favorites) },
+        sync.register("musicSources", content: .music, current: { lx.syncValues }, apply: { lx.adopt($0) })
+        sync.register("musicExtensions", content: .music, current: { extensions.syncValues }, apply: { extensions.adopt($0) })
+        sync.register("mangaRepositories", content: .reading, current: { manga.syncRepositories }, apply: { manga.adoptRepositories($0) })
+        sync.register("mangaSources", content: .reading, current: { manga.syncValues }, apply: { manga.adopt($0) })
+        sync.register("novelLists", content: .reading, current: { novels.syncLists }, apply: { novels.adoptLists($0) })
+        sync.register("novelSwitches", content: .reading, current: { novels.syncSwitches }, apply: { novels.adoptSwitches($0) })
+        sync.register("livePluginSources", content: .subscriptions, current: { plugins.syncSources }, apply: { plugins.adoptSources($0) })
+        sync.register("livePlugins", content: .subscriptions, current: { plugins.syncInstalled }, apply: { plugins.adoptInstalled($0) })
+        sync.register("mangaFavorites", content: .reading, current: { MangaLibrary.syncValues(MangaStore.shared.favorites) },
                       apply: { MangaStore.shared.adoptFavorites($0) })
-        sync.register("mangaHistory", delay: .seconds(30), modifiedAt: { $0.updated }, current: { MangaLibrary.syncValues(MangaStore.shared.history) },
+        sync.register("mangaHistory", content: .reading, delay: .seconds(30), modifiedAt: { $0.updated }, current: { MangaLibrary.syncValues(MangaStore.shared.history) },
                       apply: { MangaStore.shared.adoptHistory($0) })
         // A book's place orders by when it moved; its bookmarks by when they were noticed (`CloudSyncLedger.note`).
-        sync.register("novelShelf", delay: .seconds(30), movedAt: { $0.updated }, current: { NovelLibrary.syncValues(NovelStore.shared.shelf) },
+        sync.register("novelShelf", content: .reading, delay: .seconds(30), movedAt: { $0.updated }, current: { NovelLibrary.syncValues(NovelStore.shared.shelf) },
                       apply: { NovelStore.shared.adoptShelf($0) })
         guard sourceSyncObservers.isEmpty else { return }
         let kinds: [(Notification.Name, [String])] = [
@@ -1470,19 +1472,19 @@ import TVCore
     /// Starts a search without leaving the current section. A detail page pushes its own Global Search page so Back
     /// returns to that detail page instead of replacing it with the Search tab.
     @discardableResult
-    func startVideoSearch(_ title: String) -> Bool {
+    func startVideoSearch(_ title: String, acrossSources: Bool = false) -> Bool {
         guard let config = subscription else { return false }
         let keyword = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !keyword.isEmpty else { return false }
         rememberVideoSearch(keyword)
-        searchModel.search(keyword, config: config) { [weak self] site in
+        searchModel.search(keyword, config: config, acrossSources: acrossSources) { [weak self] site in
             self?.leftOutOfSearch(site, origin: config.origin) ?? false
         }
         return true
     }
 
-    func searchVideos(_ title: String) {
-        guard startVideoSearch(title) else { return }
+    func searchVideos(_ title: String, acrossSources: Bool = false) {
+        guard startVideoSearch(title, acrossSources: acrossSources) else { return }
         videoSearchRevision += 1
         // Remember where this search came from so Global Search's edge swipe can go back (#3242).
         if section != .search { sectionBeforeSearch = section }

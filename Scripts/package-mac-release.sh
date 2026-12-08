@@ -205,6 +205,10 @@ for ARCH in arm64 x86_64; do
     [ "$f" = "$WIDGETS/Contents/MacOS/YingxiaWidgets" ] && continue
     [[ $f == "$SPARKLE"/* ]] && continue
     file -b "$f" | grep -q '^Mach-O' || continue
+    # Keep the runtime's exported symbols for workers and extension modules.
+    case "$f" in
+      "$APP/Contents/Resources/ScriptHost/node"|"$APP/Contents/Resources/PythonHost/"*) xcrun strip -x "$f" ;;
+    esac
     if [ -x "$f" ] && file -b "$f" | grep -q executable; then sign --entitlements "$HOST_ENT" "$f"; else sign "$f"; fi
     count=$((count + 1))
   done < <(find "$APP/Contents" -type f -print0)

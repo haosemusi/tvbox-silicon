@@ -4,25 +4,22 @@ import TVCore
 /// Watched titles, newest first: resume where you left off, or select titles to remove.
 struct PlaybackHistoryView: View {
     @Environment(Store.self) private var store
-    @State private var query = ""
+    @Environment(\.openRoute) private var openRoute
     @State private var managing = false
     @State private var selected = Set<String>()
     @State private var confirmsDelete = false
     @State private var deletionIDs = Set<String>()
     private var history: PlaybackHistory { store.playbackHistory }
-    private var visibleEntries: [PlaybackHistoryEntry] { store.visibleHistory }
-    private var entries: [PlaybackHistoryEntry] {
-        visibleEntries.filter { query.isEmpty || $0.context.videoName.localizedCaseInsensitiveContains(query) || $0.context.sourceName.localizedCaseInsensitiveContains(query) }
-    }
+    private var entries: [PlaybackHistoryEntry] { store.visibleHistory }
 
     var body: some View {
         Group {
-            if visibleEntries.isEmpty {
+            if entries.isEmpty {
                 EmptyPage(symbol: AppSection.history.icon, title: L10n.text("No Playback History Yet"),
                           message: L10n.text("Videos you watch appear here, ready to pick up where you left off."),
                           action: L10n.text("Browse Sources"), actionSymbol: AppSection.sites.icon, perform: { store.section = .sites })
             } else {
-                content.catalogSearchable(text: $query, prompt: L10n.text("Search history"))
+                content
             }
         }
         .screenBackdrop()
@@ -31,21 +28,21 @@ struct PlaybackHistoryView: View {
         #if !os(tvOS)
         // The page's actions live in the bar and, while managing, on a floating bar: both are the system's Liquid Glass.
         .toolbar {
-            if !visibleEntries.isEmpty { barActions }
-            // Switching sections replaces the page on the More stack rather than pushing another, so Back leaves the
-            // pair at once however often the two were swapped.
+            if !entries.isEmpty { barActions }
             if !managing {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(AppSection.favorites.title, systemImage: AppSection.favorites.icon) { store.section = .favorites }
-                        .help(AppSection.favorites.title)
-                        .accessibilityIdentifier("history.favorites")
+                    Button(AppSection.favorites.title, systemImage: AppSection.favorites.icon) {
+                        openRoute?(Route { AnyView(FavoritesView(openedFromHistory: true)) })
+                    }
+                    .help(AppSection.favorites.title)
+                    .accessibilityIdentifier("history.favorites")
                 }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { if managing { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .animation(.smooth(duration: 0.25), value: managing)
         #endif
-        .onChange(of: visibleEntries.isEmpty) { _, empty in if empty { managing = false; selected.removeAll() } }
+        .onChange(of: entries.isEmpty) { _, empty in if empty { managing = false; selected.removeAll() } }
         #if DEBUG
         // `-qaManageHistory 1` opens the page already managing, with the first two titles selected.
         .onAppear {
@@ -116,14 +113,6 @@ struct PlaybackHistoryView: View {
             ToolbarItem(placement: .primaryAction) {
                 Button(L10n.text("Manage history"), systemImage: "checklist") { managing = true }.accessibilityIdentifier("history.manage")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button(L10n.text("Clear history"), systemImage: "trash", role: .destructive) {
-                        deletionIDs = Set(visibleEntries.map(\.id)); confirmsDelete = true
-                    }
-                } label: { Label(L10n.text("More"), systemImage: "ellipsis") }
-                .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: deleteChosen)
-            }
         }
     }
 
@@ -165,10 +154,6 @@ struct PlaybackHistoryView: View {
                     Label(L10n.text("Manage history"), systemImage: "checklist").lineLimit(1).fixedSize()
                 }
                 .controlButton().accessibilityIdentifier("history.manage")
-                Button { deletionIDs = Set(visibleEntries.map(\.id)); confirmsDelete = true } label: {
-                    Label(L10n.text("Clear history"), systemImage: "trash").lineLimit(1).fixedSize()
-                }
-                .controlButton()
             }
     }
     #endif
@@ -186,8 +171,8 @@ enum HistoryFormat {
     }
 }
 
-/// A watched title as a poster card, with progress along the poster's foot. Continue Watching shows
-/// the episode; the History page (`details`) adds the source and where playback resumes.
+/// A watched title as a poster card, with progress on the poster. The History page (`details`)
+/// adds the source and a status for finished or watched titles.
 struct HistoryCard: View {
     @Environment(Store.self) private var store
     @Environment(\.stripDrag) private var drag
@@ -394,8 +379,10 @@ struct HistoryCard: View {
             if details {
                 Text("\(episodeLabel) · \(SourceLabel(entry.context.sourceName).text)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
-                Text(HistoryFormat.status(entry)).font(.caption).monospacedDigit().foregroundStyle(.tertiary).lineLimit(1)
-                    .cardCaption()
+                if entry.isWatched || entry.completed {
+                    Text(HistoryFormat.status(entry)).font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                        .cardCaption()
+                }
             } else {
                 // The poster already says how far; the line names the episode.
                 Text(episodeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
@@ -453,11 +440,8 @@ struct WatchedMenuButtons: View {
     }
 }
 
-extension View {
-    /// Asks before removing history. Off Apple TV it hangs on the button that asked (the selection bar's Delete or
-    /// the bar's More menu, never both on screen): an iPad shows it as a popover pointing at its source, and hung on
-    /// the whole page it pointed at the top edge, under the tab bar, its title cut off and its message gone (#3446).
-    /// Shared with Watch Now's Clear history button (#3520), so the same confirmation guards both places.
+private extension View {
+    /// Asks before removing history. On iPad the popover points at the selection bar's Delete button (#3446).
     func historyDeleteConfirmation(isPresented: Binding<Bool>, perform: @escaping () -> Void) -> some View {
         confirmationDialog(L10n.text("Remove selected history and its cached content?"), isPresented: isPresented, titleVisibility: .visible) {
             Button(L10n.text("Remove from history"), role: .destructive, action: perform)

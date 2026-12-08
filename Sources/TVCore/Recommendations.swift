@@ -144,7 +144,7 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
         }
         busy = true
         do {
-            let result = try await client.recommendationPage()
+            let result = try await client.recommendationPage(preferCategories: true)
             try Task.checkCancellation()
             guard generation == token else { return }
             items = result.items; categories = result.categories; busy = false

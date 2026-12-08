@@ -83,7 +83,7 @@ import Testing
         for (number, expected) in [(1, 6.4), (2, 8.1)] {
             let score = await DoubanRating.seasonScore(tmdbID: id, name: "法警小队", originalName: "Marshals",
                                                        season: number, year: 2026, session: session)
-            #expect(score == DoubanRating.Score(value: expected, count: 123, season: number))
+            #expect(score == DoubanRating.Score(value: expected, count: 123, season: number, subjectID: String(number)))
         }
         #expect(await DoubanRating.seasonScore(tmdbID: id, name: "法警小队", originalName: "Marshals",
                                                season: 3, year: 2026, session: session) == nil)
@@ -110,7 +110,7 @@ import Testing
         let second = Video(id: "source-2", name: "法警小队 第2季", year: "2026", category: "电视剧")
         let match = try await DoubanRating.sourceMatch(second, listVideo: second, key: UUID().uuidString, session: session)
         #expect(match?.id == "2")
-        #expect(match?.score == DoubanRating.Score(value: 8.1, count: 123, season: 2))
+        #expect(match?.score == DoubanRating.Score(value: 8.1, count: 123, season: 2, subjectID: "2"))
 
         let origin = URL(string: "https://example.com")!
         let supplied = try #require(Video(json: ["vod_id": .string("foo"), "vod_douban_url": .string(
@@ -128,6 +128,15 @@ import Testing
         defer { UserDefaults.standard.removeObject(forKey: "douban.subject-choices.\(key)") }
         #expect(DoubanRating.chosenSubject(for: key) == selection.id)
         #expect(try await DoubanRating.sourceMatch(wrong, listVideo: wrong, key: key, session: session) == selection)
+    }
+
+    @Test func oldCacheRowsKeepTheirScoresAndRecoverTheSubjectID() throws {
+        let json = #"""
+        {"score":{"value":8.1,"count":123,"season":2},"date":0,"lasts":86400,
+         "match":{"id":"2","title":"法警小队 第二季","mediaType":"tv","season":2}}
+        """#
+        let cached = try JSONDecoder().decode(DoubanRating.Entry.self, from: Data(json.utf8))
+        #expect(cached.linkedScore == DoubanRating.Score(value: 8.1, count: 123, season: 2, subjectID: "2"))
     }
 }
 

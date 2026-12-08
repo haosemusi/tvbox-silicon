@@ -22,5 +22,5 @@
 
 ## Local deliverables
 
-- Unsigned iOS IPAs from local Release builds live in `build/release-unsigned/`
-  (e.g. `build/release-unsigned/Yingxia-1.8.36-ios-unsigned.ipa`); keep that folder and name pattern.
+- Unsigned iOS IPAs from local Release builds live in `build/release-unsigned/` and use the filename
+  `JustSee-<version>-ios-unsigned.ipa`.

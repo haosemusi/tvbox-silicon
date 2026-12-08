@@ -306,15 +306,19 @@ public struct CatalogPage: Sendable {
         categories = []; self.videos = videos; self.pageCount = pageCount; coverRatio = nil
     }
     public init(json: [String: JSONValue], origin: URL) {
+        categories = Self.categories(from: json)
+        videos = (json["list"]?.array ?? []).compactMap { $0.object.flatMap { Video(json: $0, origin: origin) } }
+        pageCount = max(1, json["pagecount"]?.int ?? 1)
+        coverRatio = CoverShape.ratio(style: json["style"])
+    }
+
+    static func categories(from json: [String: JSONValue]) -> [Category] {
         let filters = CategoryFilter.all(json["filters"])
-        categories = (json["class"]?.array ?? []).compactMap {
+        return (json["class"]?.array ?? []).compactMap {
             guard let v = $0.object, let id = v["type_id"]?.string else { return nil }
             return Category(id: id, name: v["type_name"]?.string.map(HTMLText.name) ?? id, filters: filters[id] ?? [],
                             coverRatio: CoverShape.ratio(style: v["style"]) ?? CoverShape.ratio(v["ratio"]))
         }
-        videos = (json["list"]?.array ?? []).compactMap { $0.object.flatMap { Video(json: $0, origin: origin) } }
-        pageCount = max(1, json["pagecount"]?.int ?? 1)
-        coverRatio = CoverShape.ratio(style: json["style"])
     }
 }
 
@@ -505,12 +509,16 @@ public struct CatalogClient: Sendable {
         _ = try await PluginQueue.retrying(delays: [1, 2]) { try await request(site.type == 4 ? ["filter": "true"] : [:], fresh: true) }
     }
     public func home() async throws -> CatalogPage {
-        CatalogPage(json: try await homeJSON(), origin: origin)
+        let json = try await homeJSON()
+        return CatalogPage(json: try await addingHomePosters(to: json), origin: origin)
     }
-    /// The source's home answer. A CMS API (type 1) answers its plain home call like `ac=list`: names and remarks
-    /// but no `vod_pic`. As other TVBox clients do, the posters then come from one `ac=detail` call for those ids.
+
     private func homeJSON() async throws -> [String: JSONValue] {
-        let json = try await request(site.type == 4 ? ["filter": "true"] : [:])
+        try await request(site.type == 4 ? ["filter": "true"] : [:])
+    }
+
+    /// A CMS API (type 1) home can omit `vod_pic`. Fetch the missing posters in one `ac=detail` call.
+    private func addingHomePosters(to json: [String: JSONValue]) async throws -> [String: JSONValue] {
         guard site.type == 1, let list = json["list"]?.array else { return json }
         let ids = Self.idsMissingPosters(list)
         guard !ids.isEmpty else { return json }
@@ -547,14 +555,17 @@ public struct CatalogClient: Sendable {
         }
     }
     public func recommendations() async throws -> [Recommendation] { try await recommendationPage().items }
-    /// The home answer as recommendations plus the source's categories, from one plugin call.
-    public func recommendationPage() async throws -> (items: [Recommendation], categories: [Category]) {
+    /// Watch Now opens the first browsable category for most sources. That category has its own covers.
+    public func recommendationPage(preferCategories: Bool = false) async throws -> (items: [Recommendation], categories: [Category]) {
         let json = try await homeJSON()
+        let categories = CatalogPage.categories(from: json)
+        let opensCategory = preferCategories && !site.isBilibili && categories.contains { !$0.isRecommendations }
+        let home = opensCategory ? json : try await addingHomePosters(to: json)
         var seen = Set<String>()
-        let items = (json["list"]?.array ?? []).compactMap { entry in
+        let items = (home["list"]?.array ?? []).compactMap { entry in
             entry.object.flatMap { Recommendation(json: $0, origin: origin, isIndex: (site.raw["indexs"]?.int ?? 0) == 1) }
         }.filter { seen.insert($0.id).inserted }
-        return (items, CatalogPage(json: json, origin: origin).categories)
+        return (items, categories)
     }
     /// A search (`query`) or one page of a category, narrowed by the category's filter `choices` (key to value).
     public func list(category: String?, query: String, page: Int, filters choices: [String: String] = [:]) async throws -> CatalogPage {

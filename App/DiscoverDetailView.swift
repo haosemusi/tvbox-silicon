@@ -8,6 +8,7 @@ struct DiscoverDetailView: View {
     @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var appColorScheme
+    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
     let item: TMDBCatalog.Item
     /// The name the card this page opened from had, when that was Douban's (#2744). Sources list a title under the
     /// name it was released here under ("可能的爱"), which TMDB's zh-TW name for it ("假如愛有如果") never matches.
@@ -254,8 +255,10 @@ struct DiscoverDetailView: View {
                         }
                         discoverEpisodes
                         if let details {
-                            if !details.cast.isEmpty { people(details.cast, title: L10n.text("Cast")) }
-                            if details.crew.contains(where: { $0.profile != nil }) { people(details.crew, title: L10n.text("Crew")) }
+                            if looksUpTMDB {
+                                if !details.cast.isEmpty { people(details.cast, title: L10n.text("Cast")) }
+                                if details.crew.contains(where: { $0.profile != nil }) { people(details.crew, title: L10n.text("Crew")) }
+                            }
                             if let studios = details.studios, !studios.isEmpty { studioRail(studios) }
                             if !details.genres.isEmpty { genreRail(details) }
                             if let images = details.stills, !images.isEmpty { stillRail(images) }
@@ -658,7 +661,7 @@ struct DiscoverDetailView: View {
                 fact(L10n.text("Release Date"), details.date ?? "—")
                 fact(L10n.text("Country / Region"), countries(details))
                 fact(L10n.text("Status"), details.status.map { L10n.text($0) } ?? "—")
-                if !details.crew.isEmpty { fact(L10n.text("Crew"), details.crew.map(\.name).joined(separator: " / ")) }
+                if looksUpTMDB, !details.crew.isEmpty { fact(L10n.text("Crew"), details.crew.map(\.name).joined(separator: " / ")) }
             }.padding(18).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 20)).padding(.horizontal, 20)
         }
     }
@@ -1392,8 +1395,10 @@ extension DiscoverDetailView {
                 }
                 discoverEpisodes
                 if let details {
-                    if !details.cast.isEmpty { tvPeople(details.cast, title: L10n.text("Cast")) }
-                    if details.crew.contains(where: { $0.profile != nil }) { tvPeople(details.crew, title: L10n.text("Crew")) }
+                    if looksUpTMDB {
+                        if !details.cast.isEmpty { tvPeople(details.cast, title: L10n.text("Cast")) }
+                        if details.crew.contains(where: { $0.profile != nil }) { tvPeople(details.crew, title: L10n.text("Crew")) }
+                    }
                     if !details.genres.isEmpty { tvGenres(details) }
                     if let images = details.stills, !images.isEmpty { tvStills(images) }
                     if let recommendations = details.recommendations, !recommendations.isEmpty { tvRelated(recommendations) }

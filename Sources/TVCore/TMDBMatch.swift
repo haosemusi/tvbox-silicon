@@ -9,10 +9,11 @@ import Foundation
 public enum TMDBMatch {
     /// Settings › Look Up on TMDB.
     public static let key = "tmdbLookups"
+    public static let defaultEnabled = false
     /// Settings › Keep the Source's Own Intro (#3381): the matched source's synopsis leads, TMDB's overview follows.
     public static let introKey = "tmdbKeepSourceIntro"
     public static var keepsSourceIntro: Bool { UserDefaults.standard.bool(forKey: introKey) }
-    public static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    public static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultEnabled }
     static let endpoint = URL(string: "https://yingxia-tmdb.getmegaportal.com/v1/")!
 
     /// Debug builds can point at a local Worker: `-qaTMDB http://127.0.0.1:8787/v1/`.

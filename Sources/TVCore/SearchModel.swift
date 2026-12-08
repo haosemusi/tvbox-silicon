@@ -4,6 +4,8 @@ import Observation
 @MainActor @Observable public final class SearchModel {
     public var draft = ""
     public var selectedSource: String?
+    /// Widening a source search applies to this run and its retries.
+    public private(set) var searchesAcrossSources = false
     public var results: [SearchSourceResult] = [] { didSet { revision &+= 1 } }
     public private(set) var activeSources: [SearchSourceActivity] = []
     /// Sources this search has yet to ask, in the order it asks them; each leaves the list as it starts.
@@ -276,7 +278,7 @@ import Observation
     public func reset() {
         stop()
         draft = ""; keyword = ""; results = []; completed = 0; total = 0; paused = []; asking = []
-        selectedSource = nil; scrollID = nil; stopped = false
+        selectedSource = nil; searchesAcrossSources = false; scrollID = nil; stopped = false
         clearPages()
         store?.discard(owner: owner); storeRun = nil; subscriptionID = nil
         excluded = { _ in false }
@@ -308,14 +310,16 @@ import Observation
         results.filter { !hidden($0.site) }
     }
 
-    public func search(_ query: String, config: Subscription, excluding hidden: @escaping @MainActor (Site) -> Bool = { _ in false }) {
+    public func search(_ query: String, config: Subscription, acrossSources: Bool = false,
+                       excluding hidden: @escaping @MainActor (Site) -> Bool = { _ in false }) {
         let value = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
         let identity = "\(config.origin)|\(config.importedAt.timeIntervalSince1970)"
         if subscriptionID != identity { reset(); subscriptionID = identity }
         excluded = hidden
-        if busy && keyword == value { return }
+        if busy && keyword == value && searchesAcrossSources == acrossSources { return }
         stop()
+        searchesAcrossSources = acrossSources
         keyword = value; draft = value; results = []; completed = 0
         clearPages()
         let eligible = Self.eligible(config.sites, jarURL: config.spiderURL, excluding: hidden)
@@ -323,7 +327,7 @@ import Observation
         paused = eligible.filter { SourceHealth.shared.paused($0, origin: config.origin, now: now) }
         let held = Set(paused.map(\.id))
         var sites = eligible.filter { !held.contains($0.id) }
-        let preferred = Self.carriedChoice()
+        let preferred = acrossSources ? nil : Self.carriedChoice()
         selectedSource = sites.contains { $0.id == preferred } ? preferred : nil; scrollID = nil
         // #3307: with the chosen-source restriction on, the chosen source is the whole search and the others are
         // never asked, so a long list of them answers in the time of one. A chosen source that isn't in this
@@ -364,7 +368,7 @@ import Observation
         let sites = Self.restricted(Self.eligible(config.sites, jarURL: config.spiderURL, excluding: excluded).filter {
             retryFailures ? failed.contains($0.id) || held.contains($0.id) || (interrupted && !finished.contains($0.id))
                 : !finished.contains($0.id) && !held.contains($0.id)
-        }, to: selectedSource)
+        }, to: searchesAcrossSources ? nil : selectedSource)
         if retryFailures {
             results.removeAll { failed.contains($0.id) }; completed = results.count + omittedSources.count
             rebuildPayloadBudget()

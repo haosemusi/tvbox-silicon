@@ -237,7 +237,7 @@ import TVCore
         list.append(flag("icloud_sync", CloudSync.enabledKey, "iCloud Sync", page: general, standard: true, anchor: "iCloudSync",
                          keywords: ["sync", "同步"], available: { $0.cloudSync != nil },
                          changed: { store, on in store.cloudSync?.setEnabled(on) }))
-        list.append(flag("update_subscriptions_on_launch", Store.autoUpdateKey, "Update on Launch", page: general, standard: false,
+        list.append(flag("update_subscriptions_on_launch", Store.autoUpdateKey, "Update on Launch", page: general, standard: Store.autoUpdateDefault,
                          keywords: ["subscription", "refresh", "订阅", "更新"], available: { !$0.subscriptions.isEmpty }))
 
         // Watch Now
@@ -388,9 +388,9 @@ import TVCore
                           keywords: ["hdr", "strength", "brightness", "强度", "亮度"], available: { _ in VideoEnhancement.canConvertHDR }))
 
         // Privacy
-        list.append(flag("send_error_reports", ErrorReports.key, "Send Error Reports", page: privacy, standard: true, anchor: "errorReports",
+        list.append(flag("send_error_reports", ErrorReports.key, "Send Error Reports", page: privacy, standard: ErrorReports.defaultEnabled, anchor: "errorReports",
                          keywords: ["crash", "report", "崩溃"], changed: { _, on in if !on { ErrorReports.shared.discard() } }))
-        list.append(flag("look_up_titles_on_tmdb", TMDBMatch.key, "Look Up Titles on TMDB", page: privacy, standard: true,
+        list.append(flag("look_up_titles_on_tmdb", TMDBMatch.key, "Look Up Titles on TMDB", page: privacy, standard: TMDBMatch.defaultEnabled,
                          anchor: "tmdbLookup", keywords: ["tmdb", "poster", "metadata"]))
         list.append(flag("load_through_yingxia", MetadataProxy.key, "Load Pictures and Info Through Yingxia", page: privacy, standard: true,
                          anchor: "metadataProxy", keywords: ["proxy", "cloudflare", "douban", "poster", "代理"]))

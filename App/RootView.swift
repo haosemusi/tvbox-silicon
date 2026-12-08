@@ -168,7 +168,7 @@ struct RootView: View {
                 NSApp.keyWindow?.makeFirstResponder(nil)
                 // Each section keeps its own stack now, so switching sections no longer clears it.
             }
-            .onChange(of: store.videoSearchRevision) { detailPath = NavigationPath() }
+            .onChange(of: store.videoSearchRevision) { detailPath.wrappedValue = NavigationPath() }
             .onChange(of: store.hidesSidebar) { _, hide in
                 if hide { columnsBefore = columns }
                 withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : columnsBefore }
@@ -230,6 +230,8 @@ struct RootView: View {
     /// it, and why: `PhoneTabs.inUse`.
     @AppStorage(PhoneTabs.labelsKey) private var showsTabLabels = true
     @AppStorage(PhoneTabs.collapsesKey) private var collapsesTabBar = true
+    @State private var lastWatchNowTap: ContinuousClock.Instant?
+    @State private var watchNowScrollRequest = 0
     private var phoneTabs: Bool { PhoneTabs.inUse(horizontal: tabSizes.horizontal) }
     /// Sections a phone reaches through More, as arranged in the tab bar editor.
     private var inMore: [AppSection] { PhoneTabs(stored: storedTabs).arranged(slots: barSlots, hiding: store.hiddenSections).more }
@@ -355,8 +357,26 @@ struct RootView: View {
     private var tabSelection: Binding<AppSection> {
         Binding(get: { [tabs, store] in
             tabs.contains(store.section) || !tabs.contains(.more) ? store.section : .more
-        }, set: { [store] in store.section = $0 })
+        }, set: { section in
+            #if os(iOS)
+            recordWatchNowTap(on: section)
+            #endif
+            store.section = section
+        })
     }
+
+    #if os(iOS)
+    private func recordWatchNowTap(on section: AppSection) {
+        guard phoneTabs, section == .home else { lastWatchNowTap = nil; return }
+        let now = ContinuousClock.now
+        if let previous = lastWatchNowTap, now - previous <= .milliseconds(450) {
+            lastWatchNowTap = nil
+            watchNowScrollRequest += 1
+        } else {
+            lastWatchNowTap = now
+        }
+    }
+    #endif
 
     @ViewBuilder private var tabView: some View {
         if #available(iOS 18, tvOS 26, *) {
@@ -431,6 +451,9 @@ struct RootView: View {
             #endif
         } else {
             RouteStack(section: item, stack: sectionPaths.path(for: item), reset: item == .search ? store.videoSearchRevision : 0) { content(item).tvDefaultControls() }
+                #if os(iOS)
+                .environment(\.watchNowScrollRequest, item == .home ? watchNowScrollRequest : 0)
+                #endif
         }
     }
 

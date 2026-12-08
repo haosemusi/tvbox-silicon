@@ -37,7 +37,8 @@ tar -xzf "$JDK_TAR" -C "$X64/jdk" --strip-components 1
 MODULES=$("$JRE/bin/java" --list-modules | sed 's/@.*//' | paste -sd, -)
 arch -x86_64 "$X64/jdk/Contents/Home/bin/jlink" --add-modules "$MODULES" --strip-debug --no-header-files --no-man-pages --output "$X64/jre"
 rm -rf "$OUT/JavaHost"
-rsync -a --exclude /jre build/JavaHost/ "$OUT/JavaHost/"
+rsync -a --exclude /jre --exclude /lib build/JavaHost/ "$OUT/JavaHost/"
+python3 Scripts/package-java-libraries.py build/JavaHost/lib "$OUT/JavaHost/lib"
 # The module image differs only in the target platform its module-info classes record, which the JVM does not
 # check at run time; shaders.metallib is GPU code for the Metal pipeline, the same on both.
 python3 Scripts/merge-universal.py "$JRE" "$X64/jre" "$OUT/JavaHost/jre" --keep-arm64 release \

@@ -5,6 +5,7 @@ import Testing
 private func makeReports(_ name: String) -> (ErrorReports, UserDefaults, URL, () -> Void) {
     let suite = "play-attempt-\(name)-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
+    defaults.set(true, forKey: ErrorReports.key)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     let reports = ErrorReports(defaults: defaults, directory: directory, interval: 0)
     return (reports, defaults, directory, {

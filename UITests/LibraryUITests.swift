@@ -2,7 +2,7 @@ import XCTest
 
 final class LibraryUITests: XCTestCase {
     #if os(iOS)
-    @MainActor func testMusicPlatformPickerAndCacheAreInMyPlaylists() {
+    @MainActor func testMyPlaylistsHidesSignedOutPlatformsAndKeepsCacheShortcut() {
         continueAfterFailure = false
         let app = launch("music", page: nil, extra: ["-qaVersion", "999.0", "-updates.announcedVersion", "999.0"])
         let playlists = app.buttons["music.playlists"]
@@ -14,18 +14,11 @@ final class LibraryUITests: XCTestCase {
         let header = app.navigationBars["我的歌单"]
         let cache = header.buttons["music.downloads"]
         XCTAssertTrue(cache.waitForExistence(timeout: 10))
-        let local = app.buttons["music.playlists.platform.default"]
-        let kugou = app.buttons["music.playlists.platform.kugou"]
-        XCTAssertTrue(local.exists)
-        XCTAssertTrue(kugou.exists)
-        XCTAssertTrue(app.buttons["music.playlists.platform.qq"].exists)
-        let create = app.buttons["新建歌单"]
-        XCTAssertTrue(create.exists)
-        kugou.tap()
-        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 10))
-        XCTAssertFalse(create.exists)
-        local.tap()
-        XCTAssertTrue(create.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["music.playlists.platform.default"].exists)
+        for platform in ["kugou", "qq", "netease", "qishui", "bodian"] {
+            XCTAssertFalse(app.buttons["music.playlists.platform.\(platform)"].exists)
+        }
+        XCTAssertTrue(app.buttons["新建歌单"].exists)
         cache.tap()
         XCTAssertTrue(app.navigationBars["已缓存的歌曲"].waitForExistence(timeout: 10))
     }
@@ -76,6 +69,24 @@ final class LibraryUITests: XCTestCase {
         wait(muted, "value == %@", "false")
         app.typeKey(.space, modifierFlags: [])
         wait(paused, "value == %@", "false")
+    }
+
+    @MainActor func testWatchPageShowsPreparingWhileAutoplayGetsTheLink() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-autoplay", extra: [
+            "-watchPage.autoPlay", "1", "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+
+        let preparing = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "正在准备播放")).firstMatch
+        let position = app.staticTexts["player.qa.position"]
+        XCTAssertTrue(preparing.waitForExistence(timeout: 2))
+        XCTAssertFalse(position.exists)
+        wait(position, "value.doubleValue >= %@.doubleValue", "1")
+        XCTAssertFalse(preparing.exists)
     }
     #endif
 
@@ -158,7 +169,7 @@ final class LibraryUITests: XCTestCase {
         app.buttons["cache.clear"].tap(); app.buttons["cache.confirmClear"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["单集弹幕：0"].waitForExistence(timeout: 10))
     }
-    @MainActor func testPinnedSourcesShortcutOpensPinnedGroup() {
+    @MainActor func testWatchNowOpensPinnedSourcesFromSourcePicker() {
         continueAfterFailure = false
         var app = launch("sites", page: "site:qa-standard")
         let pin = app.buttons["source.pin.qa-standard"]
@@ -166,27 +177,218 @@ final class LibraryUITests: XCTestCase {
         if pin.label == "取消置顶" { pin.tap() }
         pin.tap(); app.terminate()
         app = launch("home", page: nil, extra: ["-recommendationSource", "qa-slow", "-homeShows.recommendations", "1"])
-        let shortcut = app.buttons["recommendations.pinned"]
-        XCTAssertTrue(shortcut.waitForExistence(timeout: 20))
-        XCTAssertFalse(app.otherElements["home.pinnedSources"].exists)
-        shortcut.tap()
+        let picker = app.buttons["recommendations.source"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["recommendations.pinned"].exists)
+        picker.tap()
         let group = app.buttons["recommendations.group.pinned"]
         XCTAssertTrue(group.waitForExistence(timeout: 20))
-        XCTAssertTrue(group.isSelected)
+        group.tap()
         let source = app.buttons["recommendations.pick.qa-standard"]
         XCTAssertTrue(source.waitForExistence(timeout: 20))
         source.tap()
         XCTAssertTrue(app.buttons["recommendations.source"].waitForExistence(timeout: 20))
-        app.terminate()
-        app = launch("sites", page: "site:qa-standard")
-        XCTAssertTrue(app.buttons["source.pin.qa-standard"].waitForExistence(timeout: 20))
-        app.buttons["source.pin.qa-standard"].tap(); app.terminate()
-        app = launch("home", page: nil, extra: ["-homeShows.recommendations", "1"])
-        XCTAssertTrue(app.buttons["recommendations.pinned"].waitForExistence(timeout: 20))
-        app.buttons["recommendations.pinned"].tap()
-        XCTAssertTrue(app.buttons["recommendations.group.pinned"].waitForExistence(timeout: 20))
-        XCTAssertFalse(app.buttons["recommendations.pick.qa-standard"].exists)
     }
+
+    #if os(iOS)
+    @MainActor func testLiveSearchOpensFromToolbar() {
+        continueAfterFailure = false
+        let app = launch("live", page: nil)
+        let search = app.buttons["live.search"]
+        let field = app.textFields["live.search.field"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["live.edit"].exists)
+        XCTAssertFalse(field.exists)
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("01")
+        let channel = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "测试频道 01")).firstMatch
+        XCTAssertTrue(channel.waitForExistence(timeout: 15))
+    }
+
+    @MainActor func testLivePlaybackShowsTitleBelowVideoAndKeepsTheFullToolbar() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("live", page: nil, extra: ["-qaPlayChannel", "0"])
+        let back = app.buttons["player.close"]
+        let title = app.staticTexts["player.liveTitle"]
+        let options = app.buttons["player.options"]
+        let subtitles = app.buttons["player.subtitlesMenu"]
+        let playPause = app.buttons["player.playPause"]
+        XCTAssertTrue(options.waitForExistence(timeout: 20))
+        XCTAssertTrue(playPause.waitForExistence(timeout: 10))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(app.buttons["player.danmakuMenu"].isHittable)
+        XCTAssertTrue(subtitles.isHittable)
+        XCTAssertFalse(app.buttons["player.liveMore"].exists)
+
+        let videoTop = back.frame.midY - 38
+        XCTAssertEqual(playPause.frame.midY, videoTop + app.frame.width * 9 / 32, accuracy: 4)
+        XCTAssertGreaterThan(title.frame.minY, videoTop + app.frame.width * 9 / 16)
+
+        subtitles.tap()
+        XCTAssertTrue(app.buttons["添加字幕文件…"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["字幕设置"].exists)
+    }
+
+    @MainActor func testDoubleTappingWatchNowTabScrollsToTop() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("home", page: nil, extra: [
+            "-qaNoCloudSources", "1", "-homeShows.recommendations", "1", "-recommendationSource", "qa-standard",
+            "-phoneTabBarCollapses", "1"
+        ])
+        let picker = app.buttons["recommendations.source"]
+        let tab = app.tabBars.buttons["现在观看"]
+        XCTAssertTrue(app.buttons["recommendations.category.movies"].waitForExistence(timeout: 20))
+        XCTAssertTrue(picker.isHittable)
+        XCTAssertTrue(tab.isHittable)
+        app.swipeUp()
+        XCTAssertFalse(picker.isHittable)
+
+        tab.doubleTap()
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor func testWatchNowLeavesBatchDeletionToHistoryManagement() {
+        continueAfterFailure = false
+        let app = launch("home", page: nil, extra: [
+            "-qaNoCloudSources", "1", "-homeShows.recommendations", "1", "-recommendationSource", "qa-standard",
+            "-qaResetHistory", "1", "-qaSeedHistory", "qa-standard:1,qa-standard:2"
+        ])
+        let picker = app.buttons["recommendations.source"]
+        let history = app.buttons["watchnow.history"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 20))
+        XCTAssertTrue(history.exists)
+        XCTAssertFalse(app.buttons["recommendations.search"].exists)
+        XCTAssertFalse(app.buttons["home.clearHistory"].exists)
+        history.tap()
+
+        XCTAssertTrue(app.buttons["history.resume.1"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["history.resume.2"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["page.search"].exists)
+        XCTAssertFalse(app.navigationBars.buttons["更多"].exists)
+        app.buttons["history.manage"].tap()
+        app.buttons["history.selectAll"].tap()
+        app.buttons["history.deleteSelected"].tap()
+        let confirm = app.buttons["history.confirmDelete"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(app.buttons["history.manage"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["history.resume.1"].exists)
+        XCTAssertFalse(app.buttons["history.resume.2"].exists)
+    }
+
+    @MainActor func testFavoritesOpenedFromHistoryReturnsToHistory() {
+        continueAfterFailure = false
+        let app = launch(page: nil)
+        let favorites = app.buttons["history.favorites"]
+        let history = app.buttons["favorites.history"]
+        let back = app.navigationBars["收藏"].buttons.matching(NSPredicate(
+            format: "identifier != %@ AND label IN %@", "favorites.history", ["播放历史", "返回", "Back"]
+        )).firstMatch
+
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+        favorites.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+
+        favorites.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        history.tap()
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testSiteSearchWidensToGlobalSearch() async throws {
+        continueAfterFailure = false
+        let app = launch("sites", page: "site:qa-standard", extra: [
+            "-qaNoCloudSources", "1", "-searchSource", "qa-standard", "-searchRestrictsToSource", "1"
+        ])
+        let search = app.buttons["site.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        search.tap()
+
+        let field = app.textFields["site.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        let countsURL = URL(string: "http://127.0.0.1:8776/counts")!
+        func counts() async throws -> [String: Int] {
+            let (data, _) = try await URLSession.shared.data(from: countsURL)
+            return try JSONDecoder().decode([String: Int].self, from: data)
+        }
+        let before = try await counts()
+        field.tap()
+        field.typeText("few-source\n")
+        XCTAssertTrue(app.staticTexts["few-source 01"].firstMatch.waitForExistence(timeout: 15))
+        let local = try await counts()
+        XCTAssertGreaterThan(local["/api", default: 0], before["/api", default: 0])
+        XCTAssertEqual(local["/slow", default: 0], before["/slow", default: 0])
+
+        app.buttons["site.search.global"].tap()
+        let global = app.textFields["search.field"]
+        XCTAssertTrue(global.waitForExistence(timeout: 10))
+        XCTAssertEqual(global.value as? String, "few-source")
+        for _ in 0..<20 {
+            if try await counts()["/slow", default: 0] > local["/slow", default: 0] { return }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        XCTFail("Global Search did not ask the second source")
+    }
+
+    @MainActor func testGlobalSearchFiltersVisibleVideoSources() async throws {
+        continueAfterFailure = false
+        let app = launch("search", page: nil, extra: ["-qaNoCloudSources", "1", "-searchRestrictsToSource", "0"])
+        let field = app.textFields["search.field"]
+        let navigationBar = app.navigationBars["全局搜索"]
+        let filter = app.buttons["search.sources.filter"]
+        let slow = app.buttons["search.sources.row.qa-slow"]
+        let standard = app.buttons["search.sources.row.qa-standard"]
+        let done = app.buttons["search.sources.done"]
+
+        XCTAssertTrue(filter.waitForExistence(timeout: 20))
+        XCTAssertTrue(field.exists)
+        XCTAssertFalse(navigationBar.buttons["search.sources.filter"].exists)
+        XCTAssertGreaterThan(filter.frame.minX, field.frame.maxX)
+        XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 4)
+        filter.tap()
+        XCTAssertTrue(slow.waitForExistence(timeout: 10))
+        XCTAssertTrue(standard.isSelected)
+        XCTAssertTrue(slow.isSelected)
+        XCTAssertFalse(app.staticTexts["测试频道 / Channels"].exists)
+        slow.tap()
+        XCTAssertFalse(slow.isSelected)
+        done.tap()
+
+        let countsURL = URL(string: "http://127.0.0.1:8776/counts")!
+        func counts() async throws -> [String: Int] {
+            let (data, _) = try await URLSession.shared.data(from: countsURL)
+            return try JSONDecoder().decode([String: Int].self, from: data)
+        }
+        let before = try await counts()
+        field.tap()
+        field.typeText("few\n")
+        XCTAssertTrue(app.staticTexts["few 01"].firstMatch.waitForExistence(timeout: 15))
+        let filtered = try await counts()
+        XCTAssertGreaterThan(filtered["/api", default: 0], before["/api", default: 0])
+        XCTAssertEqual(filtered["/slow", default: 0], before["/slow", default: 0])
+        XCTAssertEqual(filtered["/live.m3u", default: 0], before["/live.m3u", default: 0])
+
+        filter.tap()
+        XCTAssertTrue(slow.waitForExistence(timeout: 10))
+        XCTAssertFalse(slow.isSelected)
+        slow.tap()
+        done.tap()
+        for _ in 0..<20 {
+            if try await counts()["/slow", default: 0] > filtered["/slow", default: 0] { return }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        XCTFail("Re-enabling the source did not refresh the current search")
+    }
+    #endif
+
     @MainActor func testWatchNowReusesSourcesUntilManuallyRefreshed() async throws {
         continueAfterFailure = false
         let base = "http://127.0.0.1:8776"

@@ -1,0 +1,268 @@
+import SwiftUI
+import TVCore
+
+/// The Douban rating on a video detail page. Only a resolved subject can open comments.
+struct DoubanScoreLink: View {
+    let value: RatingValue
+    let subject: DoubanComments.Subject?
+    var size: CGFloat = 14
+
+    var body: some View {
+        if let subject {
+            RouteLink { DoubanCommentsView(subject: subject) } label: {
+                HStack(spacing: 5) {
+                    RatingBadge(value: value, size: size)
+                    Image(systemName: "chevron.right").font(.system(size: size * 0.62, weight: .semibold))
+                }
+                #if !os(tvOS)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.primary.opacity(0.09), in: Capsule())
+                .overlay { Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 1) }
+                #endif
+            }
+            #if os(tvOS)
+            .glassPill(lift: 1.04)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .accessibilityLabel(value.label)
+            .accessibilityHint(L10n.text("Douban Comments"))
+            .accessibilityIdentifier("detail.douban.comments")
+        } else {
+            RatingBadge(value: value, size: size)
+        }
+    }
+}
+
+/// A single row of the detail page's ratings, with the Douban link first when available.
+struct DetailRatingRow: View {
+    let douban: DoubanScoreLink?
+    let values: [RatingValue]
+    let size: CGFloat
+
+    var body: some View {
+        if douban != nil || !values.isEmpty {
+            ViewThatFits(in: .horizontal) {
+                row
+                ScrollView(.horizontal) { row }.scrollIndicators(.hidden)
+            }
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: size * 0.62) {
+            if let douban {
+                DoubanScoreLink(value: douban.value, subject: douban.subject, size: size)
+            }
+            RatingBadgeRow(values: values, size: size)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct DoubanCommentsView: View {
+    let subject: DoubanComments.Subject
+    @State private var kind = DoubanComments.Kind.short
+    @State private var feeds: [DoubanComments.Kind: Feed] = [:]
+
+    private struct Feed {
+        var items: [DoubanComments.Item] = []
+        var nextStart: Int? = 0
+        var pending = true
+        var failed = false
+        var attempt = 0
+    }
+
+    private struct Request: Equatable {
+        let kind: DoubanComments.Kind
+        let attempt: Int
+    }
+
+    var body: some View {
+        let feed = feeds[kind, default: Feed()]
+        let request = Request(kind: kind, attempt: feed.attempt)
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(feed.items) { item in
+                    if kind == .reviews {
+                        RouteLink { DoubanReviewView(item: item) } label: {
+                            DoubanCommentCard(item: item, opensReview: true)
+                        }
+                        .glassRow()
+                        .accessibilityIdentifier("douban.review.\(item.id)")
+                    } else {
+                        DoubanCommentCard(item: item)
+                            #if os(tvOS)
+                            .focusable()
+                            #endif
+                    }
+                }
+                if feed.pending {
+                    ProgressView().frame(maxWidth: .infinity).padding(.vertical, 24)
+                } else if feed.failed {
+                    VStack(spacing: 12) {
+                        Text(L10n.text("Couldn't Load Douban Comments")).foregroundStyle(.secondary)
+                        Button(L10n.text("Try Again")) { requestMore() }.controlButton()
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                } else if feed.nextStart != nil {
+                    Button(L10n.text("Load More")) { requestMore() }
+                        .controlButton().frame(maxWidth: .infinity).padding(.vertical, 12)
+                } else if feed.items.isEmpty {
+                    Text(L10n.text(kind == .short ? "No Short Comments" : "No Film Reviews"))
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 24)
+                }
+            }
+            .tvFocusSection()
+            .frame(maxWidth: 930).pageContainer()
+        }
+        .id(kind)
+        .safeAreaInset(edge: .top, spacing: 0) { tabs }
+        .screenTitle(L10n.text("Douban Comments"))
+        #if os(iOS)
+        .toolbar(.visible, for: .navigationBar)
+        #endif
+        .screenBackdrop()
+        .task(id: request) { await load(request) }
+    }
+
+    private var tabs: some View {
+        Group {
+            #if os(tvOS)
+            HStack(spacing: 12) {
+                ForEach(DoubanComments.Kind.allCases, id: \.self) { item in
+                    Button(tabName(item)) { kind = item }.glassPill(selected: kind == item)
+                }
+            }
+            .tvFocusSection()
+            .frame(maxWidth: 620)
+            #else
+            Picker(L10n.text("Douban Comments"), selection: $kind) {
+                ForEach(DoubanComments.Kind.allCases, id: \.self) { item in
+                    Text(tabName(item)).tag(item)
+                }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .frame(maxWidth: 340)
+            #endif
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Layout.gutter).padding(.vertical, 12)
+        .background { Surface() }
+        .accessibilityIdentifier("douban.comments.kind")
+    }
+
+    private func tabName(_ kind: DoubanComments.Kind) -> String {
+        L10n.text(kind == .short ? "Short Comments" : "Film Reviews")
+    }
+
+    private func requestMore() {
+        var feed = feeds[kind, default: Feed()]
+        guard !feed.pending, feed.nextStart != nil else { return }
+        feed.pending = true
+        feed.failed = false
+        feed.attempt += 1
+        feeds[kind] = feed
+    }
+
+    private func load(_ request: Request) async {
+        var feed = feeds[request.kind, default: Feed()]
+        guard feed.pending, let start = feed.nextStart else { return }
+        do {
+            let page = try await DoubanComments.page(request.kind, for: subject, start: start)
+            guard !Task.isCancelled else { return }
+            var IDs = Set(feed.items.map(\.id))
+            feed.items.append(contentsOf: page.items.filter { IDs.insert($0.id).inserted })
+            feed.nextStart = page.nextStart
+        } catch {
+            guard !Task.isCancelled else { return }
+            feed.failed = true
+        }
+        feed.pending = false
+        feeds[request.kind] = feed
+    }
+}
+
+private struct DoubanCommentCard: View {
+    let item: DoubanComments.Item
+    var opensReview = false
+    var fullText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { byline; activity }.fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 5) { byline; activity }
+            }
+            if let title = item.title, !title.isEmpty {
+                Text(title).font(.headline).multilineTextAlignment(.leading)
+            }
+            Text(fullText ?? item.text).font(.body)
+                .multilineTextAlignment(.leading)
+                .lineLimit(opensReview ? 4 : nil)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
+    }
+
+    private var byline: some View {
+        HStack(spacing: 8) {
+            if let author = item.author, !author.isEmpty { Text(author).font(.subheadline.weight(.semibold)).lineLimit(1) }
+            if let stars = item.stars {
+                HStack(spacing: 2) {
+                    ForEach(1...5, id: \.self) { star in Image(systemName: star <= stars ? "star.fill" : "star") }
+                }
+                .font(.caption).foregroundStyle(.orange)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.text("%lld out of 5 stars", stars))
+            }
+        }
+    }
+
+    private var activity: some View {
+        HStack(spacing: 10) {
+            if let date = item.date { Text(date).monospacedDigit() }
+            if let helpful = item.helpful { Text(L10n.text("%lld helpful", helpful)) }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct DoubanReviewView: View {
+    let item: DoubanComments.Item
+    @State private var text: String?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                DoubanCommentCard(item: item, fullText: text)
+                if failed {
+                    Button(L10n.text("Try Again")) { failed = false; attempt += 1 }
+                        .controlButton().frame(maxWidth: .infinity)
+                } else if text == nil {
+                    ProgressView().frame(maxWidth: .infinity)
+                }
+            }
+            .frame(maxWidth: 930).pageContainer()
+        }
+        #if os(tvOS)
+        .focusable()
+        #endif
+        .screenTitle(L10n.text("Film Review"))
+        .screenBackdrop()
+        .task(id: attempt) {
+            guard text == nil, !failed else { return }
+            do {
+                let fullText = try await DoubanComments.reviewText(item.id)
+                if !Task.isCancelled { text = fullText }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}

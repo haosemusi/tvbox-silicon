@@ -51,6 +51,21 @@ private func message(_ id: String = "m", platforms: [String]? = nil, channels: [
     #expect(feed.pending(for: phone, seen: ["a"], at: now).map(\.id) == ["b", "d"])
 }
 
+@Test func withdrawnTelegramInvitationIsHiddenFromCachedFeeds() throws {
+    let json = #"""
+    {"messages":[
+      {"id":"2026-11-13-recommended-sources-subscription","title":"Recommended sources are now a subscription",
+       "body":"Join our Telegram group","minBuild":57,"end":"2026-12-31"},
+      {"id":"other","title":"Title","body":"Body"}
+    ]}
+    """#
+    let feed = try JSONDecoder().decode(MessageFeed.self, from: Data(json.utf8))
+    let build = MessageFeed.Build(platform: "ios", appStore: false, version: "1.8.35", number: 73)
+    let date = try #require(MessageFeed.Message.date("2026-12-03"))
+    #expect(feed.messages.filter { $0.applies(to: build, at: date) }.map(\.id) == ["other"])
+    #expect(feed.pending(for: build, seen: [], at: date).map(\.id) == ["other"])
+}
+
 @Test func messagesDecodeFromTheFeedFormat() throws {
     let json = #"{"messages":[{"id":"x","title":{"en":"Hi","zh-Hans":"你好"},"body":"Plain","link":"https://example.com","maxBuild":27}]}"#
     let feed = try JSONDecoder().decode(MessageFeed.self, from: Data(json.utf8))

@@ -364,6 +364,10 @@ struct MusicPlaylistsView: View {
     static var title: String { L10n.text("My Playlists") }
     private static let platforms = [MusicPlatform.kugou, .qq] + MusicPlatform.accountPlatforms.filter { $0 != .kugou && $0 != .qq }
 
+    private var selectedAccount: MusicAccount? {
+        platform.flatMap { store.musicAccounts.accounts[$0] }
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
@@ -379,18 +383,9 @@ struct MusicPlaylistsView: View {
                 #if os(tvOS)
                 MusicNowPlayingButton()
                 #endif
-                if let platform {
-                    if let account = store.musicAccounts.accounts[platform] {
-                        MusicAccountPlaylistLibrary(account: account, openSettings: { accountSettings = platform })
-                            .id(account.id)
-                    } else {
-                        EmptyResults(symbol: "person.crop.circle", title: platform.name,
-                                     action: L10n.text("Sign In"), actionSymbol: "person.crop.circle") {
-                            accountSettings = platform
-                        }
-                        .padding(.vertical, 24)
-                        .tvFocusSection()
-                    }
+                if let account = selectedAccount {
+                    MusicAccountPlaylistLibrary(account: account, openSettings: { accountSettings = account.platform })
+                        .id(account.id)
                 } else {
                     localPlaylists
                 }
@@ -409,6 +404,9 @@ struct MusicPlaylistsView: View {
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .task { store.musicAccounts.reload() }
+        .onChange(of: selectedAccount?.id) { _, id in
+            if id == nil { platform = nil }
+        }
         .musicPlayerInset()
         #if os(tvOS)
         .onPlayPauseCommand { store.music.toggle() }
@@ -426,11 +424,12 @@ struct MusicPlaylistsView: View {
     }
 
     private var platformPicker: some View {
-        ChipRow {
+        let signedInPlatforms = Self.platforms.filter { store.musicAccounts.accounts[$0] != nil }
+        return ChipRow {
             GlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
                     platformChip(nil)
-                    ForEach(Self.platforms) { platformChip($0) }
+                    ForEach(signedInPlatforms) { platformChip($0) }
                 }
             }
             .padding(.vertical, 4)
@@ -440,7 +439,7 @@ struct MusicPlaylistsView: View {
     }
 
     private func platformChip(_ choice: MusicPlatform?) -> some View {
-        Chip(title: choice?.name ?? L10n.text("Default"), selected: platform == choice) {
+        Chip(title: choice?.name ?? L10n.text("Default"), selected: selectedAccount?.platform == choice) {
             if platform != choice { selection.end(); platform = choice }
         }
         .accessibilityIdentifier("music.playlists.platform." + (choice?.rawValue ?? "default"))

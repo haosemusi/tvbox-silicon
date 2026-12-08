@@ -3,8 +3,8 @@ import AppKit
 import Sparkle
 import TVCore
 
-/// Installs Mac updates in place with Sparkle and relaunches. The release feed (`Updates`) still decides
-/// what to announce and shows the sheet; this downloads, checks and swaps the app. Sparkle reads an appcast
+/// Installs Mac updates in place with Sparkle and relaunches. `Updates` provides the release details for
+/// the update sheet; this downloads, checks and swaps the app. Sparkle reads an appcast
 /// made at release time from the notarized DMGs (Scripts/make-appcast.sh) and only installs an update
 /// signed with the EdDSA key in Info.plist and by the same Developer ID as this app.
 ///

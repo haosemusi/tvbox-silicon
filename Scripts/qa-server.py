@@ -74,16 +74,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/empty-config.json': return self.send({'sites': [], 'lives': [{'name':'测试频道','url':base+'/live.m3u'}]})
         if path == '/watch-now-cache.json':
             return self.send({'sites': [
-                {'key':f'qa-watch-{source}', 'name':f'Source {source}', 'type':4, 'api':base+f'/watch-now-cache/{source}'}
+                {'key':f'qa-watch-{source}', 'name':f'Source {source}', 'type':1 if source == 'A' else 4,
+                 'api':base+f'/watch-now-cache/{source}'}
                 for source in ('A', 'B')
             ]})
         if path == '/watch-now-cache/feed': return self.send({'releases': [], 'messages': []})
         if path in ['/watch-now-cache/A', '/watch-now-cache/B']:
             source = path[-1]
-            # A single page makes any extra request observable. Show its request number after manual refresh.
+            # CMS homes can omit posters. Watch Now opens Movies, so it should ask for the home and that list only.
+            video = {'vod_id':source, 'vod_name':f'Source {source} list {count}' if 't' in q else f'Source {source} home'}
+            if source != 'A' or 't' in q or 'ids' in q:
+                video['vod_pic'] = base+'/poster.png'
             return self.send({'class':[{'type_id':'movies','type_name':'Movies'}], 'pagecount':1,
-                'list':[{'vod_id':source,'vod_name':f'Source {source} list {count}' if 't' in q else f'Source {source} home',
-                         'vod_pic':base+'/poster.png'}]}, cache_control='no-store')
+                              'list':[video]}, cache_control='no-store')
         # A source whose video details never arrive, for Back while a page is still loading.
         # Also one whose details fail, and one whose video has no episodes, for Back once the page has given up.
         if path == '/stall-config.json': return self.send({'sites': [{'key':'qa-stall','name':'详情卡住 / Stalled','type':4,'api':base+'/stall'},
@@ -155,6 +158,9 @@ class Handler(BaseHTTPRequestHandler):
             categories=[{'type_id':'movies','type_name':'电影'},{'type_id':'series','type_name':'电视剧'},{'type_id':'empty','type_name':'空分类'}]
             # qa-stream-stall: episodes whose stream never answers, so the player opens with episode buttons and no picture.
             if 'play' in q:
+                if q['play'] == 'qa-autoplay':
+                    time.sleep(6)
+                    return self.send({'parse':0,'url':base+'/clip.mp4'})
                 if q['play'] == 'qa-portrait': return self.send({'parse':0,'url':base+'/portrait.mp4'})
                 if q.get('stream')=='expiring':
                     with lock:
@@ -166,6 +172,9 @@ class Handler(BaseHTTPRequestHandler):
             if q.get('ids', '').startswith('qa-cache-ui-'):
                 return self.send({'list':[{'vod_id':q['ids'],'vod_name':'Cached episode fixture',
                     'vod_play_from':'Main','vod_play_url':'Wide$episode-1#Portrait$qa-portrait#Third$episode-3#Fourth$episode-4'}]})
+            if q.get('ids') == 'qa-autoplay':
+                return self.send({'list':[{'vod_id':'qa-autoplay','vod_name':'Autoplay fixture',
+                    'vod_play_from':'Main','vod_play_url':'Movie$qa-autoplay'}]})
             if q.get('ids')=='drive':
                 return self.send({'list':[{'vod_id':'drive','vod_name':'玩具总动员 5','vod_pic':base+'/poster.png','vod_remarks':'4K HDR',
                     'vod_content':'这是一段用于检查详情页布局的简介。 '*24,

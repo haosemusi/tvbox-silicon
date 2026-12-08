@@ -1438,6 +1438,27 @@
 "TV Movie" = "電視電影";
 
 "iCloud Sync" = "iCloud 同步";
+"Needs Attention" = "需要處理";
+"Only the main profile syncs with iCloud." = "只有主要檔案會與 iCloud 同步。";
+"Check that this device is signed in to iCloud and that this build supports iCloud sync." = "請確認此裝置已登入 iCloud，且目前版本支援 iCloud 同步。";
+"iCloud reported that this app reached its cloud storage limit." = "iCloud 回報此 App 已達雲端同步容量上限。";
+"Some data exceeds the size limit for iCloud sync." = "部分資料超出 iCloud 同步的大小上限。";
+"The app couldn't read or prepare some iCloud data." = "App 無法讀取或準備部分 iCloud 同步資料。";
+"Watched titles and playback progress" = "觀看記錄與播放進度";
+"Saved media, channels and live categories" = "收藏的內容、頻道與直播分類";
+"Subscription lists, imported files and live plugins" = "訂閱列表、匯入的檔案與直播外掛";
+"Sources & Layout" = "來源與版面配置";
+"Source choices, folders, tab layout and Watch Now layout" = "來源選擇、分組、標籤列與「立即觀看」版面配置";
+"Playlists, music sources and extensions" = "播放列表、音樂來源與擴充功能";
+"Manga & Novels" = "漫畫與小說";
+"Sources, shelves, bookmarks and reading progress" = "來源、書架、書籤與閱讀進度";
+"Server addresses and settings" = "伺服器位址與設定";
+"Playback & Metadata" = "播放與中繼資料";
+"Episode skip times, music quality and TMDB preferences" = "略過片頭片尾的時間、音樂音質與 TMDB 偏好設定";
+"Last iCloud Update" = "上次收到 iCloud 更新";
+"What Syncs" = "同步內容";
+"Accounts, passwords and downloads stay on each device." = "帳號、密碼與下載內容保存在各自的裝置上。";
+"Content dates show when this device applied iCloud data. A dash means no activity here this session." = "各項時間表示此裝置合併 iCloud 資料的時間。橫線表示這次使用期間沒有相關活動。";
 "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "在登入同一 iCloud 帳號的裝置間同步收藏、繼續觀看、訂閱、來源設定、閱讀進度、自建歌單，以及音樂音質和 TMDB 偏好。帳號、密碼和下載內容保存在各自的裝置上。";
 "Danmaku Area" = "彈幕區域";
 "One Line" = "單行";
@@ -2657,6 +2678,15 @@
 "Count back from the end" = "從結尾倒數";
 
 "Match Douban Title" = "配對豆瓣條目";
+"Douban Comments" = "豆瓣評論";
+"Short Comments" = "短評";
+"Film Reviews" = "影評";
+"Film Review" = "影評";
+"No Short Comments" = "暫無短評";
+"No Film Reviews" = "暫無影評";
+"Couldn't Load Douban Comments" = "無法載入豆瓣評論";
+"%lld out of 5 stars" = "5 星中的 %lld 星";
+"%lld helpful" = "%lld 有用";
 "Douban link or ID" = "豆瓣連結或 ID";
 "Paste the link to the title's Douban page, or the number in it." = "貼上這部影片的豆瓣頁面連結，或連結裡的數字 ID。";
 "Could not find a matching Douban title." = "找不到相符的豆瓣條目。";

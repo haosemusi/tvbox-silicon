@@ -4,7 +4,7 @@ import os
 #endif
 
 /// Sends the app's errors to the developer, so bugs nobody reports still get found
-/// (Services/error-reports; read them with Scripts/error-reports.py). On unless turned off in Settings.
+/// (Services/error-reports; read them with Scripts/error-reports.py) when enabled in Settings.
 /// Only error-level diagnostics go out, after Diagnostics' credential redaction, with every URL cut to
 /// its scheme and host, home folders and private IP addresses removed. Repeats are summed on the device
 /// and sent at most every six hours, so an install costs about a request a day. The ID is random.
@@ -15,8 +15,9 @@ import os
 /// coarse fields (`PlayAttempt`), as `player.stats` items in the same upload.
 public final class ErrorReports: @unchecked Sendable {
     public static let shared = ErrorReports()
-    /// UserDefaults switch; missing means on.
+    /// UserDefaults switch for sending reports.
     public static let key = "sendsErrorReports"
+    public static let defaultEnabled = false
     static let endpoint = URL(string: "https://yingxia-reports.getmegaportal.com/v1/reports")!
     /// Play counters' category: each message is one counter, kept and sent exactly as written.
     static let statsCategory = "player.stats"
@@ -91,7 +92,7 @@ public final class ErrorReports: @unchecked Sendable {
     /// Waits for the context writes queued so far (tests).
     func settle() { contextWriter.sync {} }
 
-    public var enabled: Bool { defaults.object(forKey: Self.key) as? Bool ?? true }
+    public var enabled: Bool { defaults.object(forKey: Self.key) as? Bool ?? Self.defaultEnabled }
 
     /// The app only: helper processes (TVBoxProbe, the source sweep) share the log folder and never report.
     public func start() async {

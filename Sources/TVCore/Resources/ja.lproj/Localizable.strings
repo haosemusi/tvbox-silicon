@@ -1438,6 +1438,27 @@
 "TV Movie" = "テレビ映画";
 
 "iCloud Sync" = "iCloud 同期";
+"Needs Attention" = "要確認";
+"Only the main profile syncs with iCloud." = "iCloud と同期するのはメインのプロフィールのみです。";
+"Check that this device is signed in to iCloud and that this build supports iCloud sync." = "このデバイスで iCloud にサインインしていることと、このビルドが iCloud 同期に対応していることを確認してください。";
+"iCloud reported that this app reached its cloud storage limit." = "このアプリのクラウドストレージが上限に達したと iCloud から通知されました。";
+"Some data exceeds the size limit for iCloud sync." = "一部のデータが iCloud 同期のサイズ上限を超えています。";
+"The app couldn't read or prepare some iCloud data." = "一部の iCloud データを読み込めなかったか、同期用に準備できませんでした。";
+"Watched titles and playback progress" = "視聴した作品と再生位置";
+"Saved media, channels and live categories" = "保存したメディア、チャンネル、ライブカテゴリ";
+"Subscription lists, imported files and live plugins" = "購読リスト、読み込んだファイル、ライブプラグイン";
+"Sources & Layout" = "ソースとレイアウト";
+"Source choices, folders, tab layout and Watch Now layout" = "ソースの選択、フォルダ、タブと「今すぐ観る」のレイアウト";
+"Playlists, music sources and extensions" = "プレイリスト、音楽ソース、拡張機能";
+"Manga & Novels" = "マンガと小説";
+"Sources, shelves, bookmarks and reading progress" = "ソース、本棚、しおり、読書位置";
+"Server addresses and settings" = "サーバーのアドレスと設定";
+"Playback & Metadata" = "再生とメタデータ";
+"Episode skip times, music quality and TMDB preferences" = "スキップ時間、音質、TMDB の設定";
+"Last iCloud Update" = "iCloud の最終更新";
+"What Syncs" = "同期する内容";
+"Accounts, passwords and downloads stay on each device." = "アカウント、パスワード、ダウンロードは各デバイスに保存されます。";
+"Content dates show when this device applied iCloud data. A dash means no activity here this session." = "各項目の日付は、このデバイスに iCloud のデータを適用した日時です。横線は今回の起動中に該当する更新がなかったことを示します。";
 "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "同じ iCloud アカウントでサインインしているデバイス間で、お気に入り、視聴を続ける、購読、ソース設定、読書の進み具合、自作プレイリスト、音質と TMDB の設定を同期します。アカウント、パスワード、ダウンロードは各デバイスに保存されます。";
 "Danmaku Area" = "弾幕の表示範囲";
 "One Line" = "1 行";
@@ -2657,6 +2678,15 @@
 "Count back from the end" = "終わりから数える";
 
 "Match Douban Title" = "豆瓣作品を指定";
+"Douban Comments" = "豆瓣のコメント";
+"Short Comments" = "短評";
+"Film Reviews" = "レビュー";
+"Film Review" = "レビュー";
+"No Short Comments" = "短評はありません";
+"No Film Reviews" = "レビューはありません";
+"Couldn't Load Douban Comments" = "豆瓣のコメントを読み込めませんでした";
+"%lld out of 5 stars" = "5 つ星のうち %lld";
+"%lld helpful" = "%lld 人が参考になったと回答";
 "Douban link or ID" = "豆瓣のリンクまたはID";
 "Paste the link to the title's Douban page, or the number in it." = "作品の豆瓣ページのリンク、またはその中の数字 ID を貼り付けてください。";
 "Could not find a matching Douban title." = "一致する豆瓣作品が見つかりませんでした。";

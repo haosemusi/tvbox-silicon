@@ -40,6 +40,8 @@ public struct MessageFeed: Codable, Sendable, Equatable {
 
         /// Whether this build should show the message at `now`. A time that doesn't parse hides it.
         public func applies(to build: Build, at now: Date = Date()) -> Bool {
+            // Devices may still have the withdrawn Telegram invitation in their saved feed.
+            if id == "2026-11-13-recommended-sources-subscription" { return false }
             if let platforms, !platforms.contains(build.platform) { return false }
             if let channels, !channels.contains(build.appStore ? "appstore" : "direct") { return false }
             let version = AppVersion(build.version)

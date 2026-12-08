@@ -5,6 +5,7 @@ import TVCore
 /// on top decides what a source the subscription adds later does: searched too (leave out the unticked ones), or not
 /// until it is ticked (search only the ticked ones). Each change is saved at once.
 struct SearchSourcesEditor: View {
+    var opensGroups = false
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     /// Groups opened, by group id. Every group starts folded (#3870): a subscription can list dozens of sources in each,
@@ -12,6 +13,7 @@ struct SearchSourcesEditor: View {
     /// A lone group starts open, as there is nothing below it to reach.
     @State private var expanded = Set<String>()
     @State private var query = ""
+    @State private var searching = false
 
     private var scope: SearchSources { store.searchSources }
     private var origin: URL? { store.subscription?.origin }
@@ -163,7 +165,7 @@ struct SearchSourcesEditor: View {
         return VStack(spacing: 0) {
             header
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                LazyVStack(alignment: .leading, spacing: 22) {
                     HStack(spacing: 10) {
                         ForEach(SearchSources.Mode.allCases, id: \.self) { mode in modeCard(mode, groups) }
                     }
@@ -197,7 +199,7 @@ struct SearchSourcesEditor: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear { if groups.count == 1 { expanded = Set(groups.map(\.id)) } }
+        .onAppear { if opensGroups || groups.count == 1 { expanded = Set(groups.map(\.id)) } }
         #if os(iOS)
         .background { Backdrop().ignoresSafeArea() }
         .presentationDragIndicator(.visible)
@@ -253,7 +255,23 @@ struct SearchSourcesEditor: View {
         .accessibilityIdentifier("search.sources.mode." + mode.rawValue)
     }
 
-    private var filterField: some View { SourceFilterField(query: $query) }
+    @ViewBuilder private var filterField: some View {
+        let title = L10n.text("Find a source")
+        if searching {
+            PageSearchInput(text: $query, prompt: title, fieldID: "search.sources.field") {
+                query = ""
+                searching = false
+            }
+        } else {
+            Button { searching = true } label: {
+                Label(title, systemImage: "magnifyingglass").labelStyle(.iconOnly)
+            }
+            .controlButton()
+            .help(title)
+            .accessibilityIdentifier("search.sources.search")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
 
     private func groupSection(_ group: SourceGroup) -> some View {
         let on = group.sites.count(where: included)
@@ -287,7 +305,7 @@ struct SearchSourcesEditor: View {
             }
             .padding(.horizontal, 4)
             if !folded {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(Array(group.sites.enumerated()), id: \.element.id) { index, site in
                         if index > 0 { Divider().padding(.leading, 52) }
                         sourceRow(site)
@@ -333,31 +351,3 @@ struct SearchSourcesEditor: View {
     }
     #endif
 }
-
-#if !os(tvOS)
-/// A field that narrows a list of sources by name: Sources to Search's, and the Sources page's (#3668).
-struct SourceFilterField: View {
-    @Binding var query: String
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField(L10n.text("Find a source"), text: $query)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .submitLabel(.search)
-                #endif
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("Clear"))
-            }
-        }
-        .font(.callout)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
-    }
-}
-#endif

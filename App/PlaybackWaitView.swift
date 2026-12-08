@@ -34,9 +34,11 @@ struct PlaybackWait: Equatable {
     let state: @MainActor (TimeInterval) -> PlaybackWait
     /// Fades in, but goes at once: the start's wait leaves through its dots by itself (`PlaybackWaitLayer`).
     static let transition = AnyTransition.asymmetric(insertion: .opacity, removal: .identity)
-    var view: some View {
+    var view: some View { view(bleeds: true) }
+
+    func view(bleeds: Bool) -> some View {
         PlaybackWaitView(artwork: artwork, starting: starting, showsWords: showsWords, appearAfter: appearAfter,
-                         since: since, openLines: openLines, state: state).id(starting)
+                         since: since, openLines: openLines, bleeds: bleeds, state: state).id(starting)
     }
 }
 
@@ -50,6 +52,7 @@ struct PlaybackWaitView: View {
     var appearAfter: TimeInterval = 0
     var openLines: (() -> Void)? = nil
     let state: @MainActor (TimeInterval) -> PlaybackWait
+    private let bleeds: Bool
     @State private var started: Date
     @State private var poster: CGImage?
     /// Settings › Playback › Loading Animation, read once a wait begins.
@@ -61,12 +64,13 @@ struct PlaybackWaitView: View {
     /// was: the wait's own start, and the cover already decoded, in its first frame. Starting over, the cover went and
     /// faded back and the words hid again, as if the video had loaded and then gone back to waiting.
     init(artwork: PlaybackArtwork, starting: Bool, showsWords: Bool = true, appearAfter: TimeInterval = 0, since: Date? = nil,
-         openLines: (() -> Void)? = nil, state: @escaping @MainActor (TimeInterval) -> PlaybackWait) {
+         openLines: (() -> Void)? = nil, bleeds: Bool = true, state: @escaping @MainActor (TimeInterval) -> PlaybackWait) {
         self.artwork = artwork
         self.starting = starting
         self.showsWords = showsWords
         self.appearAfter = appearAfter
         self.openLines = openLines
+        self.bleeds = bleeds
         self.state = state
         _started = State(initialValue: since ?? Date())
         _poster = State(initialValue: starting ? artwork.poster.flatMap { PosterPalette.cachedImage($0, headers: artwork.headers) } : nil)
@@ -89,7 +93,7 @@ struct PlaybackWaitView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(edges: bleeds ? .all : [])
         .environment(\.colorScheme, .dark)
         .task(id: artwork.poster) {
             guard starting, poster == nil, let url = artwork.poster else { return }

@@ -4,6 +4,7 @@ import TVCore
 struct LiveView: View {
     @Environment(Store.self) private var store
     @State private var query = ""
+    @State private var searching = false
     @State private var liveFavorites: [String: LiveRoom] = [:]
     @State private var favoriteFailures: Set<String> = []
     @State private var checkingFavorites = false
@@ -36,8 +37,10 @@ struct LiveView: View {
                     Group {
                         if trimmed.isEmpty {
                             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                                RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }) { item in
-                                    query = item; remember(item)
+                                if searching {
+                                    RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }) { item in
+                                        query = item; remember(item)
+                                    }
                                 }
                                 favoriteRooms
                                 let saved = store.favorites.liveAreas.filter { favorite in platforms.contains { $0.id == favorite.platformID } }
@@ -66,8 +69,8 @@ struct LiveView: View {
                 .scrollBounceBehavior(.always, axes: .vertical)
                 #endif
                 .refreshable { await refresh() }
-                .catalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"))
-                .onSearchSubmit { remember(query) }
+                .catalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"),
+                                   isPresented: $searching, buttonID: "live.search") { remember(query) }
                 #if os(macOS)
                 .searchBackButton(!trimmed.isEmpty) { query = "" }
                 #endif
@@ -96,7 +99,11 @@ struct LiveView: View {
             // Hiding a platform, bringing one back, and adding or removing a playlist (#601, #837).
             if !store.allLiveSources.isEmpty {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(L10n.text("Edit")) { editing = true }.accessibilityIdentifier("live.edit")
+                    Button { editing = true } label: {
+                        Label(L10n.text("Edit"), systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+                    }
+                    .help(L10n.text("Edit"))
+                    .accessibilityIdentifier("live.edit")
                 }
             }
         }
@@ -872,8 +879,15 @@ private struct TVGuideCategoryStyle: ButtonStyle {
 
 struct FavoritesView: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    private let openedFromHistory: Bool
     /// The kind the chips show alone, e.g. only live channels (#480). Films are the default.
     @AppStorage("favoritesFilter") private var filterKind = ""
+
+    init(openedFromHistory: Bool = false) {
+        self.openedFromHistory = openedFromHistory
+    }
+
     /// The chosen kind while there are favorites of it; else films, or the first kind that is present.
     private var filter: FavoriteKind {
         if let saved = FavoriteKind(rawValue: filterKind), store.visibleKinds.contains(saved) { return saved }
@@ -914,9 +928,11 @@ struct FavoritesView: View {
         #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(AppSection.history.title, systemImage: AppSection.history.icon) { store.section = .history }
-                    .help(AppSection.history.title)
-                    .accessibilityIdentifier("favorites.history")
+                Button(AppSection.history.title, systemImage: AppSection.history.icon) {
+                    if openedFromHistory { dismiss() } else { store.section = .history }
+                }
+                .help(AppSection.history.title)
+                .accessibilityIdentifier("favorites.history")
             }
         }
         #endif

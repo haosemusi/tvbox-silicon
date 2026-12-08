@@ -13,7 +13,7 @@ struct SourcesLibraryView: View {
     @Environment(\.openRoute) private var openRoute
     /// Update on Launch. @StoredSetting, not @AppStorage: the row is drawn in the ScrollViewReader's closure, which iOS 17
     /// didn't redraw for this dotted key, so the switch looked stuck (#3926).
-    @StoredSetting(Store.autoUpdateKey) private var updatesOnLaunch = false
+    @StoredSetting(Store.autoUpdateKey) private var updatesOnLaunch = Store.autoUpdateDefault
     /// The chip picked this visit. Not saved: the tab always opens on everything.
     @State private var filterKey = LibraryFilter.all.rawValue
     @State private var accounts = CloudDriveAccounts()
@@ -35,6 +35,7 @@ struct SourcesLibraryView: View {
     @State private var localError: String?
     /// A source's name being looked for (#3668): the page then lists the sources that match, from every subscription.
     @State private var sourceQuery = ""
+    @State private var searching = false
     #endif
     @State private var adding = false
     @State private var hidingSources = false
@@ -80,6 +81,7 @@ struct SourcesLibraryView: View {
                                 #if !os(tvOS)
                                 // The sections are back in place of a search's matches, so there is one to scroll to.
                                 sourceQuery = ""
+                                searching = false
                                 #endif
                                 Task { @MainActor in
                                     try? await Task.sleep(for: .milliseconds(60))
@@ -91,11 +93,12 @@ struct SourcesLibraryView: View {
                 // A failed add or refresh; a good one shows in the cards themselves.
                 if let message = store.importError { StatusNotice(text: message) }
                 #if !os(tvOS)
-                // Under the counts, where the sources are counted: the field stays put while the page below it changes.
-                if !sites.isEmpty { SourceFilterField(query: $sourceQuery).accessibilityIdentifier("sources.find") }
                 let needle = sourceQuery.trimmingCharacters(in: .whitespaces)
                 if !sites.isEmpty, !needle.isEmpty {
-                    SourceSearchMatches(query: needle)
+                    SourceSearchMatches(query: needle) {
+                        sourceQuery = ""
+                        searching = false
+                    }
                 } else {
                     sections(groups: groups, collections: collections, sites: sites)
                 }
@@ -116,6 +119,8 @@ struct SourcesLibraryView: View {
         }
         #if !os(tvOS)
         .scrollDismissesKeyboard(.interactively)
+        .catalogSearchable(text: $sourceQuery, prompt: L10n.text("Find a source"),
+                           isPresented: $searching, buttonID: "sources.find")
         #endif
         // Where the page is scrolled to: returning from Manage or a sheet reloads the page, and without this
         // the list rebuilt at the top (#3638).

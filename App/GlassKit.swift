@@ -6,48 +6,9 @@ import AppKit
 #endif
 
 extension View {
-    /// `endsWhenIdle`: on iPhone and iPad, search mode ends when the page is scrolled or the keyboard goes away with nothing
-    /// typed, as after Cancel. For a pushed page: in search mode the bar has no title or back button and swiping back is off.
-    @ViewBuilder func catalogSearchable(text: Binding<String>, prompt: String, endsWhenIdle: Bool = false) -> some View {
-        #if os(tvOS)
-        // The system search, as in the TV app and Global Search: a large search line over the keyboard row.
-        // A text field of our own sat in a corner the remote could not reach from the content below.
-        searchable(text: text, prompt: Text(prompt))
-        #elseif os(iOS)
-        if endsWhenIdle {
-            modifier(IdleEndingSearch(text: text, prompt: prompt))
-        } else {
-            searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
-        }
-        #else
-        pageSearchable(text: text, prompt: prompt)
-        #endif
-    }
-}
-
-#if os(iOS)
-/// The system search field, whose search mode ends when the page is scrolled or the keyboard hides with the field empty.
-/// Left alone, tapping the field and then scrolling kept the page in search mode until Cancel: no title, no back button,
-/// no swipe back, and a page that dropped frames while scrolling (#699). Applied to the page's scroll view.
-private struct IdleEndingSearch: ViewModifier {
-    @Binding var text: String
-    let prompt: String
-    @State private var presented = false
-    func body(content: Content) -> some View {
-        content
-            .searchable(text: $text, isPresented: $presented, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
-            .onScrollByHand { endIfIdle() }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in endIfIdle() }
-    }
-    private func endIfIdle() {
-        if presented && text.isEmpty { presented = false }
-    }
-}
-#endif
-
-extension View {
-    func catalogSearchable(text: Binding<String>, prompt: String, submit: @escaping () -> Void) -> some View {
-        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: nil, buttonID: "page.search", submit: submit))
+    func catalogSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil,
+                           buttonID: String = "page.search", submit: (() -> Void)? = nil) -> some View {
+        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: isPresented, buttonID: buttonID, submit: submit))
     }
 }
 

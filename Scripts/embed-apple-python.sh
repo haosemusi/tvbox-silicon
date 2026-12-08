@@ -5,8 +5,7 @@
 set -euo pipefail
 SOURCE="$SRCROOT/build/ApplePython/$PLATFORM_NAME"
 APP="$TARGET_BUILD_DIR/$WRAPPER_NAME"
-# Copying and re-signing the ~100 frameworks takes ~10 s, and signing changes them, so rsync would copy them
-# again on every build. Skip both while the source, the signing and the embedded copy are unchanged.
+# Skip copying, stripping and signing while the source, the embed script and the embedded copy are unchanged.
 STAMP="${DERIVED_FILE_DIR:-$TARGET_TEMP_DIR}/embed-apple-python.stamp"
 if [ ! -d "$SOURCE" ]; then
   case "$PLATFORM_NAME" in
@@ -20,7 +19,8 @@ SIGN=
 if [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then SIGN=yes; fi
 KEY=$({
   echo "$APP|$SIGN|${EXPANDED_CODE_SIGN_IDENTITY:-}|${OTHER_CODE_SIGN_FLAGS:-}"
-  find "$SOURCE" -exec stat -f '%m %z %N' {} +
+  shasum "$0"
+  find "$SOURCE" -exec /usr/bin/stat -f '%m %z %N' {} +
 } | md5 -q)
 embedded() {
   [ -d "$APP/python" ] && [ -d "$APP/PythonHost" ] || return 1
@@ -39,13 +39,17 @@ rsync -a --delete "$SOURCE/python/" "$APP/python/"
 rsync -a --delete "$SOURCE/PythonHost/" "$APP/PythonHost/"
 mkdir -p "$APP/Frameworks"
 for framework in "$SOURCE/Frameworks/"*.framework; do
-  rsync -a --delete "$framework/" "$APP/Frameworks/$(basename "$framework")/"
-done
-if [ -n "$SIGN" ]; then
-  for framework in "$SOURCE/Frameworks/"*.framework; do
+  COPY="$APP/Frameworks/$(basename "$framework")"
+  rsync -a --delete "$framework/" "$COPY/"
+  BINARY="$COPY/$(plutil -extract CFBundleExecutable raw "$COPY/Info.plist")"
+  # CPython's C API and PyInit/ctypes symbols must remain available to the host and its extensions.
+  xcrun strip -x "$BINARY"
+  if [ -n "$SIGN" ]; then
     /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} -o runtime --timestamp=none \
-      --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$APP/Frameworks/$(basename "$framework")"
-  done
-fi
+      --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$COPY"
+  else
+    /usr/bin/codesign --force --sign - "$COPY"
+  fi
+done
 mkdir -p "$(dirname "$STAMP")"
 echo "$KEY" > "$STAMP"

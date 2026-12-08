@@ -28,11 +28,7 @@ cp Runtime/sandbox/spider.sb "$DEST/"
 for stale in "$DEST"/lib/gson-*.jar; do
   [ -e "$stale" ] && [ ! -e "Runtime/JavaHost/target/lib/$(basename "$stale")" ] && rm -f "$stale"
 done
-for library in Runtime/JavaHost/target/lib/*.jar; do
-  target="$DEST/lib/$(basename "$library")"
-  cp "$library" "$target.$$.tmp"
-  mv -f "$target.$$.tmp" "$target"
-done
+python3 Scripts/package-java-libraries.py Runtime/JavaHost/target/lib "$DEST/lib"
 # jdk.charsets carries GBK/GB2312, which many Chinese source sites still serve.
 if [ ! -x "$DEST/jre/bin/java" ] || ! "$DEST/jre/bin/java" --list-modules | grep -q '^jdk.httpserver@' || ! "$DEST/jre/bin/java" --list-modules | grep -q '^jdk.charsets@'; then
   if [ -d "$DEST/jre" ]; then mv "$DEST/jre" "$PWD/build/JavaHost-jre.previous.$$"; fi

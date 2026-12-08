@@ -25,6 +25,8 @@ import Testing
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     defer { try? FileManager.default.removeItem(at: directory) }
     let reports = ErrorReports(defaults: defaults, directory: directory)
+    #expect(!reports.enabled)
+    defaults.set(true, forKey: ErrorReports.key)
     let entry = { (level: LogLevel, message: String) in LogEntry(id: UUID(), date: Date(), level: level, category: "jar.timeout", message: message) }
 
     reports.collect([entry(.error, "before start")])
@@ -276,6 +278,8 @@ private final class ReportsByBuildProtocol: URLProtocol, @unchecked Sendable {
     // Each build its own settings here: the old build's instance, still in memory, must not send its copy too.
     let oldDefaults = UserDefaults(suiteName: suite + "-79")!, defaults = UserDefaults(suiteName: suite)!
     defer { oldDefaults.removePersistentDomain(forName: suite + "-79"); defaults.removePersistentDomain(forName: suite) }
+    oldDefaults.set(true, forKey: ErrorReports.key)
+    defaults.set(true, forKey: ErrorReports.key)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
     defer { try? FileManager.default.removeItem(at: directory) }
     let entry = { (message: String) in LogEntry(id: UUID(), date: Date(), level: .error, category: "topshelf", message: message) }

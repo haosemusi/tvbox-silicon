@@ -91,8 +91,7 @@ import TVCore
                     #if DEBUG
                     if QALaunch.section != nil, UserDefaults.standard.string(forKey: "qaReleaseFeed") == nil { return }
                     #endif
-                    // Builds before 1.1 recorded no version, so earlier use shows as a saved subscription.
-                    await updates.launched(returning: UserDefaults.standard.string(forKey: "subscriptionAddress") != nil)
+                    await updates.check()
                 }
                 .task {
                     #if DEBUG

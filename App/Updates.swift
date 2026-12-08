@@ -2,13 +2,13 @@ import SwiftUI
 import CoreImage.CIFilterBuiltins
 import TVCore
 
-/// Tells people when a new version is out and, after they update, what it brings.
-/// Reads the release feed the website publishes; the bundled copy covers offline launches.
+/// Tracks available updates and shows release notes from Settings.
+/// Reads the release feed the website publishes; the bundled copy covers offline use.
 @MainActor @Observable final class Updates {
     enum Sheet: Identifiable {
         /// Newer releases to install, newest first.
         case available([ReleaseFeed.Release])
-        /// Releases installed since the last launch, newest first.
+        /// Release notes opened from Settings.
         case whatsNew([ReleaseFeed.Release])
         var id: String {
             switch self {
@@ -113,34 +113,11 @@ import TVCore
         }
     }
 
-    /// Once per launch: queue What's New after an update, then look for a newer release.
-    /// `returning` says whether someone used the app before this build recorded versions.
-    func launched(returning: Bool) async {
-        switch Self.channel {
-        case .none: return
-        case .direct:
-            let previous = defaults.string(forKey: Keys.lastVersion)
-            defaults.set(current, forKey: Keys.lastVersion)
-            if previous != nil || returning, previous.map({ AppVersion($0) < AppVersion(current) }) ?? true {
-                let notes = feed.whatsNew(since: previous, current: current)
-                if !notes.isEmpty { sheet = .whatsNew(notes) }
-            }
-        case .testFlight:
-            let previous = defaults.object(forKey: Keys.lastBuild) == nil ? nil : defaults.integer(forKey: Keys.lastBuild)
-            defaults.set(build, forKey: Keys.lastBuild)
-            if previous != nil || returning, previous.map({ $0 < build }) ?? true {
-                let notes = feed.testFlightWhatsNew(since: previous, current: build)
-                if !notes.isEmpty { sheet = .whatsNew(notes) }
-            }
-        }
-        await check()
-    }
-
-    /// Looks for a newer release. Automatic checks run at most every few hours and announce each
-    /// version once; a check someone asks for always runs and reports the outcome.
+    /// Automatic checks refresh the update badges at most every few hours.
+    /// A check someone asks for always runs and reports the outcome.
     func check(manual: Bool = false) async {
         guard !checking, Self.channel != .none else { return }
-        if !manual, let lastChecked, Date().timeIntervalSince(lastChecked) < Self.interval { announce(); return }
+        if !manual, let lastChecked, Date().timeIntervalSince(lastChecked) < Self.interval { return }
         checking = true
         defer { checking = false }
         do {
@@ -158,31 +135,20 @@ import TVCore
         if manual {
             if available.isEmpty { message = L10n.text("JustSee %@ is the latest version.", displayVersion) }
             else { show() }
-        } else { announce() }
+        }
     }
 
     /// Shows the newer releases.
     func show() {
         guard !available.isEmpty else { return }
         sheet = .available(available)
-        defaults.set(available.first?.version, forKey: Keys.announced)
     }
 
     func showCurrentNotes() {
         if !currentNotes.isEmpty { sheet = .whatsNew(currentNotes) }
     }
 
-    /// Presents a newer release the first time it is seen; later it only shows as a badge.
-    private func announce() {
-        guard sheet == nil, let latest = available.first,
-              defaults.string(forKey: Keys.announced).map({ AppVersion($0) < AppVersion(latest.version) }) ?? true else { return }
-        show()
-    }
-
     private enum Keys {
-        static let lastVersion = "updates.lastVersion"
-        static let lastBuild = "updates.lastBuild"
-        static let announced = "updates.announcedVersion"
         static let checked = "updates.lastChecked"
         static let feed = "updates.feed"
     }

@@ -15,6 +15,7 @@ struct SitesView: View {
     /// One group's sources alone (a subscription opened from the library), by its id; nil for every group.
     var only: String? = nil
     @State private var query = ""
+    @State private var searching = false
     @FocusState private var focusedSite: String?
     /// Groups the viewer folded. Every group starts open, subscriptions and hidden sources included,
     /// so nothing on the page needs finding, and stays as the viewer left it: a fold is saved and comes
@@ -140,7 +141,12 @@ struct SitesView: View {
                         // chips live in the pinned top bar (#2364), not here: inside this stack they scrolled
                         // away with the site list, so a long group left no way back to the other subscriptions.
                         // A search finds sources by name; the first row looks for the videos instead (#974).
-                        if pick == nil, !query.isEmpty { SearchVideosRow(query: query) }
+                if pick == nil, !query.isEmpty {
+                    SearchVideosRow(query: query) {
+                        query = ""
+                        searching = false
+                    }
+                }
                         #endif
                         ForEach(shown(groups)) { group in
                             groupHeader(group)
@@ -214,7 +220,7 @@ struct SitesView: View {
             } else { EmptyResults(symbol: "square.grid.2x2", title: L10n.text("No Sources Yet"), message: L10n.text("Add a TVBox subscription from the + on the Sources tab."), fills: true) }
         }
         .screenBackdrop()
-        .catalogSearchable(text: $query, prompt: L10n.text("Find a source"))
+        .catalogSearchable(text: $query, prompt: L10n.text("Find a source"), isPresented: $searching)
         .modifier(SitesTitle(picking: pick != nil, pickTitle: pickTitle, title: only.map { id in
             store.sourceGroups(includeHidden: false).first { $0.id == id }.map { L10n.text($0.title) } ?? L10n.text("Sources")
         }))
@@ -727,16 +733,12 @@ private struct ReorderAutoscroll: UIViewRepresentable {
 /// Search, which looks through every source for the video (#974).
 private struct SearchVideosRow: View {
     let query: String
+    let clear: () -> Void
     @Environment(Store.self) private var store
-    @Environment(\.dismissSearch) private var dismissSearch
     var body: some View {
         Button {
-            // The words go to Search, so the Sources page leaves its search, as after Cancel. Left in search mode it
-            // had no back button and no swipe back: coming back to Sources from Search, there was no way out but
-            // Cancel (#2792).
-            let words = query
-            dismissSearch()
-            store.searchVideos(words)
+            clear()
+            store.searchVideos(query)
         } label: {
             HStack(spacing: 14) {
                 IconTile(symbol: "magnifyingglass", tint: Brand.accent, size: 40)
@@ -761,6 +763,7 @@ private struct SearchVideosRow: View {
 /// shows them; hidden sources stay in theirs, dimmed. The first row looks for the videos instead (#974).
 struct SourceSearchMatches: View {
     let query: String
+    let clear: () -> Void
     @Environment(Store.self) private var store
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -769,7 +772,7 @@ struct SourceSearchMatches: View {
     var body: some View {
         let groups = store.sourceGroups(includeHidden: false).filtered(by: query)
         VStack(alignment: .leading, spacing: Layout.cardSpacing) {
-            SearchVideosRow(query: query)
+            SearchVideosRow(query: query, clear: clear)
             if groups.isEmpty {
                 Text(L10n.text("No Matching Sources")).font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity).padding(.vertical, 30)
@@ -835,7 +838,6 @@ struct RecommendationSourcePicker: View {
     @State private var choosingHidden = false
     #endif
     let picked: String
-    var startsAtPinned = false
     let pick: (Site) -> Void
 
     private var spacing: CGFloat { twoColumns ? min(Layout.cardSpacing, 16) : Layout.cardSpacing }
@@ -847,7 +849,7 @@ struct RecommendationSourcePicker: View {
         Group {
             if let config = store.subscription {
                 let all = store.sourceGroups(includeHidden: false)
-                let groups = pickerGroups(all)
+                let groups = all.filter { $0.kind != .hidden }
                 let current = currentGroup(groups)
                 let visible = query.isEmpty ? groups.filter { $0.id == current } : groups.filtered(by: query)
                 let hiddenCount = all.first(where: { $0.kind == .hidden })?.sites.count ?? 0
@@ -888,15 +890,8 @@ struct RecommendationSourcePicker: View {
         #endif
     }
 
-    private func pickerGroups(_ all: [SourceGroup]) -> [SourceGroup] {
-        let groups = all.filter { $0.kind != .hidden }
-        guard startsAtPinned, !groups.contains(where: { $0.kind == .pinned }) else { return groups }
-        return [.pinned([])] + groups
-    }
-
     private func currentGroup(_ groups: [SourceGroup]) -> String? {
         if let group, groups.contains(where: { $0.id == group }) { return group }
-        if startsAtPinned { return groups.first(where: { $0.kind == .pinned })?.id }
         return groups.first { $0.sites.contains { $0.key == picked } }?.id ?? groups.first?.id
     }
 
@@ -2200,6 +2195,7 @@ private struct HiddenSourceRow: View {
 struct SiteView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openRoute) private var openRoute
     let site: Site
     let origin: URL
     let jarURL: URL?
@@ -2219,10 +2215,7 @@ struct SiteView: View {
     private var showsBilibiliRecommendations: Bool { site.isBilibili && folder == nil && browser.hasRecommendations }
     @State private var covers = CoverShapes()
     @State private var query = ""
-    #if !os(tvOS)
-    /// The Mac's search field has the keyboard: Recent Searches show then (#3854).
-    @FocusState private var searchFocused: Bool
-    #endif
+    @State private var searching = false
     #if os(tvOS)
     /// The category chips, for the first focus (#3170).
     @FocusState private var contentFocused: Bool
@@ -2275,11 +2268,10 @@ struct SiteView: View {
                             SearchQueryButton(query: pending) { submitSearch() }
                                 .accessibilityIdentifier("site.search.submit")
                         }
-                        #else
-                        if query.isEmpty, browser.query.isEmpty {
-                            SiteRecentSearches(focused: searchFocused) { item in query = item; submitSearch() }
-                        }
                         #endif
+                        if searching, query.isEmpty, browser.query.isEmpty {
+                            SiteRecentSearches { item in query = item; submitSearch() }
+                        }
                         if site.isBilibili && !isBilibiliSpace && !BilibiliAccount.load().signedIn { BilibiliSignInBanner() }
                         if folder == nil, store.hiddenSources.contains(site, origin: origin) { HiddenSourceBanner(site: site, origin: origin) }
                         // An UP主's space (#256): who they are, Follow, and their uploads by order or their collections.
@@ -2316,6 +2308,13 @@ struct SiteView: View {
                             BilibiliShelves(client: client, ready: browser.loaded && !browser.videos.isEmpty, login: bilibiliLogin) { id in
                                 startRequest { await browser.load(.list(category: id, query: "", page: 1), client: client) }
                             }
+                        }
+                        if !browser.query.isEmpty {
+                            Button { expandSearch(browser.query) } label: {
+                                Label(L10n.text("Global Search"), systemImage: "magnifyingglass")
+                            }
+                            .controlButton()
+                            .accessibilityIdentifier("site.search.global")
                         }
                         // Not over a page of lists (a source's charts): those open, as the titles in them are searched for.
                         if isIndex && browser.videos.contains(where: \.namesTitle) {
@@ -2380,18 +2379,16 @@ struct SiteView: View {
                 .catalogSearchable(text: Binding(get: { query }, set: { value in
                     query = value
                     if value.isEmpty && !browser.query.isEmpty { startRequest { await home() } }
-                }), prompt: L10n.text("Search videos"), endsWhenIdle: true)
-                .onSearchSubmit { submitSearch() }
-                #if os(macOS)
-                .searchFieldFocused($searchFocused)
-                #endif
+                }), prompt: L10n.text("Search videos"),
+                    isPresented: $searching,
+                    buttonID: "site.search", submit: submitSearch)
                 }
             }
         }
         #if os(tvOS)
         .defaultFocus($contentFocused, true, priority: .userInitiated)
         .onChange(of: browser.categories.isEmpty) { _, empty in
-            if !empty, query.isEmpty, !focusedOnce { focusedOnce = true; contentFocused = true }
+            if !empty, !searching, query.isEmpty, !focusedOnce { focusedOnce = true; contentFocused = true }
         }
         #endif
         .onDisappear { requestTask?.cancel(); browser.cancel() }
@@ -2596,8 +2593,17 @@ struct SiteView: View {
     private func loadMore() async { await browser.loadMore(client: client) }
     /// A search the viewer asked for: it joins Recent Searches, as Global Search's do (#3854).
     private func submitSearch() {
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         store.rememberVideoSearch(query)
         startRequest { await search() }
+    }
+
+    private func expandSearch(_ keyword: String) {
+        if let openRoute, store.startVideoSearch(keyword, acrossSources: true) {
+            openRoute(Route { AnyView(GlobalSearchView(isTabRoot: false)) })
+        } else {
+            store.searchVideos(keyword, acrossSources: true)
+        }
     }
 }
 
@@ -2656,27 +2662,15 @@ struct CatalogVideoCard: View {
     }
 }
 
-#if !os(tvOS)
 /// A source page's Recent Searches (#3854): Global Search's list, which this page's searches add to. Shown while the
 /// search field is up and empty, so the page itself opens as before.
 private struct SiteRecentSearches: View {
-    /// The Mac's toolbar field has the keyboard; it sets no `isSearching`.
-    var focused = false
     let pick: (String) -> Void
     @AppStorage("videoSearchHistory", store: Profiles.shared.currentDefaults) private var historyData = Data()
-    #if os(iOS)
-    @Environment(\.isSearching) private var isSearching
-    #endif
     var body: some View {
-        #if os(iOS)
-        let shown = isSearching
-        #else
-        let shown = focused
-        #endif
-        if shown { RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }, pick: pick) }
+        RecentSearches(history: SearchHistory.decode(historyData), clear: { historyData = Data() }, pick: pick)
     }
 }
-#endif
 
 /// A category's filters (TVBox `filters`: 类型, 地区, 年份…) drawn as Discover's catalog search draws its own: one
 /// "地区：全部 ⌄" chip per filter. On the Mac a chip opens a popover of choices, on iPhone, iPad and Apple TV a
@@ -3475,6 +3469,7 @@ struct VideoDetailView: View {
     @State private var queuedNotice: Int?
     /// TMDB's details for the video (TMDBViews.swift). The page shows the source's own until they are in, then fades them in.
     @State private var tmdb = TMDBLookup()
+    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
     private var cloudLinks: [CloudShareLink] { detailCloudLinks ?? CloudShareLink.links(in: [video]) }
     @State private var sourceDouban: DoubanRating.Match?
     @State private var editingDouban = false
@@ -3573,7 +3568,7 @@ struct VideoDetailView: View {
             #endif
         }
         .onDisappear { requestTask?.cancel() }
-        .task(id: detail?.id) { await startTMDB() }
+        .task(id: looksUpTMDB ? detail?.id ?? "" : nil) { await startTMDB() }
         .task(id: shouldFindSourceSeasons) { await findSourceSeasons() }
         .task(id: "\(detail?.id ?? "")|\(searchesDouban)") {
             guard let detail else { return }
@@ -3940,7 +3935,7 @@ struct VideoDetailView: View {
     /// What this device knows shows at once; otherwise the lookup starts once the source's details are in (their
     /// synopsis and episodes help tell works of the same name apart).
     private func startTMDB() async {
-        guard TMDBLookup.applies(to: client.site) else { return }
+        guard !Task.isCancelled, looksUpTMDB, TMDBLookup.applies(to: client.site) else { return }
         let key = TMDBMatchStore.key(source: client.site.key, video: video.id)
         guard let detail else { _ = await tmdb.prepare(key: key); return }
         let request = TMDBMatch.Request(video: detail.keepingPoster(video.poster), listVideo: video,
@@ -4012,7 +4007,7 @@ struct VideoDetailView: View {
     }
     /// People credited by the source, with links to their work when available.
     @ViewBuilder private var sourceCredits: some View {
-        if !client.site.isBilibili, let provided = detail?.credits ?? video.credits {
+        if looksUpTMDB, !client.site.isBilibili, let provided = detail?.credits ?? video.credits {
             let cast = Set(tmdb.details?.cast.map(\.name) ?? [])
             let crew = Set(tmdb.details?.crew.map(\.name) ?? [])
             let credits = provided.filter { credit in
@@ -4031,7 +4026,7 @@ struct VideoDetailView: View {
         // Typing a Douban link with the Siri Remote isn't worth a button on every Apple TV page; a match made on the
         // iPhone, iPad or Mac is per device, and a source's own Douban ID works everywhere.
         #if !os(tvOS)
-        if let detail, doubanApplies(detail) {
+        if looksUpTMDB, let detail, doubanApplies(detail) {
             Button { editingDouban = true } label: { Label(L10n.text("Match Douban Title"), systemImage: "link") }
                 .accessibilityIdentifier("detail.douban.match")
         }
@@ -4049,7 +4044,7 @@ struct VideoDetailView: View {
     /// which Discover's Douban lists share.
     private var searchesDouban: Bool {
         guard let detail, doubanApplies(detail) else { return false }
-        guard TMDBMatch.enabled else { return true }
+        guard looksUpTMDB else { return true }
         return tmdb.details == nil && [.notFound, .failed, .ambiguous].contains(tmdb.phase)
     }
     private var doubanKey: String {
@@ -4073,14 +4068,29 @@ struct VideoDetailView: View {
         tmdb.details?.facts ?? ""
     }
     private var ratingValues: [RatingValue] {
-        tmdb.details?.ratingValues(douban: doubanRating) ?? doubanRating.map { [RatingValue.douban($0)] } ?? []
+        tmdb.details?.ratingValues(douban: nil).filter { $0.site != .douban } ?? []
+    }
+    private var doubanScoreLink: DoubanScoreLink? {
+        let score = doubanRating
+        guard let value = RatingValue.douban(score, tmdb.details?.ratings) else { return nil }
+        let subject: DoubanComments.Subject?
+        if let sourceDouban, sourceDouban.score != nil {
+            subject = DoubanComments.Subject(sourceDouban.id, mediaType: sourceDouban.mediaType)
+        } else if let mediaType = tmdb.details?.mediaType {
+            subject = DoubanComments.Subject(score?.subjectID, mediaType: mediaType)
+        } else {
+            subject = nil
+        }
+        return DoubanScoreLink(value: value, subject: subject)
     }
     @ViewBuilder private var tmdbExtras: some View {
         if let details = tmdb.details {
             VStack(alignment: .leading, spacing: 22) {
                 // As Discover's title page (#505): people, studios and genres open their own pages.
-                if !details.cast.isEmpty { TMDBPeopleRow(title: L10n.text("Cast"), people: details.cast) }
-                if details.crew.contains(where: { $0.profile != nil }) { TMDBPeopleRow(title: L10n.text("Crew"), people: details.crew) }
+                if looksUpTMDB {
+                    if !details.cast.isEmpty { TMDBPeopleRow(title: L10n.text("Cast"), people: details.cast) }
+                    if details.crew.contains(where: { $0.profile != nil }) { TMDBPeopleRow(title: L10n.text("Crew"), people: details.crew) }
+                }
                 #if os(tvOS)
                 let studiosShown = false
                 #else
@@ -4088,7 +4098,7 @@ struct VideoDetailView: View {
                 if studiosShown, let studios = details.studios { TMDBStudioRow(studios: studios) }
                 #endif
                 if !details.genres.isEmpty { TMDBGenreRow(details: details) }
-                TMDBInfoGrid(details: details, studiosShown: studiosShown)
+                TMDBInfoGrid(details: details, studiosShown: studiosShown, showsCredits: looksUpTMDB)
                 if let related = details.recommendations, !related.isEmpty {
                     TMDBRelatedRow(titles: related)
                 }
@@ -4109,14 +4119,12 @@ struct VideoDetailView: View {
     @ViewBuilder private var tmdbHero: some View {
         if let details = tmdb.details, let backdrop = details.backdrop, backdrop == loadedBackdrop {
             let banner = TMDBBanner(details: details, backdrop: backdrop, unmatched: tmdb.answer?.unmatched ?? "",
-                                    source: sourceLink, suppliedDouban: doubanRating, fetchesDouban: false) { playControl }
+                                    source: sourceName, douban: doubanScoreLink, fetchesDouban: false) { playControl }
             banner.frame(height: bannerHeight).transition(.opacity)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 hero
-                if !ratingFacts.isEmpty || !ratingValues.isEmpty {
-                    FactsLine(values: ratingValues, size: 15) { Text(ratingFacts).foregroundStyle(.secondary) }
-                }
+                if !ratingFacts.isEmpty { Text(ratingFacts).foregroundStyle(.secondary).lineLimit(1) }
             }.transition(.opacity)
         }
     }
@@ -4347,7 +4355,9 @@ struct VideoDetailView: View {
     /// titles TMDB doesn't have.
     private var hero: some View {
         PosterBanner(poster: video.poster, headers: video.posterHeaders, title: video.name, subtitle: video.remarks,
-                     source: sourceLink, aspect: $artAspect) { playControl }
+                     source: sourceName,
+                     ratings: DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: TMDBBannerMetrics.badge),
+                     aspect: $artAspect) { playControl }
             .frame(height: bannerHeight)
     }
     /// The source's own tags (`vod_tag` / `vod_class` / `type_name`, folded into
@@ -4403,13 +4413,10 @@ struct VideoDetailView: View {
                     MinHeightLayout(minHeight: posterWidth * 1.5) {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(video.name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                            VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.subheadline).foregroundStyle(.secondary)
+                            VideoSourceFacts(facts: heroFacts, source: sourceName)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 15).transition(.opacity)
                             tagCapsules
-                            if !ratingFacts.isEmpty || !ratingValues.isEmpty {
-                                FactsLine(values: ratingValues, size: 15) {
-                                    Text(ratingFacts).font(.subheadline).foregroundStyle(.secondary)
-                                }.transition(.opacity)
-                            }
                             mediaBadgeRow()
                             Spacer(minLength: 0)
                             playControl
@@ -4897,7 +4904,9 @@ struct VideoDetailView: View {
             return session.wait(elapsed: min(elapsed, max(0, Date().timeIntervalSince(session.openedAt))),
                                 resume: channel.resumePosition, linesHint: false)
         }
-        let progress = LoadingProgress.source(client.site, origin: client.origin, title: busyTitle)
+        let loadingDetails = detail == nil && store.resumingHistoryID == nil && watchChannel == nil
+        let title = loadingDetails ? busyTitle : L10n.text("Preparing playback…")
+        let progress = LoadingProgress.source(client.site, origin: client.origin, title: title)
         return PlaybackWait(message: progress.title, caption: progress.fraction?.formatted(.percent.precision(.fractionLength(0))))
     }
 
@@ -4993,8 +5002,9 @@ struct VideoDetailView: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(currentVideo().name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-                    VideoSourceFacts(facts: heroFacts, source: sourceLink).font(.footnote).foregroundStyle(.secondary)
-                    if !ratingValues.isEmpty { RatingBadgeRow(values: ratingValues, size: 14).transition(.opacity) }
+                    VideoSourceFacts(facts: heroFacts, source: sourceName)
+                        .font(.footnote).foregroundStyle(.secondary)
+                    DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 14).transition(.opacity)
                     mediaBadgeRow()
                 }
                 bilibiliSourceActions
@@ -5169,14 +5179,14 @@ extension VideoDetailView {
         }
     }
 
-    /// 选集, the count and the order: kept on one line when the source or line name is long (#1260).
+    /// 选集, the count and the order: kept on one line beside the controls (#1260).
     @ViewBuilder private func episodesHeading(_ items: [Episode]) -> some View {
         Text(L10n.text("Episodes")).font(episodesFont).lineLimit(1).layoutPriority(1)
         Text("\(items.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
         if items.count > 1 { episodeOrderButton.glassOrFill(.regular.interactive(), Color.clear, in: Circle()) }
     }
 
-    /// Change Source on Discover's title page (else the only line's name), and the seasons.
+    /// The playback mode, Change Source on Discover's title page, and the seasons.
     @ViewBuilder private func episodesSourceControls(_ items: [Episode], modeChannel: Channel?) -> some View {
         #if os(iOS)
         if let modeChannel, let playerSession {
@@ -5187,8 +5197,6 @@ extension VideoDetailView {
         #endif
         if let embed {
             changeSourceButton(embed)
-        } else {
-            singleLineName
         }
         if let seasonControl = embed?.seasonControl {
             seasonControl
@@ -5215,7 +5223,7 @@ extension VideoDetailView {
 
     private var allEpisodesButton: some View {
         Button { episodePage = nil; showsAllEpisodes = true } label: {
-            // On one line, like Seasons beside it: it wrapped to 全/部 beside a line's name (#1260).
+            // Keep 全部 on one line beside the other controls (#1260).
             HStack(spacing: 3) { Text(L10n.text("All")); Image(systemName: "chevron.right").font(.caption.weight(.semibold)) }
                 .font(.subheadline).foregroundStyle(.secondary)
                 .lineLimit(1).fixedSize()
@@ -5286,8 +5294,7 @@ extension VideoDetailView {
         })
     }
 
-    /// The only line's name (a drive such as 夸克 or 百度, usually), as the title page shows it: with several the strip
-    /// names them, and with one people couldn't tell which drive, or sign-in, a video needs until it played (#964).
+    /// The line's name for a single video, which may identify the drive or sign-in it needs (#964).
     @ViewBuilder private var singleLineName: some View {
         if flags.count == 1, !activeFlag.isEmpty {
             Text(SourceLabel(activeFlag).text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -6326,9 +6333,9 @@ extension VideoDetailView {
             .frame(maxWidth: 1200, alignment: .leading)
             VStack(alignment: .leading, spacing: 12) {
                 HeroTitleArt(logo: tmdb.details?.logo, name: tmdb.details?.name ?? currentVideo().name)
-                VideoSourceFacts(facts: heroFacts, source: sourceLink)
+                VideoSourceFacts(facts: heroFacts, source: sourceName)
                     .font(.system(size: 28, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                if !ratingValues.isEmpty { RatingBadgeRow(values: ratingValues, size: 24) }
+                DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 24)
                 mediaBadgeRow().opacity(0.85)
                 if let tagline = tmdb.details?.tagline, !tagline.isEmpty {
                     Text(tagline).font(.system(size: 26).italic()).lineLimit(1).opacity(0.6)
@@ -6592,14 +6599,14 @@ extension VideoDetailView {
         return [current.remarks, current.year ?? "", ratingFacts].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private var sourceLink: VideoSourceLink {
-        VideoSourceLink(name: SourceLabel(client.site.name).text, title: currentVideo().name)
+    private var sourceName: String {
+        SourceLabel(client.site.name).text
     }
 }
 
 struct VideoSourceFacts: View {
     let facts: String
-    let source: VideoSourceLink?
+    let source: String?
 
     var body: some View {
         if let source {
@@ -6608,45 +6615,11 @@ struct VideoSourceFacts: View {
                     Text(facts).lineLimit(1)
                     Text("·").accessibilityHidden(true)
                 }
-                source
+                Text(source).lineLimit(1).layoutPriority(1)
             }
         } else if !facts.isEmpty {
             Text(facts).lineLimit(2)
         }
-    }
-}
-
-struct VideoSourceLink: View {
-    @Environment(\.openRoute) private var openRoute
-    @Environment(Store.self) private var store
-    let name: String
-    let title: String
-    #if os(tvOS)
-    @FocusState private var focused: Bool
-    #endif
-
-    var body: some View {
-        Button {
-            if let openRoute, store.startVideoSearch(title) {
-                openRoute(Route { AnyView(GlobalSearchView(isTabRoot: false)) })
-            } else {
-                store.searchVideos(title)
-            }
-        } label: {
-            Text(name).underline().lineLimit(1)
-                #if os(tvOS)
-                .foregroundStyle(focused ? Color.white : Brand.accent)
-                #else
-                .foregroundStyle(Brand.accent)
-                #endif
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        #if os(tvOS)
-        .focused($focused)
-        #endif
-        .accessibilityHint(L10n.text("Global Search"))
-        .accessibilityIdentifier("detail.searchTitle")
     }
 }
 
@@ -6804,9 +6777,9 @@ extension VideoDetailView {
             VStack(alignment: .leading, spacing: 8) {
                 HeroTitleArt(logo: tmdb.details?.logo, name: tmdb.details?.name ?? currentVideo().name,
                              fontSize: 40, logoHeight: 96, logoMaxWidth: 420, textMaxWidth: 760)
-                VideoSourceFacts(facts: heroFacts, source: sourceLink)
+                VideoSourceFacts(facts: heroFacts, source: sourceName)
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.75))
-                if !ratingValues.isEmpty { RatingBadgeRow(values: ratingValues, size: 15) }
+                DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 15)
                 mediaBadgeRow().opacity(0.85)
                 if let tagline = tmdb.details?.tagline, !tagline.isEmpty {
                     Text(tagline).font(.system(size: 14).italic()).lineLimit(1).opacity(0.6)

@@ -5,9 +5,10 @@ import Testing
 @MainActor private final class MemoryCloud: CloudValueStore {
     var values: [String: Data] = [:]
     var synchronizations = 0
+    var acceptsSynchronization = true
     func data(forKey key: String) -> Data? { values[key] }
     func set(_ data: Data?, forKey key: String) { values[key] = data }
-    func synchronize() -> Bool { synchronizations += 1; return true }
+    func synchronize() -> Bool { synchronizations += 1; return acceptsSynchronization }
 }
 
 /// One device holding names by id, with its own ledger folder and defaults.
@@ -23,9 +24,9 @@ import Testing
         self.defaults = defaults ?? UserDefaults(suiteName: "cloudsync." + UUID().uuidString)!
         self.directory = directory ?? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         sync = CloudSync(cloud: cloud, directory: self.directory, defaults: self.defaults)
-        sync.register("names", current: { [unowned self] in self.names },
+        sync.register("names", content: .favorites, current: { [unowned self] in self.names },
                       apply: { [unowned self] in self.names = Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.value) }) })
-        sync.register("others", current: { [unowned self] in self.others },
+        sync.register("others", content: .following, current: { [unowned self] in self.others },
                       apply: { [unowned self] in self.others = Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.value) }) })
     }
 }
@@ -310,6 +311,83 @@ import Testing
     phone.names["a"] = "Changed"
     phone.sync.flush()
     #expect(cloud.values["sync.names"] == unreadable)
+    #expect(phone.sync.status == .invalidData)
+    phone.sync.flush(["sync.others"])
+    #expect(phone.sync.status == .invalidData)
+    cloud.values["sync.names"] = nil
+    phone.sync.flush(["sync.names"])
+    #expect(phone.sync.status == .starting)
+}
+
+@Test @MainActor func cloudSyncStatusTracksAvailabilityQuotaAndProfile() {
+    let cloud = MemoryCloud(), device = Device(cloud)
+    #expect(device.sync.status == .starting)
+    cloud.acceptsSynchronization = false
+    device.sync.start()
+    #expect(device.sync.status == .unavailable)
+    cloud.acceptsSynchronization = true
+    device.sync.refresh()
+    #expect(device.sync.status == .enabled)
+
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreQuotaViolationChange, keys: nil)
+    device.sync.refresh()
+    #expect(device.sync.status == .quotaWarning)
+    device.sync.isSuspended = true
+    #expect(device.sync.status == .paused)
+    device.sync.isSuspended = false
+    #expect(device.sync.status == .quotaWarning)
+
+    device.sync.setEnabled(false)
+    #expect(device.sync.status == .off)
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreAccountChange, keys: nil)
+    device.sync.setEnabled(true)
+    #expect(device.sync.status == .enabled)
+}
+
+@Test @MainActor func cloudSyncValueLimitWarningClearsAfterTheDataShrinks() {
+    let cloud = MemoryCloud(), phone = Device(cloud)
+    let bytes = Data((0..<CloudSync.valueLimit * 2).map { _ in UInt8.random(in: .min ... .max) })
+    phone.names["a"] = bytes.base64EncodedString()
+    phone.sync.flush()
+    #expect(phone.sync.status == .valueLimit)
+    #expect(cloud.values["sync.names"] == nil)
+
+    phone.names["a"] = "Alpha"
+    phone.sync.flush()
+    #expect(phone.sync.status == .starting)
+    #expect(cloud.values["sync.names"] != nil)
+}
+
+@Test @MainActor func cloudSyncDatesDistinguishCloudUpdatesFromAppliedContent() {
+    let cloud = MemoryCloud()
+    let phone = Device(cloud, names: ["a": "Alpha"]), mac = Device(cloud)
+    let first = Date(timeIntervalSince1970: 6_000_000)
+    let second = first.addingTimeInterval(1)
+    phone.sync.flush(now: first)
+    #expect(phone.sync.lastMerge.isEmpty)
+    mac.sync.flush(now: first)
+    #expect(mac.sync.lastMerge == [.favorites: first])
+    #expect(mac.sync.lastCloudUpdate == nil)
+
+    mac.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["unrelated"], now: second)
+    #expect(mac.sync.lastCloudUpdate == nil)
+    mac.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["sync.names"], now: second)
+    #expect(mac.sync.lastCloudUpdate == second)
+    #expect(mac.sync.lastMerge == [.favorites: first])
+
+    phone.others["b"] = "Beta"
+    phone.sync.flush(now: second)
+    mac.sync.isSuspended = true
+    mac.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["sync.others"], now: second)
+    #expect(mac.sync.lastMerge == [.favorites: first])
+    mac.sync.isSuspended = false
+    mac.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["sync.others"], now: second)
+    #expect(mac.sync.lastMerge == [.favorites: first, .following: second])
+
+    cloud.values.removeAll()
+    mac.sync.receive(reason: NSUbiquitousKeyValueStoreAccountChange, keys: nil)
+    #expect(mac.sync.lastCloudUpdate == nil)
+    #expect(mac.sync.lastMerge.isEmpty)
 }
 
 /// Clearing a ledger on an account change with an empty store persists to disk, so restarting never pushes old removals.

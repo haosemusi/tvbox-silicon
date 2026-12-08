@@ -314,14 +314,21 @@ struct StatusTile: View {
     let title: String
     let status: String
     let on: Bool
+    var warning = false
+
+    private var indicator: Color {
+        if warning { return Brand.amber }
+        return on ? Color(red: 0.19, green: 0.82, blue: 0.35) : Color.secondary.opacity(0.55)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             GlyphTile(symbol: artwork, tint: .primary, size: 46)
             Spacer(minLength: 14)
             Text(title).font(.headline).foregroundStyle(.primary).lineLimit(1)
             HStack(spacing: 6) {
-                Circle().fill(on ? Color(red: 0.19, green: 0.82, blue: 0.35) : Color.secondary.opacity(0.55)).frame(width: 8, height: 8)
-                Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Circle().fill(indicator).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(status).font(.subheadline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.top, 4)
         }
@@ -347,24 +354,140 @@ struct ShortcutTile: View {
         .settingsCard(radius: 20)
     }
 }
+#endif
 
 // MARK: iCloud Sync page
 
-/// The iCloud switch and what it keeps, opened from the iCloud tile.
-struct ICloudSyncSettingsView: View {
-    @Environment(Store.self) private var store
-    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
-    var body: some View {
-        SettingsPage(title: L10n.text("iCloud Sync"), symbol: "icloud.fill", glassCards: true) {
-            SettingsGroup(footer: SettingsNote.iCloud) {
-                Toggle(isOn: $syncsWithICloud) {
-                    FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
-                }
-                .settingsSwitch()
-                .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-                .accessibilityIdentifier("settings.iCloudSwitch")
-            }
+extension Store {
+    var iCloudSyncStatus: CloudSync.Status {
+        guard profile.isMain else { return .paused }
+        return cloudSync?.status ?? .unavailable
+    }
+}
+
+extension CloudSync.Status {
+    var title: String {
+        switch self {
+        case .off: L10n.text("Off")
+        case .paused: L10n.text("Paused")
+        case .starting: L10n.text("Starting…")
+        case .enabled: L10n.text("On")
+        case .unavailable: L10n.text("Unavailable")
+        case .quotaWarning, .valueLimit, .invalidData: L10n.text("Needs Attention")
+        }
+    }
+
+    var warns: Bool {
+        switch self {
+        case .unavailable, .quotaWarning, .valueLimit, .invalidData: true
+        default: false
+        }
+    }
+
+    fileprivate var explanation: String? {
+        switch self {
+        case .paused: L10n.text("Only the main profile syncs with iCloud.")
+        case .unavailable: L10n.text("Check that this device is signed in to iCloud and that this build supports iCloud sync.")
+        case .quotaWarning: L10n.text("iCloud reported that this app reached its cloud storage limit.")
+        case .valueLimit: L10n.text("Some data exceeds the size limit for iCloud sync.")
+        case .invalidData: L10n.text("The app couldn't read or prepare some iCloud data.")
+        default: nil
         }
     }
 }
-#endif
+
+private extension CloudSync.Content {
+    var label: (title: String, detail: String?) {
+        switch self {
+        case .history: (L10n.text("Playback History"), L10n.text("Watched titles and playback progress"))
+        case .favorites: (L10n.text("Favorites"), L10n.text("Saved media, channels and live categories"))
+        case .following: (L10n.text("Followed"), nil)
+        case .subscriptions: (L10n.text("Subscriptions"), L10n.text("Subscription lists, imported files and live plugins"))
+        case .sourceChoices: (L10n.text("Sources & Layout"), L10n.text("Source choices, folders, tab layout and Watch Now layout"))
+        case .music: (L10n.text("Music"), L10n.text("Playlists, music sources and extensions"))
+        case .reading: (L10n.text("Manga & Novels"), L10n.text("Sources, shelves, bookmarks and reading progress"))
+        case .mediaServers: (L10n.text("Cloud Files Servers"), L10n.text("Server addresses and settings"))
+        case .preferences: (L10n.text("Playback & Metadata"), L10n.text("Episode skip times, music quality and TMDB preferences"))
+        }
+    }
+}
+
+struct ICloudSyncSettingsView: View {
+    @Environment(Store.self) private var store
+    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
+
+    var body: some View {
+        let status = store.iCloudSyncStatus
+        let showsActivity = store.profile.isMain && syncsWithICloud
+        SettingsPage(title: L10n.text("iCloud Sync"), symbol: "icloud.fill", glassCards: true) {
+            SettingsGroup(footer: status.explanation) {
+                if store.profile.isMain { syncSwitch }
+                readOnlyRow(L10n.text("Status"), value: status.title, warning: status.warns)
+                    .accessibilityIdentifier("settings.iCloudStatus")
+                if showsActivity {
+                    readOnlyRow(L10n.text("Last iCloud Update"), value: dateText(store.cloudSync?.lastCloudUpdate))
+                        .accessibilityIdentifier("settings.iCloudLastUpdate")
+                }
+            }
+            SettingsGroup(title: L10n.text("What Syncs"), footer: contentsNote(showsActivity: showsActivity)) {
+                ForEach(CloudSync.Content.allCases, id: \.self) { content in
+                    let label = content.label
+                    let date = showsActivity ? dateText(store.cloudSync?.lastMerge[content]) : nil
+                    readOnlyRow(label.title, detail: label.detail, value: date)
+                }
+            }
+        }
+    }
+
+    private var syncSwitch: some View {
+        Group {
+            #if os(tvOS)
+            TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
+            #else
+            Toggle(isOn: $syncsWithICloud) {
+                FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
+            }
+            .settingsSwitch()
+            #endif
+        }
+        .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
+        .accessibilityIdentifier("settings.iCloudSwitch")
+    }
+
+    @ViewBuilder private func readOnlyRow(_ title: String, detail: String? = nil, value: String?, warning: Bool = false) -> some View {
+        #if os(tvOS)
+        Button {} label: {
+            VStack(alignment: .leading, spacing: 0) {
+                TVSettingsRowLabel(title: title, value: value, warning: warning)
+                if let detail {
+                    Text(detail).font(.system(size: 22)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .buttonStyle(TVReadingRowStyle())
+        #else
+        LabeledContent {
+            if let value {
+                Text(value).foregroundStyle(warning ? AnyShapeStyle(Brand.amber) : AnyShapeStyle(.secondary))
+                    .multilineTextAlignment(.trailing)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+        #endif
+    }
+
+    private func dateText(_ date: Date?) -> String {
+        date?.formatted(date: .abbreviated, time: .shortened) ?? "—"
+    }
+
+    private func contentsNote(showsActivity: Bool) -> String {
+        let local = L10n.text("Accounts, passwords and downloads stay on each device.")
+        guard showsActivity else { return local }
+        return L10n.text("Content dates show when this device applied iCloud data. A dash means no activity here this session.") + " " + local
+    }
+}

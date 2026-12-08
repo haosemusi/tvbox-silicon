@@ -537,6 +537,7 @@ struct MangaSearchView: View {
     @State private var store = MangaStore.shared
     @State private var query = ""
     @State private var submitted = ""
+    @State private var searching = true
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
@@ -553,8 +554,10 @@ struct MangaSearchView: View {
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
         }
         .background { Backdrop() }
-        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"))
-        .onSearchSubmit { submitted = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"), isPresented: $searching) {
+            submitted = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .onChange(of: query) { _, text in if text.isEmpty { submitted = "" } }
         #if os(tvOS)
         // The tvOS keyboard has no return key that submits: search as the text settles.
         .task(id: query) {
@@ -578,6 +581,7 @@ struct MangaSourceSearchView: View {
     let source: String
     @State private var query = ""
     @State private var submitted = ""
+    @State private var searching = true
     var body: some View {
         Group {
             if submitted.isEmpty {
@@ -587,8 +591,10 @@ struct MangaSourceSearchView: View {
                 MangaSourceResults(source: source, keyword: submitted)
             }
         }
-        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"))
-        .onSearchSubmit { submitted = query.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"), isPresented: $searching) {
+            submitted = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        .onChange(of: query) { _, text in if text.isEmpty { submitted = "" } }
         #if os(tvOS)
         // The tvOS keyboard has no return key that submits: search as the text settles.
         .task(id: query) {

@@ -233,6 +233,7 @@ struct NovelExploreSourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = NovelStore.shared
     @State private var query = ""
+    @State private var searching = false
 
     private var shown: [NovelSource] {
         store.explorable.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
@@ -242,13 +243,14 @@ struct NovelExploreSourcePicker: View {
         MusicSheet(title: L10n.text("Book Sources"), symbol: "text.book.closed") {
             List {
                 Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField(L10n.text("Search Sources"), text: $query)
-                            .textFieldStyle(.plain)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .accessibilityIdentifier("novel.explore.sourceSearch")
+                    let title = L10n.text("Search Sources")
+                    if searching {
+                        PageSearchInput(text: $query, prompt: title, fieldID: "novel.explore.sourceSearch") {
+                            query = ""
+                            searching = false
+                        }
+                    } else {
+                        Button { searching = true } label: { Label(title, systemImage: "magnifyingglass") }
                     }
                 }
                 Section {
@@ -345,6 +347,7 @@ struct NovelSearchView: View {
     @State private var store = NovelStore.shared
     @State private var query = ""
     @State private var submitted = ""
+    @State private var searching = true
     @State private var hits: [NovelSearchHit] = []
     @State private var searched = 0
     @State private var failed = 0
@@ -399,8 +402,7 @@ struct NovelSearchView: View {
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
         }
         .background { Backdrop() }
-        .catalogSearchable(text: $query, prompt: L10n.text("Title or author"))
-        .onSearchSubmit { submit(query) }
+        .catalogSearchable(text: $query, prompt: L10n.text("Title or author"), isPresented: $searching) { submit(query) }
         // Emptied, the field ends the search, and the page and the next visit start empty: the words used to come back
         // whenever the page opened again (#1841).
         .onChange(of: query) { _, text in

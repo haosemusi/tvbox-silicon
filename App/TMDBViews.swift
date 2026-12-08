@@ -751,11 +751,14 @@ struct TMDBInfoGrid: View {
     let details: TMDBMatch.Details
     /// The studios row above already names them.
     var studiosShown = false
+    let showsCredits: Bool
     private var rows: [(String, String)] {
         var rows: [(String, String)] = []
         if !details.originalName.isEmpty, details.originalName != details.name { rows.append((L10n.text("Original Title"), details.originalName)) }
-        let makers = details.crew.map(\.name).joined(separator: "、")
-        if !makers.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Created By" : "Directed By"), makers)) }
+        if showsCredits {
+            let makers = details.crew.map(\.name).joined(separator: "、")
+            if !makers.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Created By" : "Directed By"), makers)) }
+        }
         if !studiosShown, !details.networks.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Network" : "Studio"), details.networks.joined(separator: "、"))) }
         if let date = details.date { rows.append((L10n.text(details.mediaType == .tv ? "First Aired" : "Released"), date)) }
         let countries = details.countries.compactMap { Locale.current.localizedString(forRegionCode: $0) }
@@ -857,9 +860,8 @@ struct TMDBPicker: View {
                 }
             }
             #if !os(tvOS)
-            .pageSearchable(text: $query, prompt: L10n.text("Search TMDB"))
+            .catalogSearchable(text: $query, prompt: L10n.text("Search TMDB")) { Task { await search() } }
             #endif
-            .onSearchSubmit { Task { await search() } }
             .disabled(selecting)
             .overlay { if searching || selecting { ProgressView() } }
             .navigationTitle(L10n.text("Not This Title?"))
@@ -986,8 +988,8 @@ struct TMDBBanner<Actions: View>: View {
     let backdrop: URL
     /// The words of the source's title outside TMDB's name, such as 第二季.
     let unmatched: String
-    var source: VideoSourceLink? = nil
-    var suppliedDouban: DoubanRating.Score? = nil
+    var source: String? = nil
+    var douban: DoubanScoreLink? = nil
     var fetchesDouban = true
     @ViewBuilder let actions: Actions
     @State private var logoAspect: CGFloat?
@@ -1008,11 +1010,17 @@ struct TMDBBanner<Actions: View>: View {
                 VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                     title(width: width)
                     VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
-                        let score = fetchesDouban && rating?.0 == work ? rating?.1 : suppliedDouban
+                        let score = rating?.0 == work ? rating?.1 : nil
                         let facts = [details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · ")
                         VideoSourceFacts(facts: facts, source: source)
                             .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
-                        RatingBadgeRow(values: details.ratingValues(douban: score), size: TMDBBannerMetrics.badge)
+                        let values = details.ratingValues(douban: score)
+                        if fetchesDouban {
+                            RatingBadgeRow(values: values, size: TMDBBannerMetrics.badge)
+                        } else {
+                            DetailRatingRow(douban: douban, values: values.filter { $0.site != .douban },
+                                            size: TMDBBannerMetrics.badge)
+                        }
                         if !details.tagline.isEmpty {
                             Text(details.tagline).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
@@ -1087,7 +1095,8 @@ struct PosterBanner<Actions: View>: View {
     var headers: [String: String] = [:]
     let title: String
     let subtitle: String
-    var source: VideoSourceLink? = nil
+    var source: String? = nil
+    var ratings: DetailRatingRow? = nil
     /// The cover's width over height once it loads; landscape covers are common (Bilibili, short dramas).
     @Binding var aspect: CGFloat?
     @ViewBuilder let actions: Actions
@@ -1116,6 +1125,7 @@ struct PosterBanner<Actions: View>: View {
                         .shadow(color: .black.opacity(0.4), radius: 8)
                     VideoSourceFacts(facts: subtitle, source: source)
                         .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
+                    if let ratings { ratings }
                     actions.padding(.top, 6)
                 }
                 .padding(inset)

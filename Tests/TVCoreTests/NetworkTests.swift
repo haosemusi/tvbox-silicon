@@ -79,7 +79,7 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
             // Three pages of search results; the last page repeats, as some sources do.
             let page = min(3, Int(query.first(where: { $0.name == "pg" })?.value ?? "1") ?? 1)
             status = 200; body = #"{"pagecount":4,"list":[{"vod_id":"p\#(page)a","vod_name":"A"},{"vod_id":"p\#(page)b","vod_name":"B"}]}"#
-        } else if path == "/cms" {
+        } else if path == "/cms" || path == "/cms-recommendations" {
             // A CMS API: its home answer has no posters; `ac=detail` for those ids has them, in another order.
             status = 200
             if query.contains(where: { $0.name == "ac" && $0.value == "detail" }) {
@@ -88,7 +88,8 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
                     ? #"{"list":[{"vod_id":8,"vod_name":"B","vod_pic":"https://img.example.com/b.jpg"},{"vod_id":7,"vod_name":"A","vod_pic":"https://img.example.com/a.jpg"}]}"#
                     : #"{"list":[]}"#
             } else {
-                body = #"{"class":[{"type_id":1,"type_name":"Movie"}],"list":[{"vod_id":7,"vod_name":"A","vod_remarks":"HD"},{"vod_id":8,"vod_name":"B"},{"vod_id":9,"vod_name":"C","vod_pic":"https://img.example.com/c.jpg"}]}"#
+                let category = path == "/cms" ? "Movie" : "推荐"
+                body = #"{"class":[{"type_id":1,"type_name":"\#(category)"}],"list":[{"vod_id":7,"vod_name":"A","vod_remarks":"HD"},{"vod_id":8,"vod_name":"B"},{"vod_id":9,"vod_name":"C","vod_pic":"https://img.example.com/c.jpg"}]}"#
             }
         } else if path == "/bili" {
             status = 200; body = #"{"parse":1,"url":["360P","http://127.0.0.1:-1/proxy?do=bili&aid=123&cid=456&qn=16&type=mpd","480P","http://127.0.0.1:-1/proxy?do=bili&aid=123&cid=456&qn=32&type=mpd"]}"#
@@ -145,6 +146,21 @@ private func client() -> HTTPClient {
     #expect(home.categories.first?.id == "1")
     let recommended = try await api.recommendationPage().items
     #expect(recommended.map { $0.poster?.url.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
+}
+
+@Test @MainActor func watchNowCMSLoadsPostersOnlyWhenItShowsRecommendations() async throws {
+    let base = URL(string: "https://example.com/config.json")!
+    let config = try Subscription.parse(Data(#"{"sites":[{"key":"category","type":1,"api":"/cms"},{"key":"recommendations","type":1,"api":"/cms-recommendations"}]}"#.utf8), origin: base)
+    let http = client()
+    let model = RecommendationModel()
+
+    await model.load(client: CatalogClient(site: config.sites[0], origin: base, http: http), subscriptionDate: config.importedAt)
+    #expect(model.categories.first?.name == "Movie")
+    #expect(model.items.map { $0.poster?.url.absoluteString } == [nil, nil, "https://img.example.com/c.jpg"])
+
+    await model.load(client: CatalogClient(site: config.sites[1], origin: base, http: http), subscriptionDate: config.importedAt)
+    #expect(model.categories.first?.isRecommendations == true)
+    #expect(model.items.map { $0.poster?.url.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
 }
 
 @Test func pluginStyleDetailMayOmitRequestedID() async throws {

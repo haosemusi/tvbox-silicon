@@ -68,7 +68,9 @@ struct HomeView: View {
                     }
                     .pageContainer()
                     .frame(width: proxy.size.width, alignment: .top)
+                    .id(WatchNowScrollToTop.Anchor.top)
                 }
+                .modifier(WatchNowScrollToTop(reader: reader))
                 .modifier(WatchNowRefresh(enabled: settled && showsRecommendations && store.subscription != nil))
                 #if DEBUG
                 .task { if let target = QALaunch.scrollTarget { try? await Task.sleep(for: .seconds(8)); reader.scrollTo(target, anchor: .bottom) } }
@@ -242,6 +244,21 @@ struct HomeView: View {
         EmptyResults(symbol: AppSection.home.icon, title: L10n.text("Watch Now"), message: L10n.text("Choose what Watch Now shows in Settings."),
                      action: L10n.text("Settings"), actionSymbol: AppSection.settings.icon) { store.section = .settings }
             .padding(.top, 20)
+    }
+}
+
+extension EnvironmentValues { @Entry var watchNowScrollRequest = 0 }
+
+struct WatchNowScrollToTop: ViewModifier {
+    enum Anchor { case top }
+
+    @Environment(\.watchNowScrollRequest) private var request
+    let reader: ScrollViewProxy
+
+    func body(content: Content) -> some View {
+        content.onChange(of: request) {
+            withAnimation(.smooth) { reader.scrollTo(Anchor.top, anchor: .top) }
+        }
     }
 }
 

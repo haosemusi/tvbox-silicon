@@ -15,11 +15,17 @@ public enum DoubanRating {
         public let value: Double
         public let count: Int
         public let season: Int?
+        public let subjectID: String?
 
-        init(value: Double, count: Int, season: Int? = nil) {
+        init(value: Double, count: Int, season: Int? = nil, subjectID: String? = nil) {
             self.value = value
             self.count = count
             self.season = season
+            self.subjectID = subjectID
+        }
+
+        fileprivate func linked(to id: String?) -> Score {
+            Score(value: value, count: count, season: season, subjectID: subjectID ?? id)
         }
     }
 
@@ -136,9 +142,9 @@ public enum DoubanRating {
     /// lists come from the same address). A title page asks with `score(...)`, and its card shows it from then on.
     public static func cachedScore(tmdbID: Int, mediaType: TMDBMatch.MediaType) -> Score? {
         if let id = chosenSubject(for: catalogKey(tmdbID: tmdbID, mediaType: mediaType, season: nil)) {
-            return Cache.read("subject-\(id)")?.match?.score
+            return Cache.read("subject-\(id)")?.linkedScore
         }
-        return Cache.read("\(mediaType.rawValue)-\(tmdbID)")?.score
+        return Cache.read("\(mediaType.rawValue)-\(tmdbID)")?.linkedScore
     }
 
     /// The selected TV season has its own subject and cache entry, independent of the series score.
@@ -146,10 +152,10 @@ public enum DoubanRating {
                                    session: URLSession = .shared) async -> Score? {
         guard season > 0 else { return nil }
         if let id = chosenSubject(for: catalogKey(tmdbID: tmdbID, mediaType: .tv, season: season)) {
-            return (try? await subject(id, session: session))?.score
+            return (try? await subject(id, session: session))?.score?.linked(to: id)
         }
         let key = "tv-\(tmdbID)-season-\(season)-\(year)"
-        if let cached = Cache.read(key)?.score { return cached }
+        if let cached = Cache.read(key)?.linkedScore { return cached }
         let missKey = "search-\(key)-\(name)-\(originalName)"
         if Cache.read(missKey) != nil { return nil }
         do {
@@ -168,10 +174,10 @@ public enum DoubanRating {
     public static func score(tmdbID: Int, mediaType: TMDBMatch.MediaType, name: String = "", originalName: String = "",
                              year: Int? = nil, session: URLSession = .shared) async -> Score? {
         if let id = chosenSubject(for: catalogKey(tmdbID: tmdbID, mediaType: mediaType, season: nil)) {
-            return (try? await subject(id, session: session))?.score
+            return (try? await subject(id, session: session))?.score?.linked(to: id)
         }
         let key = "\(mediaType.rawValue)-\(tmdbID)"
-        if let cached = Cache.read(key)?.score { return cached }
+        if let cached = Cache.read(key)?.linkedScore { return cached }
         let missKey = "search-\(key)-\(year ?? 0)-\(name)-\(originalName)"
         if Cache.read(missKey) != nil { return nil }
 
@@ -179,7 +185,7 @@ public enum DoubanRating {
         do {
             if let id = try await doubanID(tmdbID: tmdbID, mediaType: mediaType, session: session),
                let subject = try await fetchSubject(id: id, mediaType: mediaType, session: session),
-               let score = subject.score {
+               let score = subject.score?.linked(to: id) {
                 Cache.write(key, Entry(score: score, date: Date(), lasts: 2 * 86_400, match: subject.match(id: id)))
                 return score
             }
@@ -252,7 +258,7 @@ public enum DoubanRating {
             let season = type == .tv ? [title, original_title].compactMap { $0 }
                 .compactMap { DoubanRating.seasonTitle($0).season }.first : nil
             return Match(id: id, title: title, mediaType: type, season: season,
-                         score: score.map { Score(value: $0.value, count: $0.count, season: season) })
+                         score: score.map { Score(value: $0.value, count: $0.count, season: season, subjectID: id) })
         }
 
         var firstSeason: Bool {
@@ -384,7 +390,7 @@ public enum DoubanRating {
         return try JSONDecoder().decode(Subject.self, from: data)
     }
 
-    private static func doubanData(_ request: URLRequest, session: URLSession) async throws -> (Data, Int) {
+    static func doubanData(_ request: URLRequest, session: URLSession) async throws -> (Data, Int) {
         var request = request
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         let (data, response) = try await MetadataProxy.data(for: request, session: session)
@@ -402,6 +408,9 @@ public enum DoubanRating {
         let date: Date
         let lasts: TimeInterval
         var match: Match? = nil
+
+        // Older cache rows kept the subject ID on the match only.
+        var linkedScore: Score? { score?.linked(to: match?.id) }
     }
 
     /// Scores and completed lookup misses are kept briefly to limit requests to Douban.

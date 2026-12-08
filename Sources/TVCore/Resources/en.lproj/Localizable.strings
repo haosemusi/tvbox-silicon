@@ -1441,6 +1441,27 @@
 "TV Movie" = "TV Movie";
 
 "iCloud Sync" = "iCloud Sync";
+"Needs Attention" = "Needs Attention";
+"Only the main profile syncs with iCloud." = "Only the main profile syncs with iCloud.";
+"Check that this device is signed in to iCloud and that this build supports iCloud sync." = "Check that this device is signed in to iCloud and that this build supports iCloud sync.";
+"iCloud reported that this app reached its cloud storage limit." = "iCloud reported that this app reached its cloud storage limit.";
+"Some data exceeds the size limit for iCloud sync." = "Some data exceeds the size limit for iCloud sync.";
+"The app couldn't read or prepare some iCloud data." = "The app couldn't read or prepare some iCloud data.";
+"Watched titles and playback progress" = "Watched titles and playback progress";
+"Saved media, channels and live categories" = "Saved media, channels and live categories";
+"Subscription lists, imported files and live plugins" = "Subscription lists, imported files and live plugins";
+"Sources & Layout" = "Sources & Layout";
+"Source choices, folders, tab layout and Watch Now layout" = "Source choices, folders, tab layout and Watch Now layout";
+"Playlists, music sources and extensions" = "Playlists, music sources and extensions";
+"Manga & Novels" = "Manga & Novels";
+"Sources, shelves, bookmarks and reading progress" = "Sources, shelves, bookmarks and reading progress";
+"Server addresses and settings" = "Server addresses and settings";
+"Playback & Metadata" = "Playback & Metadata";
+"Episode skip times, music quality and TMDB preferences" = "Episode skip times, music quality and TMDB preferences";
+"Last iCloud Update" = "Last iCloud Update";
+"What Syncs" = "What Syncs";
+"Accounts, passwords and downloads stay on each device." = "Accounts, passwords and downloads stay on each device.";
+"Content dates show when this device applied iCloud data. A dash means no activity here this session." = "Content dates show when this device applied iCloud data. A dash means no activity here this session.";
 "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device." = "Syncs favorites, Continue Watching, subscriptions, source choices, reading progress, your playlists, and music quality and TMDB preferences across devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.";
 "Danmaku Area" = "Danmaku Area";
 "One Line" = "One Line";
@@ -2660,6 +2681,15 @@
 "Count back from the end" = "Count back from the end";
 
 "Match Douban Title" = "Match Douban Title";
+"Douban Comments" = "Douban Comments";
+"Short Comments" = "Short Comments";
+"Film Reviews" = "Film Reviews";
+"Film Review" = "Film Review";
+"No Short Comments" = "No Short Comments";
+"No Film Reviews" = "No Film Reviews";
+"Couldn't Load Douban Comments" = "Couldn't Load Douban Comments";
+"%lld out of 5 stars" = "%lld out of 5 stars";
+"%lld helpful" = "%lld helpful";
 "Douban link or ID" = "Douban link or ID";
 "Paste the link to the title's Douban page, or the number in it." = "Paste the link to the title's Douban page, or the number in it.";
 "Could not find a matching Douban title." = "Could not find a matching Douban title.";

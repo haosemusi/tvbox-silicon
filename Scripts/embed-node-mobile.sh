@@ -25,8 +25,7 @@ for SLICE in $SLICES; do
   CANDIDATE="$SRCROOT/build/NodeMobile/NodeMobile.xcframework/$SLICE/NodeMobile.framework"
   if [ -d "$CANDIDATE" ]; then FRAMEWORK=$CANDIDATE; break; fi
 done
-# Signing changes the 55 MB binary, so rsync would copy it again on every build. Skip copying and signing
-# while the source, the signing and the embedded copy are unchanged.
+# Skip copying, stripping and signing while the source, the embed script and the embedded copy are unchanged.
 STAMP="${DERIVED_FILE_DIR:-$TARGET_TEMP_DIR}/embed-node-mobile.stamp"
 if [ -z "$FRAMEWORK" ]; then
   echo "warning: This build has no Node.js runtime, so CatPawOpen sources won't run. Scripts/fetch-node-mobile.sh downloads it."
@@ -39,7 +38,8 @@ SIGN=
 if [ "${CODE_SIGNING_ALLOWED:-YES}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then SIGN=yes; fi
 KEY=$({
   echo "$APP|$SIGN|${EXPANDED_CODE_SIGN_IDENTITY:-}|${OTHER_CODE_SIGN_FLAGS:-}"
-  find "$FRAMEWORK" -exec stat -f '%m %z %N' {} +
+  shasum "$0"
+  find "$FRAMEWORK" -exec /usr/bin/stat -f '%m %z %N' {} +
 } | md5 -q)
 COPY="$APP/Frameworks/NodeMobile.framework"
 if [ "$(cat "$STAMP" 2>/dev/null)" = "$KEY" ] && [ -f "$COPY/NodeMobile" ] && [ -f "$COPY/PrivacyInfo.xcprivacy" ] && { [ -z "$SIGN" ] || [ -d "$COPY/_CodeSignature" ]; }; then
@@ -50,12 +50,16 @@ rm -f "$STAMP"
 mkdir -p "$APP/Frameworks"
 # The app opens the framework with dlopen and never compiles against it, so its headers stay out.
 rsync -a --delete --exclude Headers --exclude Modules "$FRAMEWORK/" "$COPY/"
+# The bridge resolves Node's exported entry points with dlsym. Only drop local symbols.
+xcrun strip -x "$COPY/NodeMobile"
 # Node links OpenSSL, a commonly used SDK: without a privacy manifest TestFlight review marks the build invalid
 # (ITMS-91061), as it did the Python frameworks.
 cp "$SRCROOT/Config/Python/PrivacyInfo.xcprivacy" "$COPY/"
 if [ -n "$SIGN" ]; then
   /usr/bin/codesign --force --sign "$EXPANDED_CODE_SIGN_IDENTITY" ${OTHER_CODE_SIGN_FLAGS:-} --timestamp=none \
     --preserve-metadata=identifier,entitlements,flags --generate-entitlement-der "$COPY"
+else
+  /usr/bin/codesign --force --sign - "$COPY"
 fi
 mkdir -p "$(dirname "$STAMP")"
 echo "$KEY" > "$STAMP"

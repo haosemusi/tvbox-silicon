@@ -242,7 +242,7 @@ struct MangaRepositoryView: View {
                         }
                     }
                 }
-                    .pageSearchable(text: $filter, prompt: L10n.text("Filter comic sources"))
+                    .catalogSearchable(text: $filter, prompt: L10n.text("Filter comic sources"))
             } else if entries != nil {
                 EmptyResults(symbol: "tray", title: L10n.text("This list has no sources."))
             } else if let failure {

@@ -104,6 +104,9 @@ struct NovelChapterList: View {
     @State private var sections: [NovelChapterSection] = []
     @State private var longestNumber = 0
     @State private var query = ""
+    #if os(macOS)
+    @State private var searching = false
+    #endif
     @State private var newestFirst = false
     @State private var scrolled = false
     /// The row of the chapter being read has been on screen: the list opened there (#3997).
@@ -246,8 +249,6 @@ struct NovelChapterList: View {
     private var listBody: some View {
         ScrollViewReader { proxy in
             #if os(macOS)
-            // Inline search instead of .searchable: in the reader's sheet on macOS 15, .searchable inside a
-            // NavigationStack sheet triggered an AppKit constraint-update loop (#2138, #2331).
             VStack(spacing: 0) {
                 macSearchBar
                     .padding(.horizontal, Layout.gutter)
@@ -326,24 +327,25 @@ struct NovelChapterList: View {
     }
 
     #if os(macOS)
+    @ViewBuilder
     private var macSearchBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.subheadline)
-                .foregroundStyle(colors.text.opacity(0.5))
-            TextField(L10n.text("Search Chapters"), text: $query)
-                .textFieldStyle(.plain)
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(colors.text.opacity(0.5))
+        let title = L10n.text("Search Chapters")
+        if searching {
+            PageSearchInput(text: $query, prompt: title, fieldID: "chapters.search.field") {
+                query = ""
+                searching = false
+            }
+        } else {
+            HStack {
+                Spacer()
+                Button { searching = true } label: {
+                    Label(title, systemImage: "magnifyingglass").labelStyle(.iconOnly)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("Clear"))
+                .controlButton()
+                .help(title)
+                .keyboardShortcut("f", modifiers: .command)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(colors.text.opacity(0.07), in: Capsule())
     }
     #endif
 

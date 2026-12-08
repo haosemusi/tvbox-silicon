@@ -126,6 +126,7 @@ struct GlobalSearchView: View {
     @State private var showFailures = false
     /// `SearchSourcesEditor`: which sources searches ask (#1552).
     @State private var editingSearchSources = false
+    @State private var searchSourcesChanged = false
     /// The tab Search was opened from, taken from the Store on appear (#3242). It stays in the Store so
     /// returning from a result and opening this page again still has a way back (#3382).
     @State private var swipeBackTo: AppSection?
@@ -291,11 +292,16 @@ struct GlobalSearchView: View {
         searchResults
             // A field beside the sidebar button rather than the system keyboard across the top of the page, so the
             // results get the screen (#415). Selecting it opens the keyboard on a screen of its own.
-            .modifier(BesideSidebarButton(title: AppSection.search.title) { searchField })
+            .modifier(BesideSidebarButton(title: AppSection.search.title, isTabRoot: isTabRoot) {
+                HStack(spacing: 12) {
+                    searchField
+                    searchFilterButton.searchAction(selected: store.searchSources.isLimited)
+                }
+            })
             .screenBackdrop()
             .fullScreenCover(isPresented: $entering) { searchEntry }
             .sheet(isPresented: $showFailures) { failureDetails }
-            .sheet(isPresented: $editingSearchSources) { SearchSourcesEditor() }
+            .sheet(isPresented: $editingSearchSources, onDismiss: applySearchSourceChanges) { searchSourcesSheet }
             .onAppear { if let config = store.subscription { model.resumeSuspended(config: config) } }
             // The keyboard's screen covers the page without leaving it, so a running search goes on under it.
             .onDisappear { if !entering { endVisible = false; model.suspend() } }
@@ -311,7 +317,14 @@ struct GlobalSearchView: View {
             // nowhere, so a source with one result showed a blank page after a source with many (#3561).
             .onChange(of: model.selectedSource) { _, _ in model.scrollID = displayed.cards.first?.id }
             // A hard edge: the summary, the activity and the source chips are a tall bar, and results showed through it.
-            .topBar(hardEdge: true) { if let config = store.subscription, showsHeader { searchHeader(config) } }
+            .topBar(hardEdge: true) {
+                VStack(spacing: 0) {
+                    #if os(iOS)
+                    searchInputRow
+                    #endif
+                    if let config = store.subscription, showsHeader { searchHeader(config) }
+                }
+            }
             .screenBackdrop()
             .screenTitle(L10n.text("Global Search"))
             #if os(iOS)
@@ -330,22 +343,25 @@ struct GlobalSearchView: View {
                     }
                 }
             }
-            #endif
-            // The system search field, as on Sources and Live TV: under the title on iPhone and iPad, in the toolbar on
-            // the Mac. Only Return or the keyboard's Search key searches; clearing the field goes back to the recent searches.
-            .catalogSearchable(text: $model.draft, prompt: L10n.text("Search videos"))
-            #if os(macOS)
-            .searchBackButton(!model.keyword.isEmpty) { model.draft = ""; model.reset() }
-            #endif
+            #elseif os(macOS)
+            .toolbar {
+                if #available(macOS 26, *) {
+                    DefaultToolbarItem(kind: .search, placement: .primaryAction)
+                }
+                ToolbarItem(placement: .primaryAction) { searchFilterButton }
+            }
+            .pageSearchable(text: $model.draft, prompt: L10n.text("Search videos"))
+            .searchBackButton(isTabRoot && !model.keyword.isEmpty) { model.draft = ""; model.reset() }
             .searchFieldFocused($inputFocused)
             .onSearchSubmit { if let config = store.subscription { submit(config) } }
+            #endif
             .onChange(of: model.draft) { _, draft in if draft.isEmpty && !model.keyword.isEmpty { model.reset() } }
             .task(id: model.draft) { if model.keyword.isEmpty { await suggest(model.draft) } }
             #if os(iOS)
             .scrollDismissesKeyboard(.interactively)
             #endif
             .sheet(isPresented: $showFailures) { failureDetails }
-            .sheet(isPresented: $editingSearchSources) { SearchSourcesEditor() }
+            .sheet(isPresented: $editingSearchSources, onDismiss: applySearchSourceChanges) { searchSourcesSheet }
             .onAppear {
                 // Not on iPhone and iPad: the keyboard would cover the tab bar, and a tab's root page has no back
                 // button, so there would be no way to leave without searching.
@@ -373,6 +389,71 @@ struct GlobalSearchView: View {
             #endif
         #endif
     }
+
+    private var searchFilterButton: some View {
+        let title = L10n.text("Sources to Search")
+        let limited = store.searchSources.isLimited
+        return Button {
+            inputFocused = false
+            editingSearchSources = true
+        } label: {
+            Image(systemName: limited ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                #if os(iOS)
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .background(Color.primary.opacity(0.07), in: Circle())
+                .contentShape(.rect)
+                #endif
+        }
+        .accessibilityLabel(title).help(title)
+        .accessibilityIdentifier("search.sources.filter")
+        .disabled(store.subscription == nil)
+    }
+
+    private var searchSourcesSheet: some View {
+        SearchSourcesEditor(opensGroups: true)
+            .onChange(of: store.searchSources.revision) {
+                searchSourcesChanged = true
+                model.stop()
+            }
+    }
+
+    #if os(iOS)
+    private var searchInputRow: some View {
+        HStack(spacing: 8) {
+            searchInputField
+            searchFilterButton.buttonStyle(.borderless)
+        }
+        .padding(.horizontal, Layout.gutter)
+        .padding(.vertical, 4)
+    }
+
+    private var searchInputField: some View {
+        @Bindable var model = model
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField(L10n.text("Search videos"), text: $model.draft)
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($inputFocused)
+                .onSubmit { if let config = store.subscription { submit(config) } }
+                .accessibilityIdentifier("search.field")
+            if !model.draft.isEmpty {
+                Button { model.draft = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(minWidth: 34, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.text("Clear"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(Color.primary.opacity(0.07), in: Capsule())
+    }
+    #endif
 
     #if DEBUG
     /// `-qaSection search -qaQuery <text>` searches once the subscription has loaded, for screenshots and UI tests.
@@ -403,7 +484,7 @@ struct GlobalSearchView: View {
     }
     #endif
 
-    /// The search field is the system's, so the bar below it waits for a search.
+    /// The bar below the search field waits for a search.
     private var showsHeader: Bool { !model.keyword.isEmpty }
 
     private var searchResults: some View {
@@ -819,8 +900,11 @@ struct GlobalSearchView: View {
         // Make it a menu that picks the source itself: choose one to ask only that source, or All Sources to ask
         // everyone again. The chip strip stays as the quick filter over the results already on the page.
         // Its own view, redrawn only when its list or its tick changes (#3759, #3570).
-        SearchScopeMenu(sources: sourceItems.filter { !$0.id.isEmpty }.map { .init(id: $0.id, name: $0.name) },
-                        chosen: restrictsToSource ? model.selectedSource : nil) { id in
+        SearchScopeMenu(sources: sourceItems.compactMap { item in
+            guard let site = item.site, store.searchSources.includes(site, origin: config.origin) else { return nil }
+            return .init(id: item.id, name: item.name)
+        },
+                        chosen: restrictsToSource && !model.searchesAcrossSources ? model.selectedSource : nil) { id in
             model.select(id)
             restrictsToSource = id != nil
             // A running search of the same words went on asking every source: the choice only filtered it.
@@ -1133,6 +1217,26 @@ struct GlobalSearchView: View {
         #if os(tvOS)
         entering = false
         #endif
+        search(keyword, in: config)
+    }
+
+    private func applySearchSourceChanges() {
+        guard searchSourcesChanged else { return }
+        searchSourcesChanged = false
+        if restrictsToSource {
+            restrictsToSource = false
+            model.select(nil)
+        }
+        guard let config = store.subscription, !model.keyword.isEmpty else { return }
+        aiTask?.cancel(); aiTask = nil
+        aiError = nil; aiRanking = nil; othersShownFor = nil
+        cardCache.key = nil
+        let draft = model.draft
+        search(model.keyword, in: config)
+        model.draft = draft
+    }
+
+    private func search(_ keyword: String, in config: Subscription) {
         model.search(keyword, config: config) { [store] site in
             store.leftOutOfSearch(site, origin: config.origin)
         }
@@ -1241,9 +1345,16 @@ private struct SearchActivityList: View {
 /// (`RootView.tabView`): the field goes in the navigation bar under it.
 private struct BesideSidebarButton<Field: View>: ViewModifier {
     let title: String
+    let isTabRoot: Bool
     @ViewBuilder let field: Field
     func body(content: Content) -> some View {
-        if #available(tvOS 26, *) {
+        if !isTabRoot {
+            content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    field.pageContainer().focusSection()
+                }
+                .screenTitle(title)
+        } else if #available(tvOS 26, *) {
             content.overlay(alignment: .topLeading) {
                 HStack(spacing: 32) {
                     Text(title).font(.system(size: 31, weight: .medium)).lineLimit(1).fixedSize()
@@ -1435,13 +1546,7 @@ struct RecommendationsView: View {
     let config: Subscription
     let showsRecommendations: Bool
     @AppStorage("recommendationSource") private var sourceKey = ""
-    private enum SourcePickerMode: String, Identifiable {
-        case current, pinned
-        var id: String { rawValue }
-    }
-    @State private var sourcePicker: SourcePickerMode?
-    /// A source's page opened from its long-press menu, outside a stack that takes `openRoute`.
-    @State private var openedSource: Route?
+    @State private var showsSourcePicker = false
     private typealias Tab = WatchNowState.Tab
     @State private var showsCategoryPicker = false
     @State private var showsFilters = false
@@ -1460,19 +1565,25 @@ struct RecommendationsView: View {
         sites.first(where: { $0.key == sourceKey })
             ?? sites.first(where: { !SourceHealth.shared.paused($0, origin: config.origin) }) ?? sites.first
     }
-    /// `model.resets`: the store resets the model when it rebuilds the subscription, which drops a load in flight.
-    private var requestID: String {
+    private var requestID: String { requestID(for: site, in: config) }
+
+    /// A subscription rebuild resets the model and drops the previous load, even if the source is still selected.
+    private func requestID(for site: Site?, in config: Subscription) -> String {
         let accountID = site?.isBilibili == true ? bilibiliCookie.hashValue : 0
         return "\(config.origin)|\(config.importedAt)|\(site?.key ?? "")|\(accountID)|\(model.resets)"
+    }
+
+    private func loadSource(_ site: Site?, in config: Subscription) {
+        let client = site.map { CatalogClient(site: $0, origin: config.origin, jarURL: config.spiderURL) }
+        watchNow.loadSource(client, subscriptionDate: config.importedAt, requestID: requestID(for: site, in: config), model: model)
     }
     private var loadedSite: Site? {
         guard watchNow.sourceRequestID == requestID, let site, model.site?.key == site.key else { return nil }
         return site
     }
-    private var categoryPinScope: String? { loadedSite.map { PinnedTabs.scope(site: $0, origin: config.origin) } }
     private var categories: [TVCore.Category] {
-        guard let categoryPinScope else { return [] }
-        return store.pinnedTabs.arrange(model.categories.filter { !$0.isRecommendations }, scope: categoryPinScope, id: \.id)
+        guard loadedSite != nil else { return [] }
+        return model.categories.filter { !$0.isRecommendations }
     }
     private var hasRecommendations: Bool { loadedSite != nil && !model.items.isEmpty }
     private var showsBilibiliRecommendations: Bool { loadedSite?.isBilibili == true && hasRecommendations }
@@ -1498,7 +1609,7 @@ struct RecommendationsView: View {
         watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
     }
     private var showsCategoryPickerButton: Bool {
-        categories.count > 5 || categories.contains { !$0.filters.isEmpty }
+        categories.count > 7
     }
     private var categoryRequest: WatchNowState.CategoryRequest? {
         guard let category else { return nil }
@@ -1514,15 +1625,6 @@ struct RecommendationsView: View {
             watchNow.selection = nil
             watchNow.filters = nil
         }
-    }
-
-    private func recommendationControls(_ site: Site) -> some View {
-        HStack(spacing: 12) {
-            sourceNameButton(site)
-            pinnedSourceButton(site)
-            Spacer(minLength: 0)
-        }
-        .tvFocusSection()
     }
 
     private func sourceNameButton(_ site: Site) -> some View {
@@ -1549,44 +1651,12 @@ struct RecommendationsView: View {
         .accessibilityIdentifier("recommendations.source")
     }
 
-    private func pinnedSourceButton(_ site: Site) -> some View {
-        Button { pickSource(site, mode: .pinned) } label: {
-            Label(L10n.text("Pinned Group"), systemImage: "pin.fill")
-                .labelStyle(.iconOnly)
-                #if !os(tvOS)
-                .font(.subheadline.weight(.semibold))
-                .frame(width: SourceStrip.controlSize, height: SourceStrip.controlSize)
-                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Circle())
-                .contentShape(Circle())
-                #endif
-        }
-        #if os(tvOS)
-        .glassPill()
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .accessibilityHint(L10n.text("Recommendation Source"))
-        .accessibilityIdentifier("recommendations.pinned")
-    }
-
-    private func pickSource(_ current: Site, mode: SourcePickerMode = .current) {
+    private func pickSource(_ current: Site) {
         if let openRoute {
-            openRoute(Route { AnyView(RecommendationSourcePicker(picked: current.key, startsAtPinned: mode == .pinned, pick: choose)) })
+            openRoute(Route { AnyView(RecommendationSourcePicker(picked: current.key, pick: choose)) })
         } else {
-            sourcePicker = mode
+            showsSourcePicker = true
         }
-    }
-
-    /// The source's own page, as choosing it on the Sources page opens.
-    private func openSite(_ site: Site) {
-        let config = config
-        var preview: (videos: [Video], categories: [TVCore.Category])?
-        if model.site?.key == site.key, !model.busy {
-            let videos = model.items.compactMap { item -> Video? in if case .detail(let video) = item.destination { video } else { nil } }
-            if !videos.isEmpty, videos.count == model.items.count { preview = (videos, model.categories) }
-        }
-        let route = Route { AnyView(SiteView(site: site, origin: config.origin, jarURL: config.spiderURL, preview: preview)) }
-        if let openRoute { openRoute(route) } else { openedSource = route }
     }
 
     /// Leaving this source drops its open category before the new home loads.
@@ -1595,12 +1665,17 @@ struct RecommendationsView: View {
         watchNow.selection = nil
         watchNow.filters = nil
         sourceKey = candidate.key
+        // Begin the request while the picker closes. The page's task reuses the same request ID.
+        if let config = store.subscription,
+           let picked = store.recommendationSites(config).first(where: { $0.key == candidate.key }) {
+            loadSource(picked, in: config)
+        }
     }
 
     /// The source's picks in a grid, under its categories as chips.
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let site { recommendationControls(site) }
+            if let site { sourceNameButton(site).tvFocusSection() }
             if !categories.isEmpty || showsBilibiliRecommendations {
                 categoryChips.tvFocusSection()
             }
@@ -1681,19 +1756,18 @@ struct RecommendationsView: View {
         .task(id: requestID) {
             #if DEBUG && os(tvOS)
             // `-qaSourcePicker 1` opens the recommendation source picker, for screenshots.
-            if UserDefaults.standard.bool(forKey: "qaSourcePicker"), site != nil { sourcePicker = .current }
+            if UserDefaults.standard.bool(forKey: "qaSourcePicker"), site != nil { showsSourcePicker = true }
             #endif
-            guard showsRecommendations, !Task.isCancelled else { return }
-            let client = site.map { CatalogClient(site: $0, origin: config.origin, jarURL: config.spiderURL) }
-            watchNow.loadSource(client, subscriptionDate: config.importedAt, requestID: requestID, model: model)
+            guard showsRecommendations, !Task.isCancelled, requestID == self.requestID else { return }
+            loadSource(site, in: config)
         }
         .task(id: categoryRequest) {
             guard !Task.isCancelled else { return }
             watchNow.loadCategory(categoryRequest)
         }
-        .sheet(item: $sourcePicker) { mode in
+        .sheet(isPresented: $showsSourcePicker) {
             if let site {
-                NavigationStack { RecommendationSourcePicker(picked: site.key, startsAtPinned: mode == .pinned, pick: choose) }
+                NavigationStack { RecommendationSourcePicker(picked: site.key, pick: choose) }
                 #if os(tvOS)
                 .frame(width: 1100, height: 800)
                 #endif
@@ -1706,21 +1780,12 @@ struct RecommendationsView: View {
                 choose: selectCategory
             )
         }
-        .navigationDestination(item: $openedSource) { route in
-            #if os(macOS)
-            route.build().musicBar()
-            #else
-            route.build()
-            #endif
-        }
     }
 
     /// A long press on the source name opens actions for the current recommendation source.
     @ViewBuilder private func sourceActions(_ candidate: Site) -> some View {
         HideSourceButton(site: candidate, origin: config.origin)
         WatchNowRowButton(site: candidate, origin: config.origin)
-        Button { openSite(candidate) } label: { Label(L10n.text("Search This Source"), systemImage: "magnifyingglass") }
-            .accessibilityIdentifier("source.search." + candidate.key)
         Button { store.section = .sites } label: { Label(L10n.text("Manage Sources"), systemImage: AppSection.sites.icon) }
     }
 
@@ -1756,17 +1821,10 @@ struct RecommendationsView: View {
                             .accessibilityIdentifier("recommendations.category.bilibili-home")
                             .id(Tab.recommendations)
                     }
-                    if let categoryPinScope {
-                        ForEach(categories) { item in
-                            let pinned = store.pinnedTabs.contains(scope: categoryPinScope, id: item.id)
-                            tabChip(.category(item.id), title: item.name, symbol: pinned ? "pin.fill" : nil)
-                                .accessibilityIdentifier("recommendations.category." + item.id)
-                                .id(item.id)
-                                .pinTabMenu(pinned: pinned) {
-                                    if !pinned { selectCategory(item.id) }
-                                    store.pinnedTabs.toggle(scope: categoryPinScope, id: item.id)
-                                }
-                        }
+                    ForEach(categories) { item in
+                        tabChip(.category(item.id), title: item.name)
+                            .accessibilityIdentifier("recommendations.category." + item.id)
+                            .id(item.id)
                     }
                 }.padding(.vertical, 4)
             }
@@ -1839,8 +1897,8 @@ struct RecommendationsView: View {
         watchNow.filters = nil
     }
 
-    @ViewBuilder private func tabChip(_ tab: Tab, title: String, symbol: String? = nil, icon: String? = nil) -> some View {
-        let chip = Chip(title: title, selected: tab == currentTab, symbol: symbol, icon: icon) { selectTab(tab) }
+    @ViewBuilder private func tabChip(_ tab: Tab, title: String) -> some View {
+        let chip = Chip(title: title, selected: tab == currentTab) { selectTab(tab) }
         #if os(tvOS)
         chip.focused($focusedTab, equals: tab)
         #else
