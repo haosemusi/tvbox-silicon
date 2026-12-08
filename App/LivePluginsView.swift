@@ -27,6 +27,8 @@ struct LivePluginsView: View {
         page
             .task {
                 if let initialSource, offered == nil { address = initialSource; add() }
+                await LivePlugins.shared.autoUpdateIfDue()
+                installed = LivePlugins.shared.installed
                 await checkUpdates()
             }
             .onReceive(NotificationCenter.default.publisher(for: LivePlugins.changed).receive(on: RunLoop.main)) { _ in

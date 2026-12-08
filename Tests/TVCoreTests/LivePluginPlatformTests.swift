@@ -3,6 +3,13 @@ import Testing
 @testable import TVCore
 
 struct LivePluginPlatformTests {
+    @Test func pluginVersionsCompareNumerically() {
+        #expect(LivePlugins.newer("2.0.14", than: "2.0.9"))
+        #expect(LivePlugins.newer("1.0.1", than: "1"))
+        #expect(!LivePlugins.newer("1", than: "1.0.0"))
+        #expect(!LivePlugins.newer("2.0.10", than: "2.0.10"))
+    }
+
     @Test func roomStatusDistinguishesLiveOfflineReplayAndUnknown() {
         #expect(LivePluginCatalog.liveState(.string("live")) == true)
         #expect(LivePluginCatalog.liveState(.object(["state": .number(1)])) == true)

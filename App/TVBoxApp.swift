@@ -99,6 +99,13 @@ import TVCore
                     #endif
                     await announcements.check()
                 }
+                .task(id: scenePhase == .active) {
+                    guard scenePhase == .active else { return }
+                    #if DEBUG
+                    if QALaunch.section != nil || QALaunch.page != nil { return }
+                    #endif
+                    await LivePlugins.shared.autoUpdateIfDue()
+                }
                 #if os(tvOS) || os(macOS)
                 .task { BilibiliCastController.shared.start(store) }
                 .onChange(of: store.extrasUnlocked) { _, unlocked in if unlocked { BilibiliCastController.shared.start(store) } }

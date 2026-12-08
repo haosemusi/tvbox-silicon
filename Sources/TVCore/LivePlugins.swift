@@ -92,6 +92,10 @@ public final class LivePlugins: @unchecked Sendable {
     let folder: URL
     private var saved: Saved
     private var cachedPlatforms: [LivePlatform]?
+    private var automaticUpdateRunning = false
+
+    static let automaticUpdateKey = "livePlugins.lastAutomaticUpdate"
+    public static let automaticUpdateInterval: TimeInterval = 6 * 60 * 60
 
     init(defaults: UserDefaults = .standard, folder: URL? = nil) {
         self.defaults = defaults
@@ -201,6 +205,40 @@ public final class LivePlugins: @unchecked Sendable {
             }
         }
         return found
+    }
+
+    /// Checks the installed plugins' sources and installs newer versions in the background. Runs at most once every
+    /// six hours, and never twice at once: launch, returning to the app and opening the plugins page all ask.
+    @discardableResult
+    public func autoUpdateIfDue(now: Date = Date(), interval: TimeInterval = automaticUpdateInterval,
+                                http: HTTPClient = HTTPClient()) async -> Int {
+        let due = lock.withLock {
+            guard !automaticUpdateRunning, !saved.installed.isEmpty else { return false }
+            let last = defaults.object(forKey: Self.automaticUpdateKey) as? Date
+            guard last.map({ now.timeIntervalSince($0) >= interval }) ?? true else { return false }
+            automaticUpdateRunning = true
+            return true
+        }
+        guard due else { return 0 }
+        defaults.set(now, forKey: Self.automaticUpdateKey)
+        defer { lock.withLock { automaticUpdateRunning = false } }
+
+        let found = await updates(http: http)
+        guard !found.isEmpty else {
+            Diagnostics.shared.record(.info, "plugins", "automatic update check found no updates")
+            return 0
+        }
+        var updated = 0
+        for (current, entry) in found {
+            do {
+                try await install(entry, from: current.source, http: http)
+                updated += 1
+            } catch {
+                Diagnostics.shared.record(.warning, "plugins", "automatic update of \(current.pluginId) failed: \(Diagnostics.describe(error))")
+            }
+        }
+        Diagnostics.shared.record(.info, "plugins", "automatic update installed \(updated) of \(found.count)")
+        return updated
     }
 
     /// Whether dotted version `a` is above `b` ("2.0.14" > "2.0.9").

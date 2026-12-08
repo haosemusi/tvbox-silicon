@@ -3037,7 +3037,7 @@ private struct DesktopPlaybackView: View {
     }
 
     /// The title beside the traffic lights, and the buttons in one glass capsule, as on iPhone: AirPlay (or Play On),
-    /// Picture in Picture, the catalog's actions, danmaku and the options.
+    /// the catalog's actions, danmaku and the options.
     private var topRow: some View {
         HStack(spacing: 10) {
             Text(channel.name).font(.headline).lineLimit(1)
@@ -3061,10 +3061,6 @@ private struct DesktopPlaybackView: View {
                         session.player.pause()
                         playingOn = receiver
                     }
-                }
-                if pip.supported {
-                    barButton(pip.active ? "pip.exit" : "pip.enter", L10n.text("Picture in Picture")) { pip.toggle() }
-                        .disabled(!pip.possible && !pip.active)
                 }
                 if LiveCatalog.isRoomAddress(channel.url) {
                     let favorite = store.isFavorite(channel)
