@@ -4,6 +4,9 @@ import Foundation
 /// SHA-256 is computed locally; expiration triggers HTTP revalidation.
 actor PluginDownloads {
     static let shared = PluginDownloads(directory: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/PluginDownloads", isDirectory: true))
+    /// Large plugin bundles are valid. Use the same established cap as complete subscription documents rather than
+    /// rejecting everything past the default 20 MB request limit.
+    static let maximumBytes = HTTPClient.subscriptionLimit
     typealias Update = @Sendable (PluginPreparation.Stage, Int64, Int64?) -> Void
     private struct Cached {
         let data: Data
@@ -98,7 +101,8 @@ actor PluginDownloads {
               let metadata = try? JSONDecoder().decode(Metadata.self, from: encoded),
               metadata.sha256.count == 64, metadata.sha256.allSatisfy({ $0.isASCII && $0.isHexDigit }),
               let artifact = artifactURL(metadata.sha256),
-              let size = try? artifact.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 20_000_000,
+              let size = try? artifact.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= PluginDownloads.maximumBytes,
               let data = try? Data(contentsOf: artifact),
               PluginChecksum.sha256(data) == metadata.sha256 else { return nil }
         return (metadata, data)
@@ -248,15 +252,17 @@ private final class PluginTransfer: NSObject, URLSessionDataDelegate, @unchecked
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         lock.lock()
         self.response = response as? HTTPURLResponse
-        let tooLarge = response.expectedContentLength > 20_000_000
-        if tooLarge { failure = TVError.unsupported(L10n.text("The plugin exceeds 20 MB.")) }
+        let tooLarge = response.expectedContentLength > Int64(PluginDownloads.maximumBytes)
+        if tooLarge {
+            failure = TVError.unsupported(L10n.text("The file is larger than %lld MB.", PluginDownloads.maximumBytes / 1_000_000))
+        }
         lock.unlock()
         completionHandler(tooLarge ? .cancel : .allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()
-        if bytes.count + data.count > 20_000_000 {
-            failure = TVError.unsupported(L10n.text("The plugin exceeds 20 MB."))
+        if bytes.count + data.count > PluginDownloads.maximumBytes {
+            failure = TVError.unsupported(L10n.text("The file is larger than %lld MB.", PluginDownloads.maximumBytes / 1_000_000))
             lock.unlock(); dataTask.cancel(); return
         }
         bytes.append(data)

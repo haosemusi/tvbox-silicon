@@ -41,6 +41,9 @@ struct MobilePlayerView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
+    /// A live stream was left playing while the app went to the background. Its address may have expired, so the
+    /// first play from the centre button asks for a fresh one instead of resuming the stale player item.
+    @State private var refreshesLiveOnNextPlay = false
     @State private var decidedCacheOrientation = false
     @State private var clock = PlayerClock()
     @State private var importsSubtitleFile = false
@@ -249,9 +252,13 @@ struct MobilePlayerView: View {
             clock.detach(); nowPlaying.stop(); tvBrowser.stop(); CastController.shared.detach()
             if let brightnessBefore { screen?.brightness = brightnessBefore }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, isLivePlayback, !session.paused { refreshesLiveOnNextPlay = true }
+        }
         // Played here again (the Lock Screen, say): the other device no longer has it to itself.
         .onChange(of: session.paused) { _, paused in
             guard !paused else { return }
+            refreshesLiveOnNextPlay = false
             if let boost, boost.locked { session.setBoost(Float(boost.rate)) }
             playingOn = nil
             // Played here again (the Lock Screen, say): the TV stops, as Play Here would.
@@ -1370,7 +1377,9 @@ struct MobilePlayerView: View {
             // Keep the shortcuts on full-screen players, upright included: a portrait short left in Fill is
             // cropped, and the one-tap switch back to Fit was only reachable after turning the phone sideways.
             // Both menus stay available in Options too. Upright they give way when the row is full (`screenTopRow`).
-            if !inline, shortcuts != .none { AnyView(Group {
+            // A live player keeps them all in Options: Fill and aspect are available there, and rotation is beside
+            // the middle of the picture. Repeating them on the crowded top row pushed its buttons off screen.
+            if !inline, !isLivePlayback, shortcuts != .none { AnyView(Group {
                 if showsPictureSizeButton {
                     Button { videoFill = videoFill.nextSize } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").font(.playerGlyph).frame(width: 24, height: 24)
@@ -1420,7 +1429,7 @@ struct MobilePlayerView: View {
             if showsSubtitlesButton { subtitlesButton }
             // Turns the picture even with Portrait Orientation Lock on, the way the system's own rotation can't.
             // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
-            if !inline, showsRotateButton, PlayerOrientation.available, horizontalSizeClass == .compact || verticalSizeClass == .compact { AnyView(Group {
+            if !inline, !isLivePlayback, showsRotateButton, PlayerOrientation.available, horizontalSizeClass == .compact || verticalSizeClass == .compact { AnyView(Group {
                 let landscape = verticalSizeClass == .compact
                 Button {
                     decidedCacheOrientation = true
@@ -1432,21 +1441,8 @@ struct MobilePlayerView: View {
                 .accessibilityLabel(L10n.text(landscape ? "Rotate to Portrait" : "Rotate to Landscape"))
                 .accessibilityIdentifier("player.rotate")
             }) }
-            // A live room's qualities are stream addresses fetched on the spot (#679), and a stalled one asks for
-            // them often — a menu dug out of the options each time wears thin (#3269). One button beside the rest,
-            // the way a TV player already has one (`PlayerView`). A video's qualities stay in the options menu,
-            // where they change once and stay.
-            if session.isLive, menuFreeze?.qualities ?? (session.qualities.count > 1) { AnyView(Group {
-                Menu {
-                    QualityPicker(session: session)
-                } label: {
-                    Image(systemName: "sparkles.tv").font(.playerGlyph).frame(width: 24, height: 24)
-                }
-                .chromeButton()
-                .accessibilityLabel(L10n.text("Quality"))
-                .accessibilityIdentifier("player.qualityMenu")
-                .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
-            }) }
+            // Qualities stay in Options with the live player's other stream settings. AirPlay, refresh and subtitles
+            // already fill the top row, and a second quality menu there only repeated the one in Options.
         })
     }
 
@@ -1669,7 +1665,7 @@ struct MobilePlayerView: View {
                     .buttonStyle(PlayerCircleStyle(size: compact ? 40 : 52))
                     .accessibilityLabel(L10n.text("Back %@ seconds", String(Int(step))))
             }
-            Button { session.togglePlayback() } label: {
+            Button { togglePlaybackFromCenter() } label: {
                 // Swapped as the music player's is.
                 Image(systemName: session.paused ? "play.fill" : "pause.fill").contentTransition(.symbolEffect(.replace))
             }
@@ -1684,6 +1680,16 @@ struct MobilePlayerView: View {
             }
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
+    }
+
+    /// Leaving a live player in the background can leave AVPlayer on an address that has expired. Pressing Play then
+    /// asks the live platform for a fresh address, the same action as the top row's refresh button.
+    private func togglePlaybackFromCenter() {
+        if session.paused, refreshesLiveOnNextPlay, isLivePlayback {
+            refreshesLiveOnNextPlay = false
+            if session.refreshLive() { return }
+        }
+        session.togglePlayback()
     }
 
     /// Previous and Next Episode, small and at the right of the time above the seek bar. Beside ±10 and play, a tap

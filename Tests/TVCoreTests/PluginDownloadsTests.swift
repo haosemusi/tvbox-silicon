@@ -25,7 +25,9 @@ private final class DownloadProtocol: URLProtocol, @unchecked Sendable {
         let count = Self.counts.increment(url.absoluteString)
         let conditional = url.path.contains("conditional") && request.value(forHTTPHeaderField: "If-None-Match") == "\"v1\""
         let status = conditional ? 304 : (url.path.contains("retry") && count == 1 ? 503 : 200)
-        let body = url.path.contains("bytes") ? String(repeating: "p", count: 131_072) : (url.path.contains("changed") && count > 1 ? "plugin-v2" : "plugin")
+        let body = url.path.contains("large")
+            ? String(repeating: "p", count: 20_000_001)
+            : url.path.contains("bytes") ? String(repeating: "p", count: 131_072) : (url.path.contains("changed") && count > 1 ? "plugin-v2" : "plugin")
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) {
             self.client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["ETag": "\"v1\"", "Content-Length": String(status == 304 ? 0 : body.utf8.count)])!, cacheStoragePolicy: .notAllowed)
             if status != 304, url.path.contains("bytes") {
@@ -59,6 +61,14 @@ private func downloadHTTP() -> HTTPClient {
     }
     _ = try await cache.data(at: url, http: http)
     #expect(DownloadProtocol.counts.count(url.absoluteString) == 1)
+}
+
+@Test func pluginDownloadAcceptsFilesLargerThan20MB() async throws {
+    let cache = PluginDownloads()
+    let http = downloadHTTP()
+    let url = URL(string: "https://example.com/large/\(UUID()).jar")!
+    let data = try await cache.data(at: url, http: http)
+    #expect(data.count == 20_000_001)
 }
 
 @Test func pluginDownloadFailureCanBeRetried() async throws {
