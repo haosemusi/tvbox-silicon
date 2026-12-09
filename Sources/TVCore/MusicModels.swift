@@ -8,6 +8,8 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
     case ext
     /// Account-backed catalogs.
     case kugou, qishui, bodian
+    /// The listener's own music: songs on their Subsonic-API servers, and files in their folders (MusicOwnLibraries.swift).
+    case server, local
     public var name: String {
         switch self {
         case .qq: L10n.text("QQ Music")
@@ -18,6 +20,8 @@ public enum MusicPlatform: String, Codable, Sendable, CaseIterable, Hashable {
         case .kugou: L10n.text("Kugou Music")
         case .qishui: L10n.text("Qishui Music")
         case .bodian: L10n.text("Bodian Music")
+        case .server: L10n.text("Music Server")
+        case .local: L10n.text("Local Music")
         }
     }
 }
@@ -193,7 +197,7 @@ public struct MusicProviderID: RawRepresentable, Codable, Sendable, Hashable {
         case .extension: L10n.text("Extension")
         case .lx: L10n.text("LX Music Sources")
         case .account: L10n.text("Music Account")
-        default: CloudMusic.current?.channel(self)?.name ?? rawValue
+        default: ownName ?? CloudMusic.current?.channel(self)?.name ?? rawValue
         }
     }
 }
@@ -208,7 +212,7 @@ public struct MusicCandidate: Identifiable, Hashable, Codable, Sendable {
     }
     public var id: String { provider.rawValue + "|" + platform.rawValue + "|" + songID }
     /// The channel and the catalog: "Channel · QQ Music".
-    public var name: String { provider.name + " · " + platform.name }
+    public var name: String { platform.isOwn ? provider.name : provider.name + " · " + platform.name }
 }
 
 /// A temporary address from a provider. Its URL and headers stay in resolution and playback: they

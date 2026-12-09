@@ -41,19 +41,49 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
     public var name: String
     public var tracks: [MusicTrack]
     public var created: Date
+    /// The photo chosen for this playlist. It stays on this device because its file lives in Application Support.
     public var artwork: URL?
+    /// Made on another device whose songs were too many to send through iCloud (`MusicPlaylistSync`): only the name came,
+    /// and the songs added here stay on this device. False for every playlist made here.
+    public var songsElsewhere: Bool
 
-    public init(id: String = UUID().uuidString, name: String, tracks: [MusicTrack] = [], created: Date = Date(), artwork: URL? = nil) {
-        self.id = id; self.name = name; self.tracks = tracks; self.created = created; self.artwork = artwork
+    public init(id: String = UUID().uuidString, name: String, tracks: [MusicTrack] = [], created: Date = Date(),
+                artwork: URL? = nil, songsElsewhere: Bool = false) {
+        self.id = id; self.name = name; self.tracks = tracks; self.created = created
+        self.artwork = artwork; self.songsElsewhere = songsElsewhere
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, tracks, created, artwork, songsElsewhere }
+
+    /// Playlists saved (or backed up) before `songsElsewhere` was kept decode as made here.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        tracks = try container.decode([MusicTrack].self, forKey: .tracks)
+        created = try container.decode(Date.self, forKey: .created)
+        artwork = try container.decodeIfPresent(URL.self, forKey: .artwork)
+        songsElsewhere = try container.decodeIfPresent(Bool.self, forKey: .songsElsewhere) ?? false
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(tracks, forKey: .tracks)
+        try container.encode(created, forKey: .created)
+        if let artwork { try container.encode(artwork, forKey: .artwork) }
+        if songsElsewhere { try container.encode(true, forKey: .songsElsewhere) }
     }
 }
 
 /// The listener's own playlists, newest first, kept in user defaults beside the favorites (and so per profile).
 @MainActor @Observable public final class MusicPlaylists {
     public private(set) var playlists: [MusicPlaylist] = []
-    @ObservationIgnored public var onChange: (@MainActor () -> Void)?
     private let defaults: UserDefaults
     private static let storageKey = "musicPlaylists"
+    /// Called after the listener changes the playlists (not after `adopt`), for iCloud sync (#1982).
+    @ObservationIgnored public var onChange: (@MainActor () -> Void)?
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -65,35 +95,54 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
     public func playlist(_ id: String) -> MusicPlaylist? { playlists.first { $0.id == id } }
 
     /// A new playlist at the top. A blank name becomes `fallback`, numbered when that name is taken.
-    @discardableResult public func create(name: String, fallback: String, tracks: [MusicTrack] = [], artwork: URL? = nil) -> MusicPlaylist {
+    @discardableResult public func create(name: String, fallback: String, tracks: [MusicTrack] = [],
+                                          artwork: URL? = nil) -> MusicPlaylist {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A set, not a scan: an imported playlist may bring thousands.
         var seen = Set<String>()
         let unique = tracks.filter { seen.insert($0.id).inserted }
         let playlist = MusicPlaylist(name: typed.isEmpty ? unused(fallback) : typed, tracks: unique, artwork: artwork)
         playlists.insert(playlist, at: 0)
-        save()
+        changed()
         return playlist
     }
 
     /// Adds the songs not already in the playlist, at its end. Returns how many were added.
     @discardableResult public func add(_ tracks: [MusicTrack], to id: String) -> Int {
         guard let index = playlists.firstIndex(where: { $0.id == id }) else { return 0 }
-        var seen = Set(playlists[index].tracks.map(\.id))
-        let additions = tracks.filter { seen.insert($0.id).inserted }
-        guard !additions.isEmpty else { return 0 }
-        playlists[index].tracks.append(contentsOf: additions)
-        save()
-        return additions.count
+        var added = 0
+        for track in tracks where !playlists[index].tracks.contains(where: { $0.id == track.id }) {
+            playlists[index].tracks.append(track); added += 1
+        }
+        if added > 0 { changed() }
+        return added
     }
 
-    public func remove(_ track: MusicTrack, from id: String) {
-        removeTracks([track.id], from: id)
+    public func remove(_ track: MusicTrack, from id: String) { remove([track.id], from: id) }
+
+    /// Removes several songs from a playlist at once, as picked in its edit mode.
+    public func removeTracks(_ ids: Set<String>, from id: String) {
+        remove(ids, from: id)
     }
 
-    public func removeTracks(_ trackIDs: Set<String>, from id: String) {
-        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return }
-        playlists[index].tracks.removeAll { trackIDs.contains($0.id) }
-        save()
+    /// Takes these songs (by ID) out of the playlist at once, as several picked in its edit mode (#2022).
+    /// Returns how many left.
+    @discardableResult public func remove(_ ids: Set<String>, from id: String) -> Int {
+        guard let index = playlists.firstIndex(where: { $0.id == id }) else { return 0 }
+        let before = playlists[index].tracks.count
+        playlists[index].tracks.removeAll { ids.contains($0.id) }
+        let removed = before - playlists[index].tracks.count
+        if removed > 0 { changed() }
+        return removed
+    }
+
+    /// Moves songs from one playlist to another (#2022): added at the other's end (once), and gone from this one.
+    /// Returns how many were added there; songs it already held leave this playlist all the same.
+    @discardableResult public func move(_ tracks: [MusicTrack], from source: String, to target: String) -> Int {
+        guard source != target, playlist(source) != nil, playlist(target) != nil else { return 0 }
+        let added = add(tracks, to: target)
+        remove(Set(tracks.map(\.id)), from: source)
+        return added
     }
 
     /// A blank name keeps the old one.
@@ -101,7 +150,7 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
         let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty, let index = playlists.firstIndex(where: { $0.id == id }) else { return }
         playlists[index].name = typed
-        save()
+        changed()
     }
 
     public func delete(_ id: String) {
@@ -113,7 +162,7 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
             MusicPlaylistArtwork.remove(id: playlist.id)
         }
         playlists.removeAll { ids.contains($0.id) }
-        save()
+        changed()
     }
 
     /// `name`, or `name 2`, `name 3`… when playlists already use it.
@@ -129,24 +178,84 @@ public struct MusicPlaylist: Identifiable, Codable, Hashable, Sendable {
     public func restore(_ playlists: [MusicPlaylist]) {
         var seen = Set<String>()
         self.playlists = playlists.filter { seen.insert($0.id).inserted }
+        changed()
+    }
+
+    private func changed() {
         save()
+        onChange?()
     }
 
-    public var syncValues: [String: MusicPlaylist] {
-        Dictionary(playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    public func adopt(_ synced: [CloudSyncItem<MusicPlaylist>]) {
-        let next = synced.map(\.value).sorted { ($0.created, $0.id) > ($1.created, $1.id) }
-        guard next != playlists else { return }
-        let kept = Set(next.map(\.id))
-        for playlist in playlists where !kept.contains(playlist.id) { MusicPlaylistArtwork.remove(id: playlist.id) }
-        playlists = next
-        save(notify: false)
-    }
-
-    private func save(notify: Bool = true) {
+    fileprivate func save() {
         if let data = try? JSONEncoder().encode(playlists) { defaults.set(data, forKey: Self.storageKey) }
-        if notify { onChange?() }
+    }
+}
+
+/// One playlist as iCloud sync carries it (#1982): its name, when it was made and its songs. `tracks` is nil when the songs
+/// were left out to keep within iCloud's room (`MusicPlaylists.syncValues(budget:)`): the name still travels, and a device
+/// that already holds the songs keeps them.
+public struct MusicPlaylistSync: Codable, Equatable, Sendable {
+    public var name: String
+    public var created: Date
+    public var tracks: [MusicTrack]?
+
+    public init(name: String, created: Date, tracks: [MusicTrack]?) {
+        self.name = name; self.created = created; self.tracks = tracks
+    }
+
+    /// How many bytes of songs (as JSON, before iCloud sync compresses them) all playlists may carry together. iCloud
+    /// key-value storage holds 1 MB for everything the app syncs, and one key at most `CloudSync.valueLimit` (256 KB)
+    /// compressed. Catalog songs compress about 4.5:1: 1,750 of them filled this and came to 132 KB.
+    public static let budget = 600 * 1024
+}
+
+extension MusicTrack {
+    /// The song as synced and kept in synced lists: without `evidence`, which only explains a merge in diagnostics.
+    public var syncCopy: MusicTrack {
+        var copy = self
+        copy.evidence = []
+        return copy
+    }
+}
+
+extension MusicPlaylists {
+    /// Every playlist by ID, for iCloud sync. Newest first, each playlist's songs go along while they fit in `budget`
+    /// bytes; a playlist that doesn't fit goes with its name only (smaller, older ones after it may still fit). One made
+    /// elsewhere whose songs never came here never sends songs: what it holds here is not the whole list.
+    public func syncValues(budget: Int = MusicPlaylistSync.budget) -> [String: MusicPlaylistSync] {
+        let encoder = JSONEncoder()
+        var left = budget
+        var values: [String: MusicPlaylistSync] = [:]
+        for playlist in playlists {
+            var tracks: [MusicTrack]?
+            if !playlist.songsElsewhere {
+                let copies = playlist.tracks.map(\.syncCopy)
+                let size = (try? encoder.encode(copies).count) ?? Int.max
+                if size <= left { tracks = copies; left -= size }
+            }
+            values[playlist.id] = MusicPlaylistSync(name: playlist.name, created: playlist.created, tracks: tracks)
+        }
+        return values
+    }
+
+    /// The playlists merged with other devices', newest made first. A playlist that came without its songs keeps the songs
+    /// this device has for it; a new one is made empty and marked `songsElsewhere`.
+    public func adopt(_ synced: [CloudSyncItem<MusicPlaylistSync>]) {
+        let local = Dictionary(playlists.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let merged = synced.map { item -> MusicPlaylist in
+            let value = item.value
+            guard var playlist = local[item.id] else {
+                return MusicPlaylist(id: item.id, name: value.name, tracks: value.tracks ?? [], created: value.created,
+                                     songsElsewhere: value.tracks == nil)
+            }
+            playlist.name = value.name
+            playlist.created = value.created
+            if let tracks = value.tracks { playlist.tracks = tracks; playlist.songsElsewhere = false }
+            return playlist
+        }
+        let kept = Set(merged.map(\.id))
+        for playlist in playlists where !kept.contains(playlist.id) { MusicPlaylistArtwork.remove(id: playlist.id) }
+        playlists = merged.sorted { ($0.created, $0.id) > ($1.created, $1.id) }
+        save()
     }
 }

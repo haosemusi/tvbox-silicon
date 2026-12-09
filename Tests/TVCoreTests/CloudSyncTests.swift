@@ -64,7 +64,7 @@ import Testing
     let remote = MusicPlaylists(defaults: mac.defaults)
     for (device, library) in [(phone, playlists), (mac, remote)] {
         let sync = device.sync
-        sync.register("musicPlaylists", current: { library.syncValues }, apply: { library.adopt($0) })
+        sync.register("musicPlaylists", current: { library.syncValues() }, apply: { library.adopt($0) })
         library.onChange = { [weak sync] in sync?.changed("musicPlaylists") }
     }
     let song = MusicTrack(platform: .netease, songID: "42", title: "Song", artists: ["Artist"])

@@ -1148,7 +1148,7 @@ private struct MusicAccountTracksPage: View {
     @State private var retry = 0
     @State private var loading: Bool
     @State private var error: MusicProviderError?
-    @State private var selection = MusicBatchSelection()
+    @State private var selection = MusicPlaylistBatchSelection()
 
     init(account: MusicAccount, feed: MusicAccountFeed, initialTracks: [MusicTrack]? = nil, showsDownloadActions: Bool = true) {
         self.account = account

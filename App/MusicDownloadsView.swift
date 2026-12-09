@@ -10,6 +10,8 @@ struct MusicDownloadsView: View {
     @State private var selectedPlatform: MusicPlatform?
     @State private var deletion: (platform: MusicPlatform?, ids: [String])?
     @State private var exportRequest: CachedExportRequest?
+    /// Several saved songs at once (#2022): deleted, added to a playlist, queued or liked together.
+    @State private var picker = MusicSongPicker(.downloads)
     private var library: MusicDownloadLibrary { .shared }
 
     private static let platformOrder: [MusicPlatform?] = [nil, .kugou] + MusicPlatform.accountPlatforms
@@ -40,6 +42,7 @@ struct MusicDownloadsView: View {
                 Text(Self.platformTitle(deletion.platform))
             }
             .cachedExport($exportRequest)
+            .musicPickerBar(picker, tracks: saved.map(\.track))
             #if DEBUG
             // `-qaPlayDownloaded 1` plays the newest saved song as soon as there is one.
             .task(id: saved.first?.id) {
@@ -70,7 +73,15 @@ struct MusicDownloadsView: View {
                 #endif
                 if !platforms.isEmpty {
                     platformChips(platforms, selection: platform)
+                    #if os(tvOS)
+                    if picker.active {
+                        MusicPickerBar(picker: picker, tracks: tracks).padding(.bottom, 20)
+                    } else {
+                        header(tracks, size: saved.reduce(0) { $0 + $1.size }, platform: platform).padding(.bottom, 20)
+                    }
+                    #else
                     header(tracks, size: saved.reduce(0) { $0 + $1.size }, platform: platform).padding(.bottom, 20)
+                    #endif
                 }
                 if tracks.isEmpty && pending.isEmpty {
                     EmptyResults(symbol: "arrow.down.circle", title: L10n.text("No Cached Songs"),
@@ -104,7 +115,7 @@ struct MusicDownloadsView: View {
                         SectionHeader(title: L10n.text(collections.isEmpty ? "Cached" : "Songs")).padding(.top, 24).padding(.bottom, 8)
                     }
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-                        MusicTrackRow(track: track, showsCachedDetails: true, export: exportAction(track)) {
+                        MusicTrackRow(track: track, showsCachedDetails: true, picker: picker, pickable: tracks, export: exportAction(track)) {
                             store.music.play(MusicQueue(tracks: tracks, start: index, source: Self.title))
                         }
                     }
@@ -169,7 +180,7 @@ struct MusicDownloadsView: View {
 
     private func header(_ tracks: [MusicTrack], size: Int64, platform: MusicPlatform?) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text([L10n.text("%lld songs", tracks.count), DownloadFormat.size(size)].joined(separator: " · "))
+            Text([MusicCount.songs(tracks.count), DownloadFormat.size(size)].joined(separator: " · "))
                 .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
             HStack(spacing: 10) {
                 Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: Self.title)) } label: {
@@ -185,6 +196,7 @@ struct MusicDownloadsView: View {
                 }
                 .controlButton()
                 .help(L10n.text("Delete Cached Items"))
+                if !tracks.isEmpty, !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton().help(L10n.text("Select")) }
             }
             .fixedSize()
             .tvFocusSection()
@@ -288,7 +300,7 @@ struct MusicDownloadedCollectionView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(L10n.text(collection.kind == .album ? "Album" : "Playlist")).font(.caption.weight(.semibold)).foregroundStyle(Brand.accent)
                     Text(collection.title).font(.title2.weight(.bold)).lineLimit(2)
-                    Text([collection.subtitle, L10n.text("%lld songs", tracks.count)].compactMap { $0 }.joined(separator: " · "))
+                    Text([collection.subtitle, MusicCount.songs(tracks.count)].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
@@ -345,7 +357,7 @@ private struct MusicDownloadedTile: View {
         let saved = MusicDownloadLibrary.shared.items(in: entry).filter { $0.status == .completed && $0.cachePlatform == platform }.count
         #if os(tvOS)
         RouteLink { MusicDownloadedCollectionView(id: entry.id, platform: platform) } label: {
-            WatchNowTVCover(title: collection.title, detail: L10n.text("%lld songs", saved), poster: collection.artwork,
+            WatchNowTVCover(title: collection.title, detail: MusicCount.songs(saved), poster: collection.artwork,
                             square: true, symbol: collection.kind == .album ? "square.stack" : "music.note.list")
         }
         .cardButton()
@@ -357,7 +369,7 @@ private struct MusicDownloadedTile: View {
                     .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(collection.title).font(Self.titleFont).foregroundStyle(.primary).lineLimit(1)
-                    Text(L10n.text("%lld songs", saved)).font(Self.subtitleFont).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    Text(MusicCount.songs(saved)).font(Self.subtitleFont).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .frame(width: size, alignment: .leading)
@@ -496,8 +508,8 @@ struct MusicDownloadMenuItems: View {
     var body: some View {
         let library = MusicDownloadLibrary.shared
         let saved = tracks.compactMap { library.item(for: $0) }
-        if tracks.contains(where: { $0.source != nil }) {
-            // A source's episode (#289) downloads from its video page.
+        if tracks.contains(where: { $0.source != nil || $0.ids[.local] != nil }) {
+            // A source's episode (#289) downloads from its video page; a local song is a file here already.
             EmptyView()
         } else if !tracks.isEmpty, saved.count == tracks.count {
             Button(role: .destructive) { library.remove(saved.map(\.id)) } label: {

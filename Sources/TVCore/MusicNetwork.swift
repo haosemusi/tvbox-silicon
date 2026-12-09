@@ -9,8 +9,10 @@ public struct MusicHTTPResponse: Sendable {
     public var body: Data
     /// The body was cut off at the limit.
     public var truncated: Bool
-    public init(status: Int, headers: [String: String] = [:], body: Data, truncated: Bool = false) {
-        self.status = status; self.headers = headers; self.body = body; self.truncated = truncated
+    /// Where the answer came from after redirects; nil when the transport doesn't say.
+    public var url: URL?
+    public init(status: Int, headers: [String: String] = [:], body: Data, truncated: Bool = false, url: URL? = nil) {
+        self.status = status; self.headers = headers; self.body = body; self.truncated = truncated; self.url = url
     }
 
     /// Seconds or an HTTP date, as `Retry-After` allows.
@@ -63,7 +65,9 @@ public struct URLSessionMusicTransport: MusicTransport {
         }
         body.append(contentsOf: chunk)
         if body.count > limit { body = body.prefix(limit) }
-        return MusicHTTPResponse(status: http.statusCode, headers: headers, body: body, truncated: truncated)
+        // Leaving the loop early cancels the rest of the transfer.
+        bytes.task.cancel()
+        return MusicHTTPResponse(status: http.statusCode, headers: headers, body: body, truncated: truncated, url: http.url)
     }
 }
 

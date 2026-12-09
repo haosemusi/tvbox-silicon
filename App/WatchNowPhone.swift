@@ -44,6 +44,7 @@ struct WatchNowPhonePage: View {
         }
         WatchNowEditButton()
             .pageContainer()
+            .padding(.top, 24)
     }
 }
 
