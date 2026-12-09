@@ -292,9 +292,16 @@ struct DiscoverSearchView: View {
 struct DiscoverSearchRow: View {
     @Environment(\.colorScheme) private var colorScheme
     let item: TMDBCatalog.Item
+    private var posterWidth: CGFloat {
+        #if os(iOS)
+        Layout.isPad ? 96 : 80
+        #else
+        80
+        #endif
+    }
     var body: some View {
         HStack(spacing: 10) {
-            PosterImage(url: item.poster).frame(width: 80, height: 120).clipShape(RoundedRectangle(cornerRadius: 12))
+            PosterImage(url: item.poster).frame(width: posterWidth, height: posterWidth * 1.5).clipShape(RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 5) {
                 Text(item.name).font(.system(size: 17, weight: .bold)).lineLimit(1)
                 Text(([L10n.text(item.mediaType == .tv ? "Series" : "Movies"), item.year.map(String.init), item.genreNames.isEmpty ? nil : item.genreNames.replacingOccurrences(of: " / ", with: " · ")]).compactMap { $0 }.joined(separator: " · "))
@@ -302,7 +309,7 @@ struct DiscoverSearchRow: View {
                 CatalogRatings(item: item, size: 14).frame(minHeight: 18)
                 Text(item.overview.isEmpty ? " " : item.overview).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(2).lineSpacing(2)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 4)
-        }.padding(8).frame(height: 136)
+        }.padding(8).frame(height: posterWidth * 1.5 + 16)
             .background(.white.opacity(colorScheme == .dark ? 0.10 : 0.54), in: RoundedRectangle(cornerRadius: 20))
             .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(colorScheme == .dark ? 0.07 : 0.45), lineWidth: 0.5) }
             .contentShape(RoundedRectangle(cornerRadius: 20))
@@ -312,11 +319,12 @@ private struct DiscoverSearchPersonRow: View {
     let person: TMDBCatalog.SearchPerson
     var body: some View {
         VStack(spacing: 0) {
-            PosterImage(url: person.profile, symbol: "person.fill").frame(width: 83, height: 83).clipShape(Circle())
+            PosterImage(url: person.profile, symbol: "person.fill")
+                .frame(width: DiscoverLayout.personWidth, height: DiscoverLayout.personWidth).clipShape(Circle())
             Text(person.name).font(.system(size: 13)).lineLimit(1).padding(.top, 8)
             Text(L10n.text(person.department == "Acting" ? "Actor" : person.department ?? "People"))
                 .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 2)
-        }.frame(width: 83)
+        }.frame(width: DiscoverLayout.personWidth)
     }
 }
 #if os(iOS)

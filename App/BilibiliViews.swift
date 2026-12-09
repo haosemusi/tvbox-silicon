@@ -19,11 +19,13 @@ func bilibiliLiveChannel(room: Int, host: String) -> Channel? {
 
 private enum BilibiliMetrics {
     #if os(tvOS)
-    static let avatar: CGFloat = 76, largeAvatar: CGFloat = 132, tile: CGFloat = 380
+    static let avatar: CGFloat = 76, largeAvatar: CGFloat = 132, tile: CGFloat = DiscoverLayout.landscapeWidth
     #elseif os(iOS)
-    static let avatar: CGFloat = 40, largeAvatar: CGFloat = 88, tile: CGFloat = DiscoverLayout.landscapeWidth
+    static var avatar: CGFloat { Layout.isPad ? 56 : 40 }
+    static var largeAvatar: CGFloat { Layout.isPad ? 112 : 88 }
+    static var tile: CGFloat { DiscoverLayout.landscapeWidth }
     #else
-    static let avatar: CGFloat = 44, largeAvatar: CGFloat = 76, tile: CGFloat = 220
+    static let avatar: CGFloat = 44, largeAvatar: CGFloat = 76, tile: CGFloat = Layout.tileMin
     #endif
 }
 
@@ -875,8 +877,8 @@ struct BilibiliRelatedRow: View {
                 .scrollClipDisabled()
                 #if os(iOS)
                 // Edge to edge, as the episodes above: the covers start at the page's margin and run off the screen.
-                .contentMargins(.horizontal, 16, for: .scrollContent)
-                .padding(.horizontal, -16)
+                .contentMargins(.horizontal, Layout.isPad ? DiscoverLayout.gutter : 16, for: .scrollContent)
+                .padding(.horizontal, Layout.isPad ? -DiscoverLayout.gutter : -16)
                 #endif
                 .tvFocusSection()
                 #endif

@@ -120,9 +120,20 @@ public struct SubscriptionEntry: Codable, Hashable, Identifiable, Sendable {
     public var address: String
     public var name: String
     public var enabled: Bool
+    /// Off keeps this subscription and any file it uses on this device: iCloud neither receives it nor applies
+    /// another device's copy. On by default, including for entries saved before this setting existed.
+    public var syncsWithICloud: Bool
     public var id: String { address }
-    public init(address: String, name: String = "", enabled: Bool = true) {
-        self.address = address; self.name = name; self.enabled = enabled
+    public init(address: String, name: String = "", enabled: Bool = true, syncsWithICloud: Bool = true) {
+        self.address = address; self.name = name; self.enabled = enabled; self.syncsWithICloud = syncsWithICloud
+    }
+    private enum CodingKeys: String, CodingKey { case address, name, enabled, syncsWithICloud }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        address = try values.decode(String.self, forKey: .address)
+        name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
+        enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        syncsWithICloud = try values.decodeIfPresent(Bool.self, forKey: .syncsWithICloud) ?? true
     }
     /// Its name, else where it lives and its file: many subscriptions share a host such as
     /// raw.githubusercontent.com, so a GitHub address reads as its repository. A Telegram channel reads as its @handle.
@@ -140,6 +151,27 @@ public struct SubscriptionEntry: Codable, Hashable, Identifiable, Sendable {
     }
     /// The file name its last good copy is kept under.
     public var cacheName: String { PluginChecksum.sha256(Data(address.utf8)) + ".json" }
+}
+
+extension SubscriptionEntry {
+    /// The subscriptions to show after iCloud brought the ones it carries: cloud order for synced entries, with
+    /// entries kept on this device staying in the slots they hold locally. A stale cloud copy of a local-only
+    /// subscription is ignored, while a cloud removal still takes a synced one away.
+    public static func merging(local: [SubscriptionEntry], cloud: [SubscriptionEntry]) -> [SubscriptionEntry] {
+        let localOnly = Set(local.lazy.filter { !$0.syncsWithICloud }.map(\.address))
+        let incoming = cloud.filter { !localOnly.contains($0.address) }
+        var merged: [SubscriptionEntry] = []
+        var next = 0
+        for entry in local {
+            if !entry.syncsWithICloud {
+                merged.append(entry)
+            } else if next < incoming.count {
+                merged.append(incoming[next]); next += 1
+            }
+        }
+        while next < incoming.count { merged.append(incoming[next]); next += 1 }
+        return merged
+    }
 }
 
 /// What an added address holds: one subscription, a directory that lists several, or AList servers

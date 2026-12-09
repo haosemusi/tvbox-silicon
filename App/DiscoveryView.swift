@@ -1120,12 +1120,8 @@ struct GlobalSearchView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(.trailing, 18)
                         .accessibilityLabel(L10n.text("Remove"))
-                        Button { useHistory(item.text) } label: {
-                            Image(systemName: "arrow.up.left").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                .padding(.trailing, 18).frame(height: 48)
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain)
                     }
                 }
                 if index < items.count - 1 { Divider().padding(.leading, 56) }
@@ -1568,7 +1564,9 @@ struct RecommendationsView: View {
     @Environment(\.openRoute) private var openRoute
     let config: Subscription
     let showsRecommendations: Bool
-    @AppStorage("recommendationSource") private var sourceKey = ""
+    /// A catalog grid's minimum poster width, for a page that offers its own size (Watch Now on Apple TV).
+    var posterMin: CGFloat? = nil
+    @AppStorage(RecommendationSourceChoice.defaultsKey) private var sourceKey = ""
     @State private var showsSourcePicker = false
     private typealias Tab = WatchNowState.Tab
     @State private var showsCategoryPicker = false
@@ -1688,6 +1686,7 @@ struct RecommendationsView: View {
         watchNow.selection = nil
         watchNow.filters = nil
         sourceKey = candidate.key
+        store.chooseRecommendationSource(candidate.key)
         // Begin the request while the picker closes. The page's task reuses the same request ID.
         if let config = store.subscription,
            let picked = store.recommendationSites(config).first(where: { $0.key == candidate.key }) {
@@ -1747,7 +1746,7 @@ struct RecommendationsView: View {
                     return nil
                 }
                 let shape = loadedSite.coverRatio ?? covers.sampled ?? CoverShape.poster
-                SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID, shape: shape) { landscape in
+                SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID, shape: shape, posterMin: posterMin) { landscape in
                     ForEach(model.items) { item in
                         let cover = PosterCard(recommendation: item, remarks: posterRemarks(item.remarks), shape: shape, measured: measure(item.id, listed: model.items.count))
                         switch item.destination {
@@ -1944,7 +1943,7 @@ struct RecommendationsView: View {
                 Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
             }
             let shape = categoryShape(loadedSite, category: category, browser: browser)
-            SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id, shape: shape) { landscape in
+            SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id, shape: shape, posterMin: posterMin) { landscape in
                 ForEach(browser.videos) { video in
                     CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks),
                                      shape: shape, measured: measure(video.id, listed: browser.videos.count),

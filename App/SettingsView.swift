@@ -1134,7 +1134,7 @@ struct FormSettingsView: View {
             #if os(iOS)
             // The library and where it lives, one line each with its state on the right, as in the Settings app.
             Section {
-                Button { openSection(.sites) } label: {
+                Button { openSection(.sites, pushing: true) } label: {
                     HStack(spacing: 8) {
                         FormLabel(symbol: "square.grid.2x2.fill", tint: .indigo, title: L10n.text("Sources & Accounts"))
                             .foregroundStyle(.primary).lineLimit(1).layoutPriority(1)
@@ -1164,7 +1164,7 @@ struct FormSettingsView: View {
             // Subscriptions, their live plugins and music, comic and book lists, cloud drives and platform sign-ins are
             // added and managed on the Sources tab; this row takes you there.
             Section {
-                Button { openSection(.sites) } label: {
+                Button { openSection(.sites, pushing: true) } label: {
                     HStack(spacing: 8) {
                         FormLabel(symbol: "square.grid.2x2.fill", tint: .indigo, title: L10n.text("Sources & Accounts"), subtitle: sourcesSummary)
                             .foregroundStyle(.primary)
@@ -1896,7 +1896,7 @@ private extension SettingsSearchTarget {
 #endif
 
 extension SettingsSearchTarget {
-    /// Managed on the Sources tab: a search result for it opens that tab.
+    /// Managed on the Sources page: a search result for it opens that page, pushed so Back returns to Settings.
     var inSourcesTab: Bool {
         switch self {
         case .subscription, .hiddenSources, .hiddenLive, .arrangeSubscriptions, .removeSubscriptions, .addSubscription,
@@ -2075,7 +2075,7 @@ private extension FormSettingsView {
         searching = false
         searchQuery = ""
         if target.inSourcesTab {
-            openSection(.sites)
+            openSection(.sites, pushing: true)
             return
         }
         let request = SettingsJumpRequest(anchor: target.anchor)
@@ -3218,6 +3218,21 @@ struct SubscriptionDetailView: View {
                 else if let failure { Text(L10n.text("Couldn't refresh: %@", failure)) }
                 else if let copy { Text(L10n.text("Sources: %lld · Live playlists: %lld", copy.sites.count, copy.lives.count)) }
             }
+            if store.profile.isMain {
+                Section {
+                    Toggle(isOn: Binding(get: { current.syncsWithICloud },
+                                         set: { store.setSubscriptionSync(current, syncs: $0) })) {
+                        FormLabel(symbol: "icloud.fill", tint: current.syncsWithICloud ? .blue : .gray, title: L10n.text("Sync with iCloud"))
+                    }
+                    .settingsSwitch()
+                    .disabled(store.importing)
+                    .accessibilityIdentifier("subscription.iCloudSync")
+                } footer: {
+                    Text(current.syncsWithICloud
+                         ? L10n.text("This subscription and any file it uses sync with your other devices.")
+                         : L10n.text("This subscription and any file it uses stay on this device; other devices remove their synced copy."))
+                }
+            }
             Section {
                 // Reload this list alone, keeping the others' copies (#2198).
                 SettingsActionRow(symbol: "arrow.clockwise", title: L10n.text("Refresh")) {
@@ -4279,6 +4294,14 @@ struct TVSubscriptionPage: View {
                 TVSettingsToggle(title: L10n.text("Use This Subscription"),
                                  isOn: Binding(get: { current.enabled }, set: { on in Task { await store.setSubscription(current, enabled: on) } }))
                     .disabled(store.importing)
+                if store.profile.isMain {
+                    TVSettingsToggle(title: L10n.text("Sync with iCloud"),
+                                     detail: current.syncsWithICloud
+                                        ? L10n.text("This subscription and any file it uses sync with your other devices.")
+                                        : L10n.text("This subscription and any file it uses stay on this device; other devices remove their synced copy."),
+                                     isOn: Binding(get: { current.syncsWithICloud },
+                                                   set: { store.setSubscriptionSync(current, syncs: $0) }))
+                }
                 TVSettingsField(title: L10n.text("Name"), text: Binding(get: { current.name }, set: { store.renameSubscription(current, to: $0) }))
                 if !ImportedFiles.isImported(current.address) {
                     // A mirror, or where the subscription moved (#982). The field hands over the text once, when its alert closes.

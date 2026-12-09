@@ -2621,6 +2621,8 @@ struct SourceCatalogGrid<Content: View>: View {
     let site: Site
     let firstVideoID: String?
     var shape = CoverShape.poster
+    /// Overrides `Layout`'s minimum poster width, for a page offering its own poster size.
+    var posterMin: CGFloat? = nil
     @ViewBuilder let content: (Bool) -> Content
 
     private var landscape: Bool {
@@ -2632,11 +2634,17 @@ struct SourceCatalogGrid<Content: View>: View {
     }
 
     private var columns: [GridItem] {
+        if let posterMin {
+            return [GridItem(.adaptive(minimum: posterMin), spacing: DiscoverLayout.spacing, alignment: .top)]
+        }
         guard landscape else { return Layout.coverColumns(shape) }
         #if os(macOS)
-        return [GridItem(.adaptive(minimum: 220), spacing: 18, alignment: .top)]
+        return [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.gridSpacing, alignment: .top)]
+        #elseif os(iOS)
+        return [GridItem(.adaptive(minimum: Layout.tileMin),
+                         spacing: Layout.isPad ? Layout.gridSpacing : DiscoverLayout.spacing, alignment: .top)]
         #else
-        return [GridItem(.adaptive(minimum: 160), spacing: DiscoverLayout.spacing, alignment: .top)]
+        return [GridItem(.adaptive(minimum: Layout.tileMin), spacing: DiscoverLayout.spacing, alignment: .top)]
         #endif
     }
 

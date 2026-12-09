@@ -595,14 +595,18 @@ struct NovelBookLink: View {
 
 enum NovelLayout {
     #if os(tvOS)
-    static let cardWidth: CGFloat = 220
-    static let columns = [GridItem(.adaptive(minimum: 220, maximum: 260), spacing: 40, alignment: .top)]
+    static let cardWidth: CGFloat = 280
+    static let columns = [GridItem(.adaptive(minimum: 260, maximum: 300), spacing: 40, alignment: .top)]
     #elseif os(macOS)
-    static let cardWidth: CGFloat = 140
-    static let columns = [GridItem(.adaptive(minimum: 130, maximum: 170), spacing: 18, alignment: .top)]
+    static let cardWidth: CGFloat = 180
+    static let columns = [GridItem(.adaptive(minimum: 160, maximum: 200), spacing: 18, alignment: .top)]
     #else
-    static let cardWidth: CGFloat = 104
-    static let columns = [GridItem(.adaptive(minimum: 98, maximum: 140), spacing: 12, alignment: .top)]
+    static var cardWidth: CGFloat { Layout.isPad ? 180 : 104 }
+    static var columns: [GridItem] {
+        Layout.isPad
+            ? [GridItem(.adaptive(minimum: 160, maximum: 200), spacing: 18, alignment: .top)]
+            : [GridItem(.adaptive(minimum: 98, maximum: 140), spacing: 12, alignment: .top)]
+    }
     #endif
 }
 

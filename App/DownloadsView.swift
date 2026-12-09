@@ -544,6 +544,13 @@ enum DownloadMetrics {
     #elseif os(macOS)
     static let thumb: CGFloat = 44, rowSpacing: CGFloat = 10
     static let cardMin: CGFloat = 280, cardCorner: CGFloat = 14, banner: CGFloat = 360, episodeTile: CGFloat = 200
+    #elseif os(iOS)
+    static var thumb: CGFloat { Layout.isPad ? 64 : 46 }
+    static let rowSpacing: CGFloat = 10
+    static var cardMin: CGFloat { Layout.isPad ? 340 : 300 }
+    static let cardCorner: CGFloat = 16
+    static var banner: CGFloat { Layout.isPad ? 360 : 280 }
+    static var episodeTile: CGFloat { Layout.isPad ? 200 : 150 }
     #else
     static let thumb: CGFloat = 46, rowSpacing: CGFloat = 10
     static let cardMin: CGFloat = 300, cardCorner: CGFloat = 16, banner: CGFloat = 280, episodeTile: CGFloat = 150

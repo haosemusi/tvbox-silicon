@@ -945,6 +945,14 @@ import TVCore
         saveSubscriptionList()
         if enabled, documents[entry.address] == nil { await restoreSubscription() } else { rebuildSubscription() }
     }
+    /// Keeps this subscription and its file off iCloud, or puts them back. The entry stays usable here either way;
+    /// turning sync off lets the next pass remove its cloud copy from other devices.
+    func setSubscriptionSync(_ entry: SubscriptionEntry, syncs: Bool) {
+        guard let index = subscriptions.firstIndex(where: { $0.address == entry.address }),
+              subscriptions[index].syncsWithICloud != syncs else { return }
+        subscriptions[index].syncsWithICloud = syncs
+        saveSubscriptionList()
+    }
     /// Names a subscription in Settings and Sources; an empty name shows where it lives again.
     func renameSubscription(_ entry: SubscriptionEntry, to name: String) {
         guard let index = subscriptions.firstIndex(where: { $0.address == entry.address }), subscriptions[index].name != name else { return }
@@ -1095,7 +1103,14 @@ import TVCore
             case .success(.directory(let listed)):
                 guard let index = subscriptions.firstIndex(where: { $0.address == entry.address }) else { continue }
                 let known = Set(subscriptions.map(\.address))
-                subscriptions.replaceSubrange(index...index, with: listed.filter { !known.contains($0.address) })
+                let syncs = subscriptions[index].syncsWithICloud
+                // A directory kept on this device expands into subscriptions that also stay here.
+                let expanded = listed.filter { !known.contains($0.address) }.map { item -> SubscriptionEntry in
+                    var item = item
+                    item.syncsWithICloud = syncs
+                    return item
+                }
+                subscriptions.replaceSubrange(index...index, with: expanded)
             case .success(.comicSources):
                 subscriptionErrors[entry.address] = L10n.text("This address is now a comic source list. Add it again to use it for Manga.")
             case .success(.novelSources):
@@ -1149,11 +1164,22 @@ import TVCore
                       apply: { history.adopt($0.map(\.value)) })
         sync.register("subscriptions", content: .subscriptions, current: { [weak self] in self?.syncedSubscriptions ?? [:] }, apply: { [weak self] in self?.adoptSubscriptions($0) })
         // After the list, so a file arrives in the same merge as the subscription that names it (#1235).
-        sync.register("importedFiles", content: .subscriptions, current: { [weak self] in ImportedFiles.syncedTexts(for: self?.subscriptions.map(\.address) ?? []) },
-                      apply: { [weak self] items in
-                          guard ImportedFiles.adopt(Dictionary(items.map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })) else { return }
-                          Task { await self?.restoreSubscriptionWhenIdle() }
-                      })
+        sync.register(
+            "importedFiles", content: .subscriptions,
+            current: { [weak self] () -> [String: String] in
+                guard let self else { return [:] }
+                let synced = self.subscriptions.lazy.filter(\.syncsWithICloud).map(\.address)
+                return ImportedFiles.syncedTexts(for: Array(synced), excluding: self.localOnlyImportedFileNames)
+            },
+            apply: { [weak self] items in
+                guard let self else { return }
+                let kept = self.localOnlyImportedFileNames
+                let texts = Dictionary(items.filter { !kept.contains($0.id) }.map { ($0.id, $0.value) },
+                                       uniquingKeysWith: { first, _ in first })
+                guard ImportedFiles.adopt(texts) else { return }
+                Task { await self.restoreSubscriptionWhenIdle() }
+            }
+        )
         sync.register("pinnedSources", content: .sourceChoices, current: { CloudSync.ranks(pinned.savedKeys) }, apply: { pinned.adopt(CloudSync.ordered($0)) })
         sync.register("watchNowLayout", content: .sourceChoices, current: { CloudSync.ranks(watchNow.savedKeys) }, apply: { watchNow.adopt(CloudSync.ordered($0)) })
         sync.register("pinnedTabs", content: .sourceChoices, current: { CloudSync.ranks(tabs.savedKeys) }, apply: { tabs.adopt(CloudSync.ordered($0)) })
@@ -1162,6 +1188,9 @@ import TVCore
                       apply: { layout.adoptHidden($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
         sync.register("hiddenSources", content: .sourceChoices, current: { Dictionary(hidden.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { hidden.adopt($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
+        sync.register("recommendationSource", content: .sourceChoices,
+                      current: { [weak self] in self.map { RecommendationSourceChoice.syncValues(defaults: $0.baseDefaults) } ?? [:] },
+                      apply: { [weak self] items in self.map { RecommendationSourceChoice.adopt(items, defaults: $0.baseDefaults) } })
         sync.register("searchSources", content: .sourceChoices, current: { Dictionary(searched.syncItems.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
                       apply: { searched.adoptSync($0.sorted { ($0.stamp, $0.id) < ($1.stamp, $1.id) }.map(\.id)) })
         sync.register("hiddenLiveSources", content: .sourceChoices, current: { Dictionary(hiddenLive.savedKeys.map { ($0, true) }, uniquingKeysWith: { first, _ in first }) },
@@ -1193,6 +1222,12 @@ import TVCore
         }
         setUpSourceSync(sync)
         setUpPreferenceSync(sync)
+    }
+
+    func chooseRecommendationSource(_ key: String) {
+        guard !key.isEmpty else { return }
+        baseDefaults.set(key, forKey: RecommendationSourceChoice.defaultsKey)
+        cloudSync?.changed("recommendationSource")
     }
 
     private static let syncedLookupKeys = [TMDBMatch.key, TMDBMatch.introKey]
@@ -1285,12 +1320,28 @@ import TVCore
         }
     }
     private var syncedSubscriptions: [String: SyncedSubscription] {
-        Dictionary(subscriptions.enumerated().map { ($0.element.address, SyncedSubscription(entry: $0.element, rank: $0.offset)) },
-                   uniquingKeysWith: { first, _ in first })
+        var synced: [String: SyncedSubscription] = [:], rank = 0
+        for entry in subscriptions {
+            guard entry.syncsWithICloud else { continue }
+            // The setting itself stays local: only subscriptions that do sync go up, and never carrying a
+            // "do not sync" flag another device would have to interpret.
+            var item = entry
+            item.syncsWithICloud = true
+            synced[entry.address] = SyncedSubscription(entry: item, rank: rank)
+            rank += 1
+        }
+        return synced
+    }
+    /// The names of imported files the viewer kept on this device. A synced config that names one does not carry it
+    /// either, and another device's copy never overwrites it here.
+    private var localOnlyImportedFileNames: Set<String> {
+        Set(subscriptions.lazy.filter { !$0.syncsWithICloud && ImportedFiles.isImported($0.address) }
+            .compactMap { URL(string: $0.address)?.lastPathComponent })
     }
     /// Subscriptions another device added, renamed, switched, moved or removed. A new one that is on loads.
     private func adoptSubscriptions(_ synced: [CloudSyncItem<SyncedSubscription>]) {
-        let next = synced.sorted { ($0.value.rank, $0.id) < ($1.value.rank, $1.id) }.map(\.value.entry)
+        let cloud = synced.sorted { ($0.value.rank, $0.id) < ($1.value.rank, $1.id) }.map(\.value.entry)
+        let next = SubscriptionEntry.merging(local: subscriptions, cloud: cloud)
         guard next != subscriptions else { return }
         let kept = Set(next.map(\.address))
         for entry in subscriptions where !kept.contains(entry.address) {

@@ -23,6 +23,7 @@ struct NovelDetailView: View {
     @State private var reading: NovelReading?
     @State private var expanded = false
     @State private var heroCover: CGImage?
+    @State private var confirmingShelfRemoval = false
     @Environment(\.openRoute) private var openRoute
     @Environment(Store.self) private var appStore
     #if os(macOS)
@@ -44,7 +45,14 @@ struct NovelDetailView: View {
     private var current: NovelBook { details ?? book }
     /// The shelf's copy, found by the filled-in details too: a list entry without the author doesn't match the shelf's.
     private var entry: NovelLibrary.ShelfBook? { store.shelfBook(current) ?? store.shelfBook(book) }
-    private func toggleShelf() { store.toggleShelf(entry?.book ?? current) }
+    /// Adding is immediate; taking a book off the shelf loses where reading stopped, so that asks first.
+    private func shelfAction() {
+        if entry != nil { confirmingShelfRemoval = true }
+        else { withAnimation(.smooth) { store.toggleShelf(current) } }
+    }
+    private func removeFromShelf() {
+        withAnimation(.smooth) { store.toggleShelf(entry?.book ?? current) }
+    }
     private var readable: [NovelChapter] { chapters.filter { !$0.isVolume } }
 
     var body: some View {
@@ -64,6 +72,12 @@ struct NovelDetailView: View {
             #else
             .fullScreenCover(item: $reading) { NovelReaderView(reading: $0) }
             #endif
+            .confirmationDialog(L10n.text("Remove from Bookshelf?"), isPresented: $confirmingShelfRemoval, titleVisibility: .visible) {
+                Button(L10n.text("Remove from Bookshelf"), role: .destructive) { removeFromShelf() }
+                    .accessibilityIdentifier("novel.shelf.remove")
+            } message: {
+                Text(L10n.text("Removing it from the Bookshelf will also delete its saved reading progress."))
+            }
     }
 
     private func load(refresh: Bool = false) async {
@@ -310,7 +324,7 @@ struct NovelDetailView: View {
             .disabled(chapters.isEmpty).opacity(chapters.isEmpty ? 0.6 : 1)
             .accessibilityIdentifier("novel.read")
             HStack(alignment: .top, spacing: 6) {
-                Button { withAnimation(.smooth) { toggleShelf() } } label: {
+                Button { shelfAction() } label: {
                     // The plate adds ".fill" when on.
                     WatchPlateLabel(symbol: shelved ? "books.vertical" : "plus", caption: shelved ? L10n.text("On Bookshelf") : L10n.text("Add to Bookshelf"),
                                     on: shelved, tint: Brand.accent)
@@ -356,7 +370,7 @@ struct NovelDetailView: View {
                 .buttonStyle(.plain)
                 .disabled(chapters.isEmpty).opacity(chapters.isEmpty ? 0.6 : 1)
                 .accessibilityIdentifier("novel.read")
-                Button { withAnimation(.smooth) { toggleShelf() } } label: {
+                Button { shelfAction() } label: {
                     Image(systemName: shelved ? "books.vertical.fill" : "plus").font(.system(size: 20))
                         .foregroundStyle(shelved ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.white))
                         .contentTransition(.symbolEffect(.replace))
@@ -451,7 +465,7 @@ struct NovelDetailView: View {
                 // The plate adds ".fill" when on: "books.vertical.fill" here asked for a symbol that doesn't exist.
                 MacPlate(symbol: shelved ? "books.vertical" : "plus", caption: shelved ? L10n.text("On Bookshelf") : L10n.text("Add to Bookshelf"),
                          on: shelved, tint: Brand.accent, id: "novel.shelf") {
-                    withAnimation(.smooth) { toggleShelf() }
+                    shelfAction()
                 }
                 if entry?.started == true, !chapters.isEmpty {
                     MacPlate(symbol: "arrow.counterclockwise", caption: L10n.text("Start Over"), id: "novel.startOver") {
@@ -512,7 +526,7 @@ struct NovelDetailView: View {
                     .controlButton(prominent: true)
                     .disabled(chapters.isEmpty)
                     .accessibilityIdentifier("novel.read")
-                Button { toggleShelf() } label: {
+                Button { shelfAction() } label: {
                     Label(shelved ? L10n.text("On Bookshelf") : L10n.text("Add to Bookshelf"), systemImage: shelved ? "books.vertical.fill" : "plus").lineLimit(1)
                 }
                 .controlButton()

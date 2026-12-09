@@ -3,6 +3,8 @@ import ImageIO
 import TVCore
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 extension View {
@@ -703,14 +705,22 @@ enum Brand {
 
 enum Layout {
     #if os(tvOS)
-    static let gutter: CGFloat = 64, posterMin: CGFloat = 240, cardMin: CGFloat = 480, tileMin: CGFloat = 340
+    static let gutter: CGFloat = 64, posterMin: CGFloat = 300, cardMin: CGFloat = 480, tileMin: CGFloat = 420
     static let heroTitle: CGFloat = 68, detailPoster: CGFloat = 300, episodeMin: CGFloat = 200
     #elseif os(macOS)
-    static let gutter: CGFloat = 24, posterMin: CGFloat = 174, cardMin: CGFloat = 280, tileMin: CGFloat = 220
+    static let gutter: CGFloat = 24, posterMin: CGFloat = 210, cardMin: CGFloat = 280, tileMin: CGFloat = 280
     static let heroTitle: CGFloat = 48, detailPoster: CGFloat = 210, episodeMin: CGFloat = 120
     #else
-    static let gutter: CGFloat = 16, posterMin: CGFloat = 104, cardMin: CGFloat = 280, tileMin: CGFloat = 160
-    static let heroTitle: CGFloat = 34, detailPoster: CGFloat = 130, episodeMin: CGFloat = 90
+    /// iPad shares the iPhone app's binary, but its screen has a desktop's room. Keep the phone's compact sizes and use
+    /// the Mac's larger covers and margins on iPad.
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    static var gutter: CGFloat { isPad ? 24 : 16 }
+    static var posterMin: CGFloat { isPad ? 210 : 104 }
+    static var cardMin: CGFloat { isPad ? 300 : 280 }
+    static var tileMin: CGFloat { isPad ? 280 : 160 }
+    static var heroTitle: CGFloat { isPad ? 52 : 34 }
+    static var detailPoster: CGFloat { isPad ? 210 : 130 }
+    static var episodeMin: CGFloat { isPad ? 120 : 90 }
     #endif
     /// Poster grid gaps: three columns on a phone need tighter spacing than a TV wall.
     #if os(tvOS)
@@ -718,7 +728,8 @@ enum Layout {
     #elseif os(macOS)
     static let gridSpacing: CGFloat = 18, gridRowSpacing: CGFloat = 22
     #else
-    static let gridSpacing: CGFloat = 10, gridRowSpacing: CGFloat = 18
+    static var gridSpacing: CGFloat { isPad ? 18 : 10 }
+    static var gridRowSpacing: CGFloat { isPad ? 22 : 18 }
     #endif
     /// Space between a page's sections, between a section header and its content, and between cards.
     /// The TV needs room for the focus lift, so a focused card never touches its neighbours.
@@ -727,7 +738,9 @@ enum Layout {
     #elseif os(macOS)
     static let sectionSpacing: CGFloat = 40, headerSpacing: CGFloat = 14, cardSpacing: CGFloat = 16
     #else
-    static let sectionSpacing: CGFloat = 32, headerSpacing: CGFloat = 12, cardSpacing: CGFloat = 12
+    static var sectionSpacing: CGFloat { isPad ? 40 : 32 }
+    static var headerSpacing: CGFloat { isPad ? 14 : 12 }
+    static var cardSpacing: CGFloat { isPad ? 16 : 12 }
     #endif
     static var cardColumns: [GridItem] {
         [GridItem(.adaptive(minimum: cardMin), spacing: cardSpacing)]

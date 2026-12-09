@@ -81,6 +81,7 @@ struct WatchNowTVSourceRail: View {
     @Environment(Store.self) private var store
     let site: Site
     let config: Subscription
+    let size: WatchNowTVSize
 
     var body: some View {
         let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL)
@@ -88,7 +89,7 @@ struct WatchNowTVSourceRail: View {
         let page = WatchNowHomes.page(site, config: config, home: home)
         Group {
             if let home, home.items.isEmpty, let first = home.categories.first {
-                WatchNowTVCategoryRail(title: site.name, category: first.id, client: client, seeAll: page)
+                WatchNowTVCategoryRail(title: site.name, category: first.id, client: client, seeAll: page, size: size)
             } else if let home, home.items.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     WatchNowTVHeading(title: site.name)
@@ -96,10 +97,10 @@ struct WatchNowTVSourceRail: View {
                         .padding(.horizontal, DiscoverLayout.gutter)
                 }
             } else {
-                WatchNowTVRail(title: site.name, seeAll: home == nil ? nil : WatchNowTVSeeAll(height: WatchNowTVCover.height, route: page)) {
+                WatchNowTVRail(title: site.name, seeAll: home == nil ? nil : WatchNowTVSeeAll(height: size.posterHeight, route: page), size: size) {
                     if let home {
                         ForEach(home.items.prefix(20)) { item in
-                            let cover = WatchNowTVCover(title: item.name, detail: item.remarks, poster: item.poster?.url, headers: item.poster?.headers ?? [:],
+                            let cover = WatchNowTVCover(size: size, title: item.name, detail: item.remarks, poster: item.poster?.url, headers: item.poster?.headers ?? [:],
                                                         landscape: site.landscapeCovers)
                             switch item.destination {
                             case .search(let keyword):
@@ -110,8 +111,8 @@ struct WatchNowTVSourceRail: View {
                         }
                     } else {
                         ForEach(0..<6, id: \.self) { _ in
-                            SkeletonBlock(cornerRadius: 12).frame(width: WatchNowTVCover.width, height: WatchNowTVCover.height)
-                                .frame(height: WatchNowTVCover.height + DiscoverLayout.captionHeight, alignment: .top)
+                            SkeletonBlock(cornerRadius: 12).frame(width: size.posterWidth, height: size.posterHeight)
+                                .frame(height: size.posterHeight + DiscoverLayout.captionHeight, alignment: .top)
                         }
                     }
                 }

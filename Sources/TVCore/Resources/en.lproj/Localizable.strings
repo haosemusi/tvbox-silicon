@@ -2104,6 +2104,8 @@
 "Refresh List" = "Refresh List";
 "Refreshed." = "Refreshed.";
 "Remove from Bookshelf" = "Remove from Bookshelf";
+"Remove from Bookshelf?" = "Remove from Bookshelf?";
+"Removing it from the Bookshelf will also delete its saved reading progress." = "Removing it from the Bookshelf will also delete its saved reading progress.";
 "Remove %lld books" = "Remove %lld books";
 "Remove %lld books from the Bookshelf?" = "Remove %lld books from the Bookshelf?";
 "Search All Sources" = "Search All Sources";
@@ -3713,3 +3715,6 @@
 "Made “%@”" = "Made “%@”";
 "Adding to the playlist…" = "Adding to the playlist…";
 "Added to the playlist" = "Added to the playlist";
+"Sync with iCloud" = "Sync with iCloud";
+"This subscription and any file it uses sync with your other devices." = "This subscription and any file it uses sync with your other devices.";
+"This subscription and any file it uses stay on this device; other devices remove their synced copy." = "This subscription and any file it uses stay on this device; other devices remove their synced copy.";

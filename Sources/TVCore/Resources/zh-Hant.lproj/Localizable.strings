@@ -2101,6 +2101,8 @@
 "Refresh List" = "重新整理列表";
 "Refreshed." = "已重新整理。";
 "Remove from Bookshelf" = "從書架移除";
+"Remove from Bookshelf?" = "要從書架移除這本書嗎？";
+"Removing it from the Bookshelf will also delete its saved reading progress." = "從書架移除後，已儲存的閱讀進度也會一併刪除。";
 "Remove %lld books" = "移除 %lld 本";
 "Remove %lld books from the Bookshelf?" = "要從書架移除 %lld 本？";
 "Search All Sources" = "搜尋全部書源";
@@ -3713,3 +3715,6 @@
 "Made “%@”" = "建立了「%@」";
 "Adding to the playlist…" = "正在加入歌單…";
 "Added to the playlist" = "加入了歌單";
+"Sync with iCloud" = "同步到 iCloud";
+"This subscription and any file it uses sync with your other devices." = "此訂閱及其使用的檔案會同步到你的其他裝置。";
+"This subscription and any file it uses stay on this device; other devices remove their synced copy." = "此訂閱及其使用的檔案只保留在目前裝置，其他裝置會移除同步副本。";

@@ -677,8 +677,11 @@ extension EnvironmentValues {
     @Environment(Store.self) private var store
     @Environment(\.openRoute) private var openRoute
     @Environment(\.sectionsInMore) private var inMore
-    func callAsFunction(_ section: AppSection) {
-        if inMore.contains(section), let openRoute {
+    /// `pushing` opens the section as a page even where it has a tab or sidebar row of its own, so Back returns
+    /// to the page it was opened from. Settings uses it for Sources: selecting the tab left no way back there on
+    /// iPad and the Mac, where Sources is not in More.
+    func callAsFunction(_ section: AppSection, pushing: Bool = false) {
+        if let openRoute, pushing || inMore.contains(section) {
             openRoute(Route { AnyView(SectionPage(section: section).tvDefaultControls()) })
         } else {
             store.section = section

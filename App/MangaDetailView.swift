@@ -177,7 +177,7 @@ struct MangaDetailView: View {
     #elseif os(macOS)
     private let coverWidth: CGFloat = 180
     #else
-    private let coverWidth: CGFloat = 128
+    private var coverWidth: CGFloat { Layout.isPad ? 180 : 128 }
     #endif
 
     private var cover: some View {

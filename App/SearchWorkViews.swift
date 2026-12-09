@@ -103,6 +103,8 @@ struct SearchWorkSourcesView: View {
     private var posterWidth: CGFloat {
         #if os(tvOS)
         150
+        #elseif os(iOS)
+        Layout.isPad ? 150 : 96
         #else
         96
         #endif

@@ -55,6 +55,24 @@ struct DiscoverPersonView: View {
     /// The biography and timeline in a centred column on the Mac; full-width rows were mostly empty.
     private static let column: CGFloat = 680
     #endif
+    private var portraitWidth: CGFloat {
+        #if os(iOS)
+        Layout.isPad ? 150 : 90
+        #elseif os(macOS)
+        150
+        #else
+        90
+        #endif
+    }
+    private var timelinePosterWidth: CGFloat {
+        #if os(iOS)
+        Layout.isPad ? 100 : 70
+        #elseif os(macOS)
+        100
+        #else
+        70
+        #endif
+    }
     @ViewBuilder private var page: some View {
         #if os(tvOS)
         tvPage
@@ -124,7 +142,7 @@ struct DiscoverPersonView: View {
         VStack(spacing: 0) {
             Color.clear.frame(height: min(width * 0.88, 430))
             PosterImage(url: person?.profile ?? profile, symbol: "person.fill")
-                .frame(width: 90, height: 135).clipShape(RoundedRectangle(cornerRadius: 14))
+                .frame(width: portraitWidth, height: portraitWidth * 1.5).clipShape(RoundedRectangle(cornerRadius: 14))
             Text(person?.name ?? name).font(.system(size: 22, weight: .medium)).padding(.top, 11)
             if let person { Text(L10n.text("%lld works", person.works.count)).font(.system(size: 14)).opacity(0.85).padding(.top, 7) }
             if let biography = person?.biography, !biography.isEmpty {
@@ -162,7 +180,9 @@ struct DiscoverPersonView: View {
                 if marker { Circle().fill(.white).frame(width: 8, height: 8).padding(.top, 8) }
             }.frame(width: 12)
             HStack(alignment: .top, spacing: 10) {
-                PosterImage(url: work.item.poster).frame(width: 70, height: 105).clipShape(RoundedRectangle(cornerRadius: 7))
+                PosterImage(url: work.item.poster)
+                    .frame(width: timelinePosterWidth, height: timelinePosterWidth * 1.5)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(work.item.name).font(.system(size: 15, weight: .medium)).lineLimit(2)
                     Text([L10n.text(work.item.mediaType == .tv ? "Series" : "Movies"), work.item.genreNames].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -170,7 +190,7 @@ struct DiscoverPersonView: View {
                     Text(work.roles.joined(separator: " · ")).font(.system(size: 11)).lineLimit(2).opacity(0.85)
                     Spacer(minLength: 0)
                     CatalogRatings(item: work.item, size: 12)
-                }.frame(maxWidth: .infinity, alignment: .leading).frame(height: 105, alignment: .top)
+                }.frame(maxWidth: .infinity, alignment: .leading).frame(height: timelinePosterWidth * 1.5, alignment: .top)
             }.padding(10).background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 15))
                 .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.09), lineWidth: 0.5) }
                 .padding(.leading, 8).padding(.bottom, 10)
@@ -230,7 +250,8 @@ extension DiscoverPersonView {
                 .padding(.horizontal, Self.tvMargin).padding(.top, 40).focusSection()
                 if loading { ProgressView().frame(maxWidth: .infinity).padding(60) }
                 emptyState
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(250), spacing: 50, alignment: .top), count: 6), alignment: .leading, spacing: 60) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing,
+                                                             alignment: .top), count: 6), alignment: .leading, spacing: 60) {
                     ForEach(works, id: \.id) { work in
                         RouteLink { DiscoverDetailView(item: work.item) } label: { tvWork(work) }
                             .cardButton()
@@ -286,7 +307,7 @@ extension DiscoverPersonView {
     private func tvWork(_ work: TMDBCatalog.PersonWork) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             // Unclipped: the button's border shape rounds it, and a clip would cut off the focus rim.
-            PosterImage(url: work.item.poster).frame(width: 250, height: 375)
+            PosterImage(url: work.item.poster).frame(width: DiscoverLayout.posterWidth, height: DiscoverLayout.posterWidth * 1.5)
                 .padding(.bottom, 16)
             VStack(alignment: .leading, spacing: 5) {
                 Text(work.item.name).font(.system(size: 26, weight: .medium)).lineLimit(1)
@@ -297,7 +318,7 @@ extension DiscoverPersonView {
                 }
                 CatalogRatings(item: work.item, size: 22)
             }.cardCaption()
-        }.frame(width: 250, alignment: .leading)
+        }.frame(width: DiscoverLayout.posterWidth, alignment: .leading)
     }
 }
 #endif

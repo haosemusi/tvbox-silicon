@@ -2,16 +2,65 @@ import SwiftUI
 import TVCore
 
 #if os(tvOS)
+/// How large Watch Now draws the covers in its rows. Medium follows the TV's shared poster width.
+enum WatchNowTVSize: String, CaseIterable, Identifiable {
+    case small, medium, large
+    static let key = "tv.watchNowPosterSize"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .small: L10n.text("Small")
+        case .medium: L10n.text("Medium")
+        case .large: L10n.text("Large")
+        }
+    }
+    var posterWidth: CGFloat {
+        switch self {
+        case .small: 220
+        case .medium: DiscoverLayout.posterWidth
+        case .large: 320
+        }
+    }
+    var posterHeight: CGFloat { posterWidth * 1.5 }
+    var landscapeWidth: CGFloat {
+        switch self {
+        case .small: 360
+        case .medium: DiscoverLayout.landscapeWidth
+        case .large: 540
+        }
+    }
+    var landscapeHeight: CGFloat { landscapeWidth * 9 / 16 }
+    var rowSpacing: CGFloat {
+        switch self {
+        case .small: 32
+        case .medium: DiscoverLayout.spacing
+        case .large: 46
+        }
+    }
+    /// The recommendation grid's minimum card width. Medium follows `Layout.posterMin`.
+    var recommendationMin: CGFloat {
+        switch self {
+        case .small: 230
+        case .medium: Layout.posterMin
+        case .large: 360
+        }
+    }
+}
+
 /// Watch Now on Apple TV.
 struct WatchNowTVPage: View {
     @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
+    @StoredSetting(WatchNowTVSize.key) private var posterSize = WatchNowTVSize.medium
 
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 30) { rows }
+                LazyVStack(alignment: .leading, spacing: 30) {
+                    WatchNowTVSizeControl(size: $posterSize)
+                    rows
+                }
                     // The first row starts below the sidebar's Watch Now pill.
                     .padding(.top, 150)
                     .padding(.bottom, 60)
@@ -34,14 +83,35 @@ struct WatchNowTVPage: View {
         ForEach(store.watchNowRows(config, shown: sections)) { row in
             switch row {
             case .section:
-                RecommendationsView(config: config, showsRecommendations: true)
+                RecommendationsView(config: config, showsRecommendations: true, posterMin: posterSize.recommendationMin)
                     .pageContainer().id("recommendations")
             case .source(let site):
-                WatchNowTVSourceRail(site: site, config: config)
+                WatchNowTVSourceRail(site: site, config: config, size: posterSize)
             }
         }
         WatchNowEditButton().focusSection()
             .pageContainer()
+    }
+}
+
+/// The three cover sizes, as the chips Discover uses for its filters: the choice applies as soon as it is made.
+private struct WatchNowTVSizeControl: View {
+    @Binding var size: WatchNowTVSize
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(L10n.text("Poster Size"))
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+            ForEach(WatchNowTVSize.allCases) { option in
+                Button { size = option } label: { Text(option.title) }
+                    .glassPill(selected: size == option)
+                    .accessibilityAddTraits(size == option ? .isSelected : [])
+                    .accessibilityIdentifier("home.posterSize.\(option.rawValue)")
+            }
+        }
+        .padding(.horizontal, DiscoverLayout.gutter)
+        .focusSection()
     }
 }
 
@@ -63,11 +133,12 @@ struct WatchNowTVRail<Content: View>: View {
     let title: String
     var seeAll: WatchNowTVSeeAll? = nil
     var gutter = DiscoverLayout.gutter
+    var size = WatchNowTVSize.medium
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             WatchNowTVHeading(title: title, gutter: gutter)
-            WatchNowTVRow(seeAll: seeAll, gutter: gutter, content: content)
+            WatchNowTVRow(seeAll: seeAll, gutter: gutter, spacing: size.rowSpacing, content: content)
         }
     }
 }
@@ -77,17 +148,18 @@ struct WatchNowTVRail<Content: View>: View {
 struct WatchNowTVRow<Content: View>: View {
     var seeAll: WatchNowTVSeeAll? = nil
     var gutter = DiscoverLayout.gutter
+    var spacing = DiscoverLayout.spacing
     @ViewBuilder let content: () -> Content
     @FocusState private var seeAllFocused: Bool
     @State private var revealed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: DiscoverLayout.spacing) {
+            LazyHStack(alignment: .top, spacing: spacing) {
                 if let seeAll { seeAll.revealing(revealed).focused($seeAllFocused) }
                 content()
             }
-            .padding(.leading, seeAll != nil && !revealed ? gutter - DiscoverLayout.spacing - 1 : gutter)
+            .padding(.leading, seeAll != nil && !revealed ? gutter - spacing - 1 : gutter)
             .padding(.trailing, gutter).padding(.vertical, 24)
         }
         .scrollClipDisabled().scrollIndicators(.hidden)
@@ -105,6 +177,7 @@ struct WatchNowTVCover: View {
     static let height = DiscoverLayout.posterWidth * 1.5
     static let landscapeWidth = DiscoverLayout.landscapeWidth
     static let landscapeHeight = DiscoverLayout.landscapeWidth * 9 / 16
+    var size = WatchNowTVSize.medium
     let title: String
     let detail: String
     let poster: URL?
@@ -116,8 +189,8 @@ struct WatchNowTVCover: View {
     var square = false
     /// Shown until the cover loads, and when there is none.
     var symbol = "film"
-    private var width: CGFloat { landscape ? Self.landscapeWidth : Self.width }
-    private var height: CGFloat { landscape ? Self.landscapeHeight : square ? Self.width : Self.height }
+    private var width: CGFloat { landscape ? size.landscapeWidth : size.posterWidth }
+    private var height: CGFloat { landscape ? size.landscapeHeight : square ? size.posterWidth : size.posterHeight }
     var body: some View {
         VStack(spacing: 5) {
             PosterImage(url: poster, headers: headers, symbol: symbol).frame(width: width, height: height)
@@ -196,6 +269,7 @@ struct WatchNowTVCategoryRail: View {
     let category: String
     let client: CatalogClient
     let seeAll: Route
+    let size: WatchNowTVSize
     private var isIndex: Bool { (client.site.raw["indexs"]?.int ?? 0) == 1 }
     private var key: String { WatchNowRows.key(category: category, client: client) }
 
@@ -206,10 +280,10 @@ struct WatchNowTVCategoryRail: View {
                 // An empty or failing category leaves no row behind.
                 Color.clear.frame(height: 0)
             } else {
-                WatchNowTVRail(title: title, seeAll: row == nil ? nil : WatchNowTVSeeAll(height: WatchNowTVCover.height, route: seeAll)) {
+                WatchNowTVRail(title: title, seeAll: row == nil ? nil : WatchNowTVSeeAll(height: size.posterHeight, route: seeAll), size: size) {
                     if let row {
                         ForEach(row.videos.prefix(20)) { video in
-                            let cover = WatchNowTVCover(title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders)
+                            let cover = WatchNowTVCover(size: size, title: video.name, detail: video.remarks, poster: video.poster, headers: video.posterHeaders)
                             if isIndex && video.namesTitle {
                                 Button { store.searchVideos(video.name) } label: { cover }.cardButton()
                             } else {
@@ -219,8 +293,8 @@ struct WatchNowTVCategoryRail: View {
                     } else {
                         // As tall as the covers and captions that replace them, so nothing below moves when they come.
                         ForEach(0..<6, id: \.self) { _ in
-                            SkeletonBlock(cornerRadius: 12).frame(width: WatchNowTVCover.width, height: WatchNowTVCover.height)
-                                .frame(height: WatchNowTVCover.height + DiscoverLayout.captionHeight, alignment: .top)
+                            SkeletonBlock(cornerRadius: 12).frame(width: size.posterWidth, height: size.posterHeight)
+                                .frame(height: size.posterHeight + DiscoverLayout.captionHeight, alignment: .top)
                         }
                     }
                 }

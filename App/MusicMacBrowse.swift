@@ -68,9 +68,12 @@ enum MusicBrowseMetrics {
     static let inset = Layout.gutter + 40
     static let songArt: CGFloat = 72, songColumn: CGFloat = 560, songRows = 3
     #elseif os(iOS)
-    static let cover: CGFloat = 148, tileSpacing: CGFloat = 14, sectionSpacing: CGFloat = 28, headerSpacing: CGFloat = 8
+    static var cover: CGFloat { Layout.isPad ? 210 : 148 }
+    static var tileSpacing: CGFloat { Layout.isPad ? 22 : 14 }
+    static var sectionSpacing: CGFloat { Layout.isPad ? 34 : 28 }
+    static var headerSpacing: CGFloat { Layout.isPad ? 10 : 8 }
     #else
-    static let cover: CGFloat = 164, tileSpacing: CGFloat = 18, sectionSpacing: CGFloat = 34, headerSpacing: CGFloat = 10
+    static let cover: CGFloat = 210, tileSpacing: CGFloat = 22, sectionSpacing: CGFloat = 34, headerSpacing: CGFloat = 10
     static let songArt: CGFloat = 40, songRows = 3
     #endif
 }
@@ -134,7 +137,7 @@ struct MusicCollectionTile: View {
     #if os(iOS)
     private static let titleFont = Font.subheadline.weight(.medium), subtitleFont = Font.caption
     #elseif os(macOS)
-    private static let titleFont = Font.system(size: 12, weight: .medium), subtitleFont = Font.system(size: 11)
+    private static let titleFont = Font.system(size: 14, weight: .medium), subtitleFont = Font.system(size: 12)
     #endif
 }
 

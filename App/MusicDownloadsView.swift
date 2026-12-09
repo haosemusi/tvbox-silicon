@@ -134,11 +134,12 @@ struct MusicDownloadsView: View {
 
     static var title: String { L10n.text("Cached Songs") }
     #if os(macOS)
-    static let tile: CGFloat = 150, tileSpacing: CGFloat = 16
+    static let tile: CGFloat = 190, tileSpacing: CGFloat = 18
     #elseif os(tvOS)
     static let tile = MusicBrowseMetrics.cover, tileSpacing = MusicBrowseMetrics.tileSpacing
     #else
-    static let tile: CGFloat = 132, tileSpacing: CGFloat = 16
+    static var tile: CGFloat { Layout.isPad ? 190 : 132 }
+    static var tileSpacing: CGFloat { Layout.isPad ? 18 : 16 }
     #endif
 
     /// Albums or playlists downloaded from their pages, as covers in a row; each opens its saved songs.

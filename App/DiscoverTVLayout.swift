@@ -6,26 +6,39 @@ enum DiscoverLayout {
     #if os(tvOS)
     static let gutter: CGFloat = 50
     static let spacing: CGFloat = 40
-    static let posterWidth: CGFloat = 220
-    static let landscapeWidth: CGFloat = 360
-    static let personWidth: CGFloat = 160
+    static let posterWidth: CGFloat = 260
+    static let landscapeWidth: CGFloat = 440
+    static let personWidth: CGFloat = 190
     static let heading: CGFloat = 28
     static let headingHeight: CGFloat = 44
     static let caption: CGFloat = 28
     static let secondary: CGFloat = 24
     static let captionHeight: CGFloat = 70
     static func heroHeight(_ width: CGFloat) -> CGFloat { width * 0.46875 }
-    #else
+    #elseif os(macOS)
     static let gutter: CGFloat = 17
     static let spacing: CGFloat = 13
-    static let posterWidth: CGFloat = 116
-    static let landscapeWidth: CGFloat = 177
-    static let personWidth: CGFloat = 83
+    static let posterWidth: CGFloat = 150
+    static let landscapeWidth: CGFloat = 225
+    static let personWidth: CGFloat = 108
     static let heading: CGFloat = 16
     static let headingHeight: CGFloat = 32
-    static let caption: CGFloat = 13
-    static let secondary: CGFloat = 11
-    static let captionHeight: CGFloat = 46
+    static let caption: CGFloat = 14
+    static let secondary: CGFloat = 12
+    static let captionHeight: CGFloat = 50
+    static func heroHeight(_ width: CGFloat) -> CGFloat { width < 600 ? width * 1.5 : min(720, width * 0.65) }
+    #else
+    /// iPhone keeps Discover's compact phone cards. iPad has room for the Mac's covers and two-line captions.
+    static var gutter: CGFloat { Layout.isPad ? 24 : 17 }
+    static var spacing: CGFloat { Layout.isPad ? 16 : 13 }
+    static var posterWidth: CGFloat { Layout.isPad ? 150 : 116 }
+    static var landscapeWidth: CGFloat { Layout.isPad ? 225 : 177 }
+    static var personWidth: CGFloat { Layout.isPad ? 108 : 83 }
+    static var heading: CGFloat { Layout.isPad ? 18 : 16 }
+    static var headingHeight: CGFloat { Layout.isPad ? 36 : 32 }
+    static var caption: CGFloat { Layout.isPad ? 14 : 13 }
+    static var secondary: CGFloat { Layout.isPad ? 12 : 11 }
+    static var captionHeight: CGFloat { Layout.isPad ? 50 : 46 }
     static func heroHeight(_ width: CGFloat) -> CGFloat { width < 600 ? width * 1.5 : min(720, width * 0.65) }
     #endif
 }

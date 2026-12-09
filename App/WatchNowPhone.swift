@@ -100,7 +100,29 @@ struct WatchNowPhoneRow<Content: View>: View {
 
 /// A title as Discover shows one on iPhone: the cover over two lines of caption.
 struct WatchNowPhoneCover: View {
-    static let width = DiscoverLayout.posterWidth
+    /// The Mac's rows are browsed at a desk, where a phone-sized cover reads as a thumbnail. iPhone and iPad keep
+    /// Discover's own size.
+    static var width: CGFloat {
+        #if os(macOS)
+        150
+        #else
+        DiscoverLayout.posterWidth
+        #endif
+    }
+    static var landscapeWidth: CGFloat {
+        #if os(macOS)
+        225
+        #else
+        DiscoverLayout.landscapeWidth
+        #endif
+    }
+    static var captionHeight: CGFloat {
+        #if os(macOS)
+        50
+        #else
+        DiscoverLayout.captionHeight
+        #endif
+    }
     let title: String
     let detail: String
     let poster: URL?
@@ -115,7 +137,7 @@ struct WatchNowPhoneCover: View {
                 .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.1), lineWidth: 0.5) }
             WatchNowPhoneCaption(title: title, detail: detail)
         }
-        .frame(width: landscape ? DiscoverLayout.landscapeWidth : Self.width)
+        .frame(width: landscape ? Self.landscapeWidth : Self.width)
         .accessibilityElement(children: .combine)
     }
 }
@@ -123,13 +145,27 @@ struct WatchNowPhoneCover: View {
 private struct WatchNowPhoneCaption: View {
     let title: String
     let detail: String
+    private var titleSize: CGFloat {
+        #if os(macOS)
+        14
+        #else
+        DiscoverLayout.caption
+        #endif
+    }
+    private var detailSize: CGFloat {
+        #if os(macOS)
+        12
+        #else
+        DiscoverLayout.secondary
+        #endif
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(title).font(.system(size: DiscoverLayout.caption)).lineLimit(1)
-            Text(detail.isEmpty ? " " : detail).font(.system(size: DiscoverLayout.secondary, design: .rounded))
+            Text(title).font(.system(size: titleSize)).lineLimit(1)
+            Text(detail.isEmpty ? " " : detail).font(.system(size: detailSize, design: .rounded))
                 .foregroundStyle(.primary.opacity(0.56)).lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).frame(height: DiscoverLayout.captionHeight)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: WatchNowPhoneCover.captionHeight)
     }
 }
 
@@ -140,7 +176,7 @@ struct WatchNowPhoneSkeletonRow: View {
             ForEach(0..<4, id: \.self) { _ in
                 SkeletonBlock(cornerRadius: 12)
                     .frame(width: WatchNowPhoneCover.width, height: WatchNowPhoneCover.width * 1.5)
-                    .frame(height: WatchNowPhoneCover.width * 1.5 + DiscoverLayout.captionHeight, alignment: .top)
+                    .frame(height: WatchNowPhoneCover.width * 1.5 + WatchNowPhoneCover.captionHeight, alignment: .top)
             }
         }
         .padding(.horizontal, DiscoverLayout.gutter)

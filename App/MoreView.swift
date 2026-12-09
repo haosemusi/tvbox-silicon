@@ -472,7 +472,9 @@ private struct TabBarEditor: View {
 
     var body: some View {
         Group {
-            if sidebar {
+            if ProcessInfo.processInfo.isiOSAppOnMac {
+                TabBarPointerEditor(tabs: $tabs, slots: slots, sidebar: sidebar, footerText: footerText)
+            } else if sidebar {
                 List {
                     Section {
                         ForEach(tabs.bar + tabs.more) { section in
@@ -534,6 +536,148 @@ private struct TabBarEditor: View {
         var order = tabs.bar + tabs.more
         order.move(fromOffsets: source, toOffset: destination)
         withAnimation(.smooth) { tabs = PhoneTabs(order: order) }
+    }
+}
+
+/// Reordering for the iOS app running on a Mac. System edit-mode drag is touch-first in that environment: a mouse
+/// press can select the row without beginning a move, and a navigation away mid-drag can leave its preview floating
+/// over the previous page. This list draws no drag session of its own, so moving a row by pointer is immediate and
+/// leaving the page cannot leave a preview behind.
+private struct TabBarPointerEditor: View {
+    @Binding var tabs: PhoneTabs
+    let slots: Int
+    let sidebar: Bool
+    let footerText: String
+    @State private var dragging: AppSection?
+    @State private var translation: CGFloat = 0
+
+    private let rowHeight: CGFloat = 54
+    private let rowSpacing: CGFloat = 8
+    private var order: [AppSection] { tabs.bar + tabs.more }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                heading(L10n.text("Tab Bar"), symbol: "dock.rectangle")
+                    .padding(.bottom, 8)
+                ForEach(Array(order.enumerated()), id: \.element) { index, section in
+                    if !sidebar, index == tabs.bar.count {
+                        heading(L10n.text("In More"), symbol: AppSection.more.icon)
+                            .padding(.top, 16).padding(.bottom, 8)
+                    }
+                    row(section, at: index)
+                }
+                Text(footerText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+            }
+            .padding(.horizontal, 16).padding(.top, 12)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+            .coordinateSpace(name: "tabBarPointerEditor")
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func heading(_ title: String, symbol: String) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+    }
+
+    private func row(_ section: AppSection, at index: Int) -> some View {
+        let active = dragging == section
+        return HStack(spacing: 12) {
+            SectionGlyph(section: section, size: 30)
+            Text(section.title).font(.body.weight(.medium)).lineLimit(1)
+            Spacer(minLength: 0)
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: rowHeight)
+        .contentShape(.rect(cornerRadius: 16, style: .continuous))
+        .background(Surface().clipShape(.rect(cornerRadius: 16, style: .continuous)))
+        .shadow(color: .black.opacity(active ? 0.24 : 0), radius: 14, y: 7)
+        .scaleEffect(active ? 1.01 : 1)
+        .offset(y: active ? translation : 0)
+        .zIndex(active ? 1 : 0)
+        .highPriorityGesture(drag(section))
+        .padding(.bottom, rowSpacing)
+        .contextMenu {
+            Button(L10n.text("Move Up")) {
+                withAnimation(.snappy(duration: 0.18)) { move(section, to: index - 1) }
+            }
+            .disabled(index == 0)
+            Button(L10n.text("Move Down")) {
+                withAnimation(.snappy(duration: 0.18)) { move(section, to: index + 1) }
+            }
+            .disabled(index == order.count - 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(Text(verbatim: "\(index + 1)/\(order.count)"))
+        .accessibilityAdjustableAction { direction in
+            withAnimation(.snappy(duration: 0.18)) {
+                switch direction {
+                case .increment: move(section, to: index + 1)
+                case .decrement: move(section, to: index - 1)
+                @unknown default: break
+                }
+            }
+        }
+    }
+
+    private func drag(_ section: AppSection) -> some Gesture {
+        DragGesture(minimumDistance: 2, coordinateSpace: .named("tabBarPointerEditor"))
+            .onChanged { value in
+                if dragging == nil { dragging = section }
+                guard dragging == section else { return }
+                translation = value.translation.height
+            }
+            .onEnded { value in
+                guard dragging == section, let index = order.firstIndex(of: section) else { return }
+                let step = rowHeight + rowSpacing
+                let destination = index + Int((value.translation.height / step).rounded())
+                withAnimation(.snappy(duration: 0.18)) {
+                    move(section, to: destination)
+                    translation = 0
+                    dragging = nil
+                }
+            }
+    }
+
+    private func move(_ section: AppSection, to destination: Int) {
+        var order = order
+        guard let source = order.firstIndex(of: section) else { return }
+        let destination = min(max(destination, 0), order.count - 1)
+        guard source != destination else { return }
+        let moved = order.remove(at: source)
+        order.insert(moved, at: destination)
+
+        if sidebar {
+            tabs = PhoneTabs(order: order)
+            return
+        }
+
+        var places = tabs.bar.count
+        if source < places, destination >= places { places -= 1 }
+        if source >= places, destination < places { places += 1 }
+        places = min(max(places, 1), slots)
+        let proposedBar = Array(order.prefix(places))
+        let proposedMore = Array(order.dropFirst(places))
+        let (bar, more) = TabBarReorder.reconcile(
+            previousBar: tabs.bar,
+            previousMore: tabs.more,
+            proposedBar: proposedBar,
+            proposedMore: proposedMore,
+            slots: slots
+        )
+        tabs = PhoneTabs(bar: bar, more: more)
     }
 }
 

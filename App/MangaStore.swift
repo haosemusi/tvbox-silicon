@@ -434,14 +434,18 @@ struct MangaComicLink: View {
 
 enum MangaLayout {
     #if os(tvOS)
-    static let cardWidth: CGFloat = 220
-    static let columns = [GridItem(.adaptive(minimum: 220, maximum: 260), spacing: 40, alignment: .top)]
+    static let cardWidth: CGFloat = 280
+    static let columns = [GridItem(.adaptive(minimum: 260, maximum: 300), spacing: 40, alignment: .top)]
     #elseif os(macOS)
-    static let cardWidth: CGFloat = 150
-    static let columns = [GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 18, alignment: .top)]
+    static let cardWidth: CGFloat = 190
+    static let columns = [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 18, alignment: .top)]
     #else
-    static let cardWidth: CGFloat = 112
-    static let columns = [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 12, alignment: .top)]
+    static var cardWidth: CGFloat { Layout.isPad ? 190 : 112 }
+    static var columns: [GridItem] {
+        Layout.isPad
+            ? [GridItem(.adaptive(minimum: 170, maximum: 220), spacing: 18, alignment: .top)]
+            : [GridItem(.adaptive(minimum: 104, maximum: 150), spacing: 12, alignment: .top)]
+    }
     #endif
 }
 

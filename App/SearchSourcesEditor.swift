@@ -305,15 +305,19 @@ struct SearchSourcesEditor: View {
             }
             .padding(.horizontal, 4)
             if !folded {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(group.sites.enumerated()), id: \.element.id) { index, site in
-                        if index > 0 { Divider().padding(.leading, 52) }
-                        sourceRow(site)
-                    }
+                LazyVGrid(columns: sourceColumns, alignment: .leading, spacing: 4) {
+                    ForEach(group.sites) { site in sourceRow(site) }
                 }
+                .padding(4)
                 .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.05)))
             }
         }
+    }
+
+    /// Two sources to a row, so a subscription's long list takes half the height it did in one column.
+    private var sourceColumns: [GridItem] {
+        [GridItem(.flexible(minimum: 0), spacing: 4, alignment: .topLeading),
+         GridItem(.flexible(minimum: 0), spacing: 4, alignment: .topLeading)]
     }
 
     private func sourceRow(_ site: Site) -> some View {
@@ -321,25 +325,25 @@ struct SearchSourcesEditor: View {
         let label = SourceLabel(site.name)
         let health = store.health(of: site)
         return Button { set([site], !searched) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 SourceIcon(site: site, label: label, size: 28).opacity(searched ? 1 : 0.4)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(label.parts[0]).font(.callout.weight(.medium)).lineLimit(1)
-                            .foregroundStyle(searched ? Color.primary : Color.secondary)
+                    HStack(spacing: 4) {
+                        scrollingText(label.parts[0], font: .callout.weight(.medium),
+                                      color: searched ? .primary : .secondary)
                         // Only trouble is worth a dot here: a list of green ones is noise.
                         if health == .unstable || health == .failing { SourceHealthDot(status: health) }
                     }
                     if label.parts.count > 1 {
-                        Text(label.parts.dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        scrollingText(label.parts.dropFirst().joined(separator: " · "), font: .caption, color: .secondary)
                     }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 Image(systemName: searched ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
                     .foregroundStyle(searched ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .contentShape(.rect)
         }
@@ -348,6 +352,18 @@ struct SearchSourcesEditor: View {
         .accessibilityValue(searched ? "" : L10n.text("Not Searched"))
         .accessibilityAddTraits(searched ? [.isSelected, .isButton] : .isButton)
         .accessibilityIdentifier("search.sources.row." + site.key)
+    }
+
+    /// One line of a source's name. A name too wide for its column scrolls sideways, rather than being cut short.
+    @ViewBuilder private func scrollingText(_ text: String, font: Font, color: Color) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Text(text).font(font).foregroundStyle(color).lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(text).font(font).foregroundStyle(color)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
     }
     #endif
 }

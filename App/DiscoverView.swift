@@ -1466,7 +1466,7 @@ private struct DiscoverTVMoreStyle: ButtonStyle {
 }
 
 /// A list of titles on the TV, as Rex's View All: the name centred at the top, optional filter chips, then six
-/// 224×336 covers a row, centred, each over centred captions that move down as the cover lifts.
+/// covers a row, centred, each over centred captions that move down as the cover lifts.
 struct DiscoverTVGrid<Chips: View, Footer: View>: View {
     let title: String
     let items: [TMDBCatalog.Item]
@@ -1476,7 +1476,7 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
     let reachedEnd: () async -> Void
     @ViewBuilder let chips: () -> Chips
     @ViewBuilder let footer: () -> Footer
-    private static var width: CGFloat { 6 * 224 + 5 * 51 }
+    private static var width: CGFloat { 6 * DiscoverLayout.posterWidth + 5 * DiscoverLayout.spacing }
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
@@ -1484,7 +1484,8 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
                     .frame(maxWidth: .infinity).padding(.top, 60)
                 HStack(spacing: 20) { chips() }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 56).focusSection()
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(224), spacing: 51, alignment: .top), count: 6), spacing: 66) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing,
+                                                           alignment: .top), count: 6), spacing: 66) {
                     ForEach(items, id: \.key) { item in
                         RouteLink { DiscoverDetailView(item: item) } label: { tile(item) }
                             .cardButton()
@@ -1505,7 +1506,7 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
     private func tile(_ item: TMDBCatalog.Item) -> some View {
         let caption = item.date ?? item.year.map(String.init) ?? " "
         return VStack(spacing: 5) {
-            PosterImage(url: item.poster).frame(width: 224, height: 336)
+            PosterImage(url: item.poster).frame(width: DiscoverLayout.posterWidth, height: DiscoverLayout.posterWidth * 1.5)
             VStack(spacing: 0) {
                 Text(item.name).font(.system(size: 29))
                 Text(caption).font(.system(size: 23, weight: .medium)).foregroundStyle(.white.opacity(0.5))
@@ -1513,7 +1514,7 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
                     CatalogRatings(item: item, size: 21, compact: true).frame(height: 28)
                 }
             }.lineLimit(1).cardCaption()
-        }.frame(width: 224)
+        }.frame(width: DiscoverLayout.posterWidth)
     }
 }
 
@@ -1895,7 +1896,8 @@ private struct DiscoverTVShelf: View {
             } else {
                 openRoute?(Route { AnyView(DiscoverListView(feed: feed, initial: initial)) })
             }
-        }.frame(height: (landscape ? DiscoverLayout.landscapeWidth * 9 / 16 : 330) + DiscoverLayout.captionHeight + 48)
+        }.frame(height: (landscape ? DiscoverLayout.landscapeWidth * 9 / 16 : DiscoverLayout.posterWidth * 1.5)
+                + DiscoverLayout.captionHeight + 48)
     }
 }
 #endif
@@ -2046,7 +2048,8 @@ private struct DoubanListView: View {
             #if os(tvOS)
             Text(feed.title).font(.system(size: 52, weight: .semibold)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
                 .frame(maxWidth: .infinity).padding(.top, 60)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: 55, alignment: .top), count: 6), spacing: 66) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing,
+                                                       alignment: .top), count: 6), spacing: 66) {
                 cells
             }.padding(.top, 54)
             #else

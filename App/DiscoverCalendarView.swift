@@ -51,7 +51,7 @@ struct DiscoverCalendarView: View {
     }
 
     #if os(tvOS)
-    private static var width: CGFloat { 6 * 224 + 5 * 51 }
+    private static var width: CGFloat { 6 * DiscoverLayout.posterWidth + 5 * DiscoverLayout.spacing }
     private var content: some View {
         GeometryReader { proxy in
         ScrollView {
@@ -69,10 +69,12 @@ struct DiscoverCalendarView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 56).focusSection()
                 if let day, !day.items.isEmpty {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(224), spacing: 51, alignment: .top), count: 6), spacing: 66) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing,
+                                                               alignment: .top), count: 6), spacing: 66) {
                         ForEach(day.items) { item in
                             DiscoverAiringLink(item: item) {
-                                DiscoverAiringTile(item: item, next: item.id == next, width: 224, source: week?.source)
+                                DiscoverAiringTile(item: item, next: item.id == next, width: DiscoverLayout.posterWidth,
+                                                   source: week?.source)
                             }
                                 .accessibilityIdentifier("calendar.item.\(item.id)")
                         }

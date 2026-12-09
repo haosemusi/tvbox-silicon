@@ -813,8 +813,10 @@ struct DiscoverFollowingView: View {
     init(initial: [Int: AirSchedule] = [:]) { _schedules = State(initialValue: initial) }
 
     #if os(tvOS)
-    private static let tile: CGFloat = 224
-    private static var columns: [GridItem] { Array(repeating: GridItem(.fixed(224), spacing: 51, alignment: .top), count: 6) }
+    private static let tile = DiscoverLayout.posterWidth
+    private static var columns: [GridItem] {
+        Array(repeating: GridItem(.fixed(tile), spacing: DiscoverLayout.spacing, alignment: .top), count: 6)
+    }
     #else
     private static let tile: CGFloat = DiscoverLayout.posterWidth
     private static var columns: [GridItem] { [GridItem(.adaptive(minimum: DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing, alignment: .top)] }
@@ -850,7 +852,7 @@ struct DiscoverFollowingView: View {
                 if loading, agenda.isEmpty, !shows.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
             }
             #if os(tvOS)
-            .frame(width: 6 * 224 + 5 * 51).frame(maxWidth: .infinity).padding(.bottom, 80)
+            .frame(width: 6 * Self.tile + 5 * DiscoverLayout.spacing).frame(maxWidth: .infinity).padding(.bottom, 80)
             #else
             .padding(.vertical, DiscoverLayout.gutter)
             #endif

@@ -477,6 +477,8 @@ private struct LiveBannerCard: View {
         760
         #elseif os(macOS)
         440
+        #elseif os(iOS)
+        Layout.isPad ? 440 : 300
         #else
         300
         #endif
@@ -774,12 +776,39 @@ struct LivePlatformCard: View {
     private let titleFont = Font.system(size: 30, weight: .bold), detailFont = Font.system(size: 22, weight: .medium)
     #else
     private let focused = false
-    private let mark: CGFloat = 28, padding: CGFloat = 10, radius: CGFloat = 16
-    private let titleFont = Font.subheadline.weight(.semibold), detailFont = Font.caption2
+    private var mark: CGFloat {
+        #if os(iOS)
+        Layout.isPad ? 40 : 28
+        #else
+        28
+        #endif
+    }
+    private var padding: CGFloat {
+        #if os(iOS)
+        Layout.isPad ? 16 : 10
+        #else
+        10
+        #endif
+    }
+    private let radius: CGFloat = 16
+    private var titleFont: Font {
+        #if os(iOS)
+        Layout.isPad ? .headline.weight(.semibold) : .subheadline.weight(.semibold)
+        #else
+        .subheadline.weight(.semibold)
+        #endif
+    }
+    private var detailFont: Font {
+        #if os(iOS)
+        Layout.isPad ? .caption : .caption2
+        #else
+        .caption2
+        #endif
+    }
     #endif
     private var room: LiveRoom? { LivePreviews.shared.rooms[platform] }
     #if os(iOS)
-    private static let compact = true
+    private static var compact: Bool { !Layout.isPad }
     #else
     private static let compact = false
     #endif

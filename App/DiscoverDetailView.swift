@@ -572,12 +572,13 @@ struct DiscoverDetailView: View {
 
     private func personCard(_ person: TMDBMatch.Person) -> some View {
         VStack(spacing: 7) {
-            PosterImage(url: person.profile, symbol: "person.fill").frame(width: 83, height: 83).clipShape(Circle())
+            PosterImage(url: person.profile, symbol: "person.fill")
+                .frame(width: DiscoverLayout.personWidth, height: DiscoverLayout.personWidth).clipShape(Circle())
             VStack(spacing: 2) {
                 Text(person.name).font(.system(size: 13)).lineLimit(1)
                 if let role = person.role { Text(role).font(.system(size: 11)).lineLimit(1).opacity(0.55) }
             }
-        }.frame(width: 99)
+        }.frame(width: DiscoverLayout.personWidth + 16)
     }
 
     private func studioRail(_ studios: [TMDBMatch.Studio]) -> some View {
@@ -677,7 +678,9 @@ struct DiscoverDetailView: View {
             DiscoverRail(arrowCenter: 87) {
                 LazyHStack(alignment: .top, spacing: 13) {
                     ForEach(items, id: \.key) { candidate in
-                        RouteLink { DiscoverDetailView(item: candidate.catalogItem) } label: { DiscoverTile(item: candidate.catalogItem).frame(width: 116) }.tmdbCardButton()
+                        RouteLink { DiscoverDetailView(item: candidate.catalogItem) } label: {
+                            DiscoverTile(item: candidate.catalogItem).frame(width: DiscoverLayout.posterWidth)
+                        }.tmdbCardButton()
                     }
                 }.padding(.horizontal, 20)
             }
@@ -1486,11 +1489,11 @@ extension DiscoverDetailView {
     }
 
     /// One of the round buttons under Search Sources. Up to five share the column's 368 pt (Trailer, Overview,
-    /// Follow Show or Favorite, Air Calendar, Search Catalog), so they keep little padding: with the usual 18 pt each
-    /// one needs about 76 pt and five overflow the column, wider than Search Sources above them.
+    /// Follow Show or Favorite, Air Calendar, Search Catalog), so each keeps its symbol alone until focus rests on it,
+    /// then swaps the symbol for its compact name, keeping the row's height.
     private func tvIconButton(_ symbol: String, _ label: String, _ identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).frame(maxWidth: .infinity) }
-            .buttonStyle(DiscoverTVActionStyle(height: 75, font: 30, corner: 24, padding: 6))
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 28, weight: .medium)).frame(maxWidth: .infinity) }
+            .buttonStyle(DiscoverTVActionStyle(height: 75, font: 30, corner: 24, padding: 6, revealedLabel: label))
             .accessibilityLabel(L10n.text(label))
             .accessibilityIdentifier(identifier)
     }
@@ -1718,14 +1721,16 @@ struct DiscoverTVActionStyle: ButtonStyle {
     let font: CGFloat
     var corner: CGFloat?
     var padding: CGFloat = 18
+    var revealedLabel: String? = nil
     func makeBody(configuration: Configuration) -> some View { Action(configuration: configuration, style: self) }
     private struct Action: View {
         let configuration: ButtonStyleConfiguration
         let style: DiscoverTVActionStyle
         @Environment(\.isFocused) private var focused
+        @State private var showsRevealedLabel = false
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: style.corner ?? style.height / 2, style: .continuous)
-            configuration.label
+            content
                 .font(.system(size: style.font, weight: .medium)).lineLimit(1)
                 .foregroundStyle(focused ? Color.black : Color.white)
                 .padding(.horizontal, style.padding).frame(height: style.height)
@@ -1733,6 +1738,31 @@ struct DiscoverTVActionStyle: ButtonStyle {
                 .scaleEffect(configuration.isPressed ? 0.97 : focused ? 1.06 : 1)
                 .shadow(color: .black.opacity(focused ? 0.35 : 0), radius: 16, y: 10)
                 .animation(.easeOut(duration: 0.18), value: focused)
+                .task(id: focused) {
+                    guard style.revealedLabel != nil else { return }
+                    guard focused else {
+                        withAnimation(.easeOut(duration: 0.12)) { showsRevealedLabel = false }
+                        return
+                    }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.18)) { showsRevealedLabel = true }
+                }
+        }
+        @ViewBuilder private var content: some View {
+            Group {
+                if let revealedLabel = style.revealedLabel, showsRevealedLabel {
+                    Text(L10n.text(revealedLabel))
+                        .font(.system(size: 17, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                } else {
+                    configuration.label
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }
