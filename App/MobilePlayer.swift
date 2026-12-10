@@ -348,9 +348,10 @@ struct MobilePlayerView: View {
             GeometryReader { geometry in
                 let size = geometry.size
                 let portrait = size.height > size.width
+                let pictureHeight = PictureShape.height(forWidth: size.width, picture: session.subtitles.pictureSize)
                 VStack(spacing: 0) {
                     playbackContent(pinnedAtTop: portrait)
-                        .frame(width: size.width, height: portrait ? size.width * 9 / 16 : size.height)
+                        .frame(width: size.width, height: portrait ? pictureHeight : size.height)
                     if portrait { liveDetails }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

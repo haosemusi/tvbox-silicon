@@ -4869,7 +4869,9 @@ struct VideoDetailView: View {
     /// As in Bilibili's app: the player at the top, under the status bar, and the title, actions, synopsis and
     /// episodes scrolling below it. Full Screen grows the same player over the page, so playback carries on.
     @ViewBuilder private var watchBody: some View {
-        let playerHeight = (containerWidth > 0 ? containerWidth : 390) * 9 / 16
+        let playerWidth = containerWidth > 0 ? containerWidth : 390
+        let picture = playerSession?.subtitles.pictureSize ?? .zero
+        let playerHeight = PictureShape.height(forWidth: playerWidth, picture: picture)
         ZStack(alignment: .top) {
             if !fullScreen {
                 VStack(spacing: 0) {

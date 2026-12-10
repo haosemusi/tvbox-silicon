@@ -28,3 +28,17 @@ import Testing
     #expect(PictureShape.landscape(track: .zero, presented: CGSize(width: 1280, height: 720)) == true)
     #expect(PictureShape.landscape(track: nil, presented: .zero) == nil)
 }
+
+@Test func pictureShapeGivesAFullWidthPlayerThePicturesHeight() {
+    #expect(abs(PictureShape.height(forWidth: 400, picture: CGSize(width: 4, height: 3)) - 300) < 0.0001)
+    #expect(abs(PictureShape.height(forWidth: 405, picture: CGSize(width: 9, height: 16)) - 720) < 0.0001)
+    #expect(abs(PictureShape.height(forWidth: 700, picture: CGSize(width: 21, height: 9)) - 300) < 0.0001)
+}
+
+@Test func pictureShapeKeepsTheSixteenByNinePlaceUntilThePictureSizeArrives() {
+    let fallback = PictureShape.height(forWidth: 390, picture: .zero)
+    let invalidSize = PictureShape.height(forWidth: 390, picture: CGSize(width: CGFloat.infinity, height: 1))
+    #expect(abs(fallback - 390 * 9.0 / 16.0) < 0.0001)
+    #expect(abs(invalidSize - fallback) < 0.0001)
+    #expect(PictureShape.height(forWidth: 0, picture: CGSize(width: 1920, height: 1080)) == 0)
+}

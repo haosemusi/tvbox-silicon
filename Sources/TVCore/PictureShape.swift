@@ -21,4 +21,15 @@ public enum PictureShape {
     public static func landscape(track: CGSize?, presented: CGSize) -> Bool? {
         track.flatMap { landscape($0) } ?? landscape(presented)
     }
+
+    /// The height of a full-width video at the picture's own shape. While its size is unknown, the interface keeps
+    /// the usual 16:9 place, so it does not jump in shape or height as playback opens.
+    public static func height(forWidth width: CGFloat, picture: CGSize, fallbackAspect: CGFloat = 16.0 / 9.0) -> CGFloat {
+        guard width.isFinite, width > 0 else { return 0 }
+        let aspect = picture.width.isFinite && picture.height.isFinite && picture.width > 0 && picture.height > 0
+            ? picture.width / picture.height
+            : fallbackAspect
+        guard aspect.isFinite, aspect > 0 else { return width / (16.0 / 9.0) }
+        return width / aspect
+    }
 }
