@@ -4095,7 +4095,8 @@ struct VideoDetailView: View {
         DoubanRating.sourceKey(origin: client.origin, site: client.site, videoID: video.id)
     }
     private var doubanEditor: some View {
-        DoubanSubjectEditor(current: DoubanRating.chosenSubject(for: doubanKey) ?? sourceDouban?.id) { match in
+        DoubanSubjectEditor(current: DoubanRating.chosenSubject(for: doubanKey) ?? sourceDouban?.id,
+                            suggestion: detail?.name ?? video.name) { match in
             DoubanRating.choose(match, for: doubanKey)
             sourceDouban = match
         }
@@ -4125,7 +4126,11 @@ struct VideoDetailView: View {
         } else {
             subject = nil
         }
-        return DoubanScoreLink(value: value, subject: subject)
+        return DoubanScoreLink(value: value, subject: subject) {
+            #if os(iOS)
+            if watchLayout { store.beginWatchPageDetailCover() }
+            #endif
+        }
     }
     @ViewBuilder private var tmdbExtras: some View {
         if let details = tmdb.details {
@@ -4910,17 +4915,21 @@ struct VideoDetailView: View {
         .onDisappear {
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             let unfolded = WatchPage.isLargeDisplay
+            let coveredByDetail = store.watchPageDetailCovering
             // Leaving the page ends its playback, as the full-screen player's Back does. Unfolding iPhone Duo to its
-            // inner display hands playback over to the full-screen cover instead (#1967, #1528, #2103).
-            if !unfolded, watchChannel != nil { store.playing = nil }
-            store.watchPageScopes.subtract(watchScopes)
-            store.watchPageScopes.subtract(store.switchedSourceScopes.filter { watchScopes.contains($0.value) }.map(\.key))
-            if fullScreen {
-                fullScreen = false
-                if unfolded { PlayerOrientation.release(forcePortrait: false) } else { PlayerOrientation.set(landscape: false) }
+            // inner display hands playback over to the full-screen cover instead (#1967, #1528, #2103). A detail page
+            // such as Douban's comments only covers the watch page: its player is paused and stays alive for the return.
+            if !coveredByDetail {
+                if !unfolded, watchChannel != nil { store.playing = nil }
+                store.watchPageScopes.subtract(watchScopes)
+                store.watchPageScopes.subtract(store.switchedSourceScopes.filter { watchScopes.contains($0.value) }.map(\.key))
+                if fullScreen {
+                    fullScreen = false
+                    if unfolded { PlayerOrientation.release(forcePortrait: false) } else { PlayerOrientation.set(landscape: false) }
+                }
+                turnedFullScreen = false
+                PlayerOrientation.holdPortrait(false)
             }
-            turnedFullScreen = false
-            PlayerOrientation.holdPortrait(false)
         }
         .onChange(of: watchChannel == nil) { _, ended in
             playerStarted = false

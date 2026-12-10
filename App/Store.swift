@@ -146,6 +146,24 @@ import TVCore
     /// The videos whose iPhone watch page is on screen (`PlaybackHistoryContext.id`): their episodes play at the top
     /// of the page instead of in the full-screen player.
     var watchPageScopes: Set<String> = []
+    /// A page pushed from an iPhone watch page is covering it: keep the page's player and stream alive while it is
+    /// paused, then continue from the same position when the viewer returns.
+    @ObservationIgnored private(set) var watchPageDetailCovering = false
+    @ObservationIgnored private var resumesWatchPageAfterDetail = false
+    func beginWatchPageDetailCover() {
+        watchPageDetailCovering = true
+        resumesWatchPageAfterDetail = false
+    }
+    func pauseWatchPageForDetailCover(resumes: Bool) {
+        resumesWatchPageAfterDetail = resumes
+    }
+    /// Returns whether playback was running when the detail page covered it.
+    func endWatchPageDetailCover() -> Bool {
+        let resumes = resumesWatchPageAfterDetail
+        watchPageDetailCovering = false
+        resumesWatchPageAfterDetail = false
+        return resumes
+    }
     /// A standalone full-screen player cover is already on screen: a watch page appearing underneath it (for example
     /// when folding iPhone Duo from its inner display to its outer display, #1967, #1528, #2103) must not steal
     /// playback from the cover or mount a second player underneath it.

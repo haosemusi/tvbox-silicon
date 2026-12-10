@@ -407,7 +407,15 @@ struct PlaybackView: View {
                 ? false : (session.pictureLandscape ?? true)
             PlayerOrientation.set(landscape: landscape)
         }
-        .onAppear { watch?.opened(session) }
+        .onAppear {
+            watch?.opened(session)
+            // A detail page pushed from the watch page paused this same player. Continue where it stopped, unless the
+            // viewer had already paused before opening that page.
+            if watch != nil, store.watchPageDetailCovering {
+                let resumes = store.endWatchPageDetailCover()
+                if resumes, session.error == nil { session.togglePlayback() }
+            }
+        }
         #endif
         .onChange(of: showsDanmaku) { _, value in session.catalogDanmaku.enabled = value }
         .onChange(of: session.catalogDanmaku.enabled) { _, value in showsDanmaku = value }
@@ -418,6 +426,16 @@ struct PlaybackView: View {
         .onDisappear {
             #if os(macOS)
             macRemote.stop()
+            #endif
+            #if os(iOS)
+            // A page pushed from the watch page covers it only briefly. Keep the player, its loaded media and its
+            // exact position alive under that page, and leave it paused until the page appears again.
+            if watch != nil, store.watchPageDetailCovering {
+                hideTask?.cancel()
+                store.pauseWatchPageForDetailCover(resumes: !session.paused)
+                session.player.pause()
+                return
+            }
             #endif
             hideTask?.cancel(); store.cancelEpisodeSelection()
             #if os(iOS)

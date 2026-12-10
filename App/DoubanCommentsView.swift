@@ -3,14 +3,28 @@ import TVCore
 
 /// The Douban rating on a video detail page. Only a resolved subject can open comments.
 struct DoubanScoreLink: View {
+    @Environment(\.openRoute) private var openRoute
     let value: RatingValue
     let subject: DoubanComments.Subject?
     var size: CGFloat = 14
+    /// Ran immediately before the comments page is pushed.
+    var beforeOpen: () -> Void = {}
 
     var body: some View {
         if let subject {
-            RouteLink { DoubanCommentsView(subject: subject) } label: {
-                RatingBadge(value: value, size: size).contentShape(Rectangle())
+            Group {
+                if let openRoute {
+                    Button {
+                        beforeOpen()
+                        openRoute(Route { AnyView(DoubanCommentsView(subject: subject)) })
+                    } label: {
+                        RatingBadge(value: value, size: size).contentShape(Rectangle())
+                    }
+                } else {
+                    RouteLink { DoubanCommentsView(subject: subject) } label: {
+                        RatingBadge(value: value, size: size).contentShape(Rectangle())
+                    }
+                }
             }
             #if os(tvOS)
             .glassPill(lift: 1.04)
