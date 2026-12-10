@@ -147,7 +147,7 @@ struct LivePlatformView: View {
                     filterRow(scrollTo: groupID) {
                         ForEach(store.pinnedTabs.arrange(groups, scope: areaPinScope, id: \.id)) { group in
                             let pinned = store.pinnedTabs.contains(scope: areaPinScope, id: group.id)
-                            Chip(title: group.name, selected: group.id == groupID, symbol: pinned ? "pin.fill" : nil) {
+                            Chip(title: ContentText.display(group.name), selected: group.id == groupID, symbol: pinned ? "pin.fill" : nil) {
                                 if group.id != groupID, let first = defaultArea(in: group) { select(first, in: group) }
                             }
                             .id(group.id)
@@ -181,7 +181,7 @@ struct LivePlatformView: View {
                 filterRow {
                     ForEach(store.pinnedTabs.arrange(group.areas, scope: scope, id: \.id)) { value in
                         let pinned = store.pinnedTabs.contains(scope: scope, id: value.id)
-                        Chip(title: value.name, selected: value == area, symbol: pinned ? "pin.fill" : nil) { select(value, in: group) }
+                        Chip(title: ContentText.display(value.name), selected: value == area, symbol: pinned ? "pin.fill" : nil) { select(value, in: group) }
                             .id(value.id)
                             .pinTabMenu(pinned: pinned) {
                                 store.pinnedTabs.toggle(scope: scope, id: value.id)
@@ -676,9 +676,9 @@ struct LiveRoomCard: View {
                                 .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
                         }
                     }
-                Text(room.title.isEmpty ? room.host : room.title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(ContentText.display(room.title.isEmpty ? room.host : room.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                     .lineLimit(1).truncationMode(.tail).cardCaption()
-                Text(subtitle.filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(ContentText.display(subtitle.filter { !$0.isEmpty }.joined(separator: " · "))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     .cardCaption()
             }
             // Cards in a row share its height; a one-line title leaves the space below, not between.
@@ -863,7 +863,7 @@ struct LivePlatformCard: View {
             HStack(spacing: 10) {
                 if let room {
                     // A phone's card has room for the audience only.
-                    if !Self.compact || room.online == 0 { Text(room.host.isEmpty ? room.title : room.host).lineLimit(1) }
+                    if !Self.compact || room.online == 0 { Text(ContentText.display(room.host.isEmpty ? room.title : room.host)).lineLimit(1) }
                     if room.online > 0 {
                         Label(room.online.formatted(.number.notation(.compactName)), systemImage: "person.2.fill")
                             .labelStyle(.titleAndIcon).lineLimit(1).layoutPriority(1)

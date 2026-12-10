@@ -548,6 +548,10 @@ enum QALaunch {
             #if os(tvOS)
             TVAddSourcePage()
             #endif
+        } else if section == self.section, let page, page.hasPrefix("audience-profile:") {
+            // `-qaPage audience-profile:<id>`: that person's profile (with `-qaAccounts`).
+            let id = String(page.dropFirst("audience-profile:".count))
+            AudienceProfileView(id: id, person: Audience.Person(id: id, name: "", avatar: nil))
         } else if section == self.section, page == "feedback" {
             // `-qaPage feedback`: Send Feedback, with or without a subscription.
             FeedbackView()
@@ -729,7 +733,7 @@ enum QALaunch {
         guard section == self.section, let page else { return false }
         if page.hasPrefix("backup") || page.hasPrefix("subscriptions-") { return true }
         if page.hasPrefix("downloads-show:") { return true }
-        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "music-sound", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "account-feedback", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit"].contains(page.split(separator: ":").first.map(String.init) ?? "")
+        return ["site", "setting", "detail", "open-detail", "channels", "runtime", "subscription", "novel-list", "arrange-subscriptions", "logs", "feedback", "telegram", "cache", "playback", "loading-animation", "music-sound", "privacy", "app-lock", "licenses", "app-icon", "color-theme", "appearance", "profiles", "account", "account-feedback", "pro-testflight", "points", "trakt", "cloud-login", "cloud-accounts", "subtitle-style", "tag-style", "danmaku-style", "danmaku-server", "book-sources", "drive-sign-in", "bilibili-account", "douyin-account", "douyin-login", "douyin-handoff", "bilibili-live", "live", "danmaku-list", "danmaku-settings", "danmaku-panel", "web-sign-in", "plugin-sign-in", "catpaw-sign-in", "config-center", "folder", "files-title", "alist-add", "plex-link", "up", "comments", "chapters", "live-plugins", "live-plugin", "live-plugin-sign-in", "live-plugin-qr", "lan-add", "add-source", "watchnow-edit", "audience-profile"].contains(page.split(separator: ":").first.map(String.init) ?? "")
     }
 }
 
@@ -976,7 +980,6 @@ private struct QADanmakuList: View {
     }
 }
 #endif
-
 #if DEBUG && os(tvOS)
 private struct QABilibiliChapters: View {
     let part: BilibiliAPI.Part?

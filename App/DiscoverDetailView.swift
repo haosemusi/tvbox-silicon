@@ -1446,7 +1446,7 @@ extension DiscoverDetailView {
                         .frame(width: 600, height: 240, alignment: .bottomLeading)
                         .accessibilityLabel(details?.name ?? item.name)
                 } else {
-                    Text(details?.name ?? item.name).font(.system(size: 76, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
+                    Text(ContentText.display(details?.name ?? item.name)).font(.system(size: 76, weight: .bold)).lineLimit(2).minimumScaleFactor(0.6)
                         .frame(maxWidth: .infinity, alignment: .bottomLeading)
                 }
             }.shadow(color: .black.opacity(0.4), radius: 12)

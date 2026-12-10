@@ -321,7 +321,7 @@ private struct DiscoverSearchPersonRow: View {
         VStack(spacing: 0) {
             PosterImage(url: person.profile, symbol: "person.fill")
                 .frame(width: DiscoverLayout.personWidth, height: DiscoverLayout.personWidth).clipShape(Circle())
-            Text(person.name).font(.system(size: 13)).lineLimit(1).padding(.top, 8)
+            Text(ContentText.display(person.name)).font(.system(size: 13)).lineLimit(1).padding(.top, 8)
             Text(L10n.text(person.department == "Acting" ? "Actor" : person.department ?? "People"))
                 .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).padding(.top, 2)
         }.frame(width: DiscoverLayout.personWidth)

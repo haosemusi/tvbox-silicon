@@ -827,7 +827,7 @@ struct TMDBInfoGrid: View {
         var rows: [(String, String)] = []
         if !details.originalName.isEmpty, details.originalName != details.name { rows.append((L10n.text("Original Title"), details.originalName)) }
         if showsCredits {
-            let makers = details.crew.map(\.name).joined(separator: "、")
+            let makers = details.crew.map { ContentText.display($0.name) }.joined(separator: "、")
             if !makers.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Created By" : "Directed By"), makers)) }
         }
         if !studiosShown, !details.networks.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Network" : "Studio"), details.networks.joined(separator: "、"))) }
@@ -1082,7 +1082,7 @@ struct TMDBBanner<Actions: View>: View {
                     title(width: width)
                     VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                         let score = rating?.0 == work ? rating?.1 : nil
-                        let facts = [details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · ")
+                        let facts = ContentText.display([details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · "))
                         VideoSourceFacts(facts: facts, source: source)
                             .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
                         let values = details.ratingValues(douban: score)
@@ -1093,7 +1093,7 @@ struct TMDBBanner<Actions: View>: View {
                                             size: TMDBBannerMetrics.badge)
                         }
                         if !details.tagline.isEmpty {
-                            Text(details.tagline).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                            Text(ContentText.display(details.tagline)).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
                         actions.padding(.top, 6)
                     }
@@ -1136,7 +1136,7 @@ struct TMDBBanner<Actions: View>: View {
     }
 
     private var nameText: some View {
-        Text(details.name).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+        Text(ContentText.display(details.name)).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .shadow(color: .black.opacity(0.4), radius: 8)
     }

@@ -1822,12 +1822,14 @@ struct PosterCard: View {
         self.badges = badges; self.shape = shape; self.measured = measured
     }
     init(video: Video, remarks: String? = nil, shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
-        name = video.name; poster = video.poster; headers = video.posterHeaders; self.remarks = remarks ?? video.remarks
+        name = video.displayName; poster = video.poster; headers = video.posterHeaders
+        self.remarks = remarks ?? video.displayRemarks
         self.shape = shape; self.measured = measured
     }
     init(recommendation: Recommendation, remarks: String? = nil, shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
-        name = recommendation.name; poster = recommendation.poster?.url
-        headers = recommendation.poster?.headers ?? [:]; self.remarks = remarks ?? recommendation.remarks
+        name = ContentText.display(recommendation.name); poster = recommendation.poster?.url
+        headers = recommendation.poster?.headers ?? [:]
+        self.remarks = remarks ?? ContentText.display(recommendation.remarks)
         self.shape = shape; self.measured = measured
     }
     /// The title heights of the grid's rows, when the grid levels them (`levelsPosterTitles`), and this card's row.

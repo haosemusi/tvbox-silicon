@@ -92,6 +92,10 @@ public struct MusicTrack: Identifiable, Hashable, Codable, Sendable {
 
     public var artistLine: String { artists.joined(separator: " / ") }
     public var isKugouCloudFile: Bool { accountMedia?.kugouCloudFile != nil }
+    /// As shown, in the app's script (`ContentText`); catalogs list Chinese titles in Simplified.
+    public var displayTitle: String { ContentText.display(title) }
+    public var displayArtistLine: String { ContentText.display(artistLine) }
+    public var displayAlbum: String? { album.map { ContentText.display($0) } }
 
     /// Whether every word typed is in the title, an artist or the album, ignoring case and width: what searching
     /// Liked Songs keeps (#1854).

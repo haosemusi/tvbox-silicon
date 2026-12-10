@@ -724,6 +724,40 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertFalse(panel.exists, "The Episodes tab stayed open after choosing an episode")
     }
 
+    /// Back with the sidebar open over Discover's title page returns to Discover. It went to Watch Now, and choosing
+    /// Discover again showed the title page again: there was no way back to Discover's first page.
+    func testBackOnTheSidebarOverATitlePageReturnsToDiscover() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "discover", "-qaIsolatedData", "1", "-qaDiscoverOpen", "movie:1400940",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        func focus() -> String { focused.exists ? "\(focused.elementType.rawValue):\(focused.identifier):\(focused.label)" : "none" }
+        func snap(_ name: String) { let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+        if app.buttons["OK"].waitForExistence(timeout: 15) { remote.press(.select); sleep(2) }
+        let find = app.buttons["discover.findSources"]
+        XCTAssertTrue(find.waitForExistence(timeout: 60), "The title page did not open")
+        sleep(3)
+        // Into the page, then Left past its first column to the sidebar.
+        remote.press(.right); sleep(1)
+        for _ in 0..<3 { remote.press(.left); sleep(1) }
+        let onSidebar = focus()
+        snap("sidebar over the title page")
+        remote.press(.menu); sleep(3)
+        snap("after Back")
+        XCTAssertEqual(app.state, .runningForeground, "Back on the sidebar (focus was \(onSidebar)) left the app")
+        XCTAssertFalse(find.exists, "Back on the sidebar (focus was \(onSidebar)) did not leave the title page")
+        let discover = app.buttons["discover.pageDot.0"]
+        XCTAssertTrue(discover.waitForExistence(timeout: 10),
+                      "Back on the sidebar (focus was \(onSidebar)) did not return to Discover; focus is \(focus())")
+        // On Discover's first page, Back on the sidebar goes to Watch Now as before.
+        remote.press(.menu); sleep(3)
+        snap("second Back")
+        XCTAssertEqual(app.state, .runningForeground, "The second Back left the app")
+        XCTAssertFalse(discover.exists, "The second Back on the sidebar did not go to Watch Now; focus is \(focus())")
+    }
+
     /// Poster titles are part of their card's label, so look for the text anywhere in a label.
     private func shown(_ text: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch

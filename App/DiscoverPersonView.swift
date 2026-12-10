@@ -180,7 +180,7 @@ struct DiscoverPersonView: View {
                 if marker { Circle().fill(.white).frame(width: 8, height: 8).padding(.top, 8) }
             }.frame(width: 12)
             HStack(alignment: .top, spacing: 10) {
-                PosterImage(url: work.item.poster)
+            PosterImage(url: work.item.poster)
                     .frame(width: timelinePosterWidth, height: timelinePosterWidth * 1.5)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                 VStack(alignment: .leading, spacing: 5) {

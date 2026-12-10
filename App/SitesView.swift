@@ -415,12 +415,14 @@ struct SitesView: View {
             RouteLink { SiteView(site: site, origin: config.origin, jarURL: config.spiderURL) } label: { SiteCard(site: site, dimmed: group.kind == .hidden, inList: inList) }.tileButton()
                 .contextMenu {
                     PinSourceButton(site: site, origin: config.origin)
-                    MovePinnedSourceButton(site: site, origin: config.origin)
+                    // One set of moves per menu, for the order this group shows: the Pinned group is in pin order,
+                    // the others in the viewer's own order. Both sets in one menu read as "Move to Top" twice.
+                    if group.kind == .pinned { MovePinnedSourceButton(site: site, origin: config.origin) }
                     WatchNowRowButton(site: site, origin: config.origin)
                     HideSourceButton(site: site, origin: config.origin)
                     SourceFolderMenu(site: site, newFolder: newFolder)
                     if site.isTelegram { TelegramPromosButton(site: site) }
-                    if store.sourceOrder.enabled { MoveSourceButtons(site: site, sites: sites) }
+                    if store.sourceOrder.enabled, group.kind != .pinned { MoveSourceButtons(site: site, sites: sites) }
                     // The drag-and-drop order editor exists, but only under Edit (and a card on tvOS),
                     // so a viewer long-pressing a source only ever saw left/right (#3148).
                     Button { arranging = true } label: {
@@ -2534,7 +2536,7 @@ struct SiteView: View {
                     ForEach(Array(orderedCategories.enumerated()), id: \.element.id) { index, item in
                         let selected = browser.query.isEmpty && browser.category == item.id
                         let pinned = store.pinnedTabs.contains(scope: categoryPinScope, id: item.id)
-                        Chip(title: item.name, selected: selected, symbol: pinned ? "pin.fill" : nil) {
+                        Chip(title: ContentText.display(item.name), selected: selected, symbol: pinned ? "pin.fill" : nil) {
                             query = ""
                             if selected && browser.hasRecommendations {
                                 startRequest { await home() }
@@ -2874,7 +2876,7 @@ struct PluginActionPage: View {
                 }
             case .finished(let message):
                 // Back is focusable, so the remote has somewhere to land on Apple TV.
-                EmptyResults(symbol: message == nil ? "checkmark.circle" : "info.circle", title: video.name,
+                EmptyResults(symbol: message == nil ? "checkmark.circle" : "info.circle", title: video.displayName,
                              message: message ?? L10n.text("The plugin finished without a message."),
                              action: L10n.text("Back"), actionSymbol: "chevron.backward") { dismiss() }
                 // Each tap runs the setting once more, as a tap on its row does in TVBox: settings that ask for a
@@ -2883,7 +2885,7 @@ struct PluginActionPage: View {
                     .controlButton()
                     .accessibilityIdentifier("pluginSetting.runAgain")
             case .failed(let message):
-                EmptyResults(symbol: "exclamationmark.triangle", title: video.name, message: message,
+                EmptyResults(symbol: "exclamationmark.triangle", title: video.displayName, message: message,
                              action: L10n.text("Try Again")) { Task { await run() } }
             }
         }
@@ -2900,7 +2902,7 @@ struct PluginActionPage: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: notice)
-        .navigationTitle(video.name)
+        .navigationTitle(video.displayName)
         .task { await run() }
         .task(id: phase == .showing) {
             // Plugins change their windows on their own (a QR code arriving, a sign-in confirmed): look again.
@@ -3579,7 +3581,7 @@ struct VideoDetailView: View {
         .onChange(of: showsMediaBadges) { _, _ in if let episodes = detail?.episodes { Task { await workOutEpisodeInfo(episodes) } } }
         // Apple TV's Bilibili video page sets its title in its hero; a bar over it only repeated it.
         // Apple TV's pages set their title in their hero; a bar over it only repeated it.
-        .screenTitle(video.name, shown: false).task {
+        .screenTitle(video.displayName, shown: false).task {
             store.searchModel.suspend()
             #if os(iOS)
             // From Continue Watching the watch page resumes at once, resolving its own details. Where the title was
@@ -3711,12 +3713,12 @@ struct VideoDetailView: View {
     /// The Bilibili page's hero while the details load: the title, then skeletons where the facts, Play, the four
     /// actions and the synopsis will be; if they fail, what went wrong with Try Again where Play would be.
     private var tvLoadingHero: some View {
-        let subtitle = video.remarks.isEmpty ? video.year ?? "" : video.remarks
+        let subtitle = video.remarks.isEmpty ? video.year ?? "" : video.displayRemarks
         return ZStack(alignment: .bottomLeading) {
             TVCoverBackdrop(url: video.poster, headers: video.posterHeaders, frosted: false)
             VStack(alignment: .leading, spacing: 24) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(video.name).font(.system(size: 64, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+                    Text(video.displayName).font(.system(size: 64, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .shadow(color: .black.opacity(0.45), radius: 12)
                     if !subtitle.isEmpty {
@@ -4027,12 +4029,14 @@ struct VideoDetailView: View {
     #endif
     /// TMDB's story when it has one, else the source's synopsis.
     private func synopsisText(_ detail: Video) -> String {
-        if let story = tmdb.details?.story, !story.isEmpty { return story }
+        // Shown in the app's script (`ContentText`): TMDB's story when it has one (its zh-TW may be
+        // missing and fall back), else the source's own synopsis, which sources write in Simplified.
+        if let story = tmdb.details?.story, !story.isEmpty { return ContentText.display(story) }
         // The Bilibili source adds a video's hot comments to its synopsis; the page lists its comments itself.
         if client.site.isBilibili, BilibiliAPI.isVideo(detail.id), let range = detail.synopsis.range(of: "—— 热门评论 ——") {
-            return String(detail.synopsis[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return ContentText.display(String(detail.synopsis[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return detail.synopsis
+        return detail.displaySynopsis
     }
     /// The Bilibili source's UP主: the director it links to their space (`up_<mid>`).
     private var bilibiliCreator: (mid: Int, name: String)? {
@@ -4403,7 +4407,7 @@ struct VideoDetailView: View {
     /// The source's cover in TMDB's banner shape, so the page keeps its layout when TMDB's backdrop fades in, and for
     /// titles TMDB doesn't have.
     private var hero: some View {
-        PosterBanner(poster: video.poster, headers: video.posterHeaders, title: video.name, subtitle: video.remarks,
+        PosterBanner(poster: video.poster, headers: video.posterHeaders, title: video.displayName, subtitle: video.displayRemarks,
                      source: sourceName,
                      ratings: DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: TMDBBannerMetrics.badge),
                      aspect: $artAspect) { playControl }
@@ -4427,7 +4431,7 @@ struct VideoDetailView: View {
             if !tags.isEmpty {
                 ChipRow {
                     ForEach(tags, id: \.self) { tag in
-                        Chip(title: tag) {
+                        Chip(title: ContentText.display(tag)) {
                             if let id = ids?[tag] {
                                 openRoute?(Route { AnyView(SiteView(site: client.site, origin: client.origin, jarURL: client.jarURL,
                                                                    category: TVCore.Category(id: id, name: tag))) })
@@ -4461,7 +4465,7 @@ struct VideoDetailView: View {
                     // As tall as the 2:3 poster, so the buttons line up with its bottom edge.
                     MinHeightLayout(minHeight: posterWidth * 1.5) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(video.name).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
+                            Text(video.displayName).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                             VideoSourceFacts(facts: heroFacts, source: sourceName)
                                 .font(.subheadline).foregroundStyle(.secondary)
                             DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 15).transition(.opacity)
@@ -4529,7 +4533,7 @@ struct VideoDetailView: View {
             ChipRow {
                 HStack(spacing: 8) {
                     ForEach(flags, id: \.self) { flag in
-                        Chip(title: flag.isEmpty ? L10n.text("Play") : flag, selected: flag == activeFlag) { selectedFlag = flag }
+                        Chip(title: flag.isEmpty ? L10n.text("Play") : ContentText.display(flag), selected: flag == activeFlag) { selectedFlag = flag }
                     }
                 }
             }.tvFocusSection()
@@ -5384,6 +5388,13 @@ extension VideoDetailView {
                 selectedFlag = flag; episodePage = nil
                 guard watchChannel != nil, let episodes = detail?.episodes else { return }
                 let playing = episodes.first { $0.id == currentEpisodeID }
+                // Seasons are not mirror lines: switching seasons restarts at the first episode (#5715).
+                // `activeFlag` already follows `selectedFlag` here, so the current line comes from the playing episode.
+                if let from = playing?.flag, SeasonTitles.isSeasonChange(from: from, to: flag),
+                    let first = episodes.first(where: { $0.flag == flag }) {
+                    if first.id != currentEpisodeID { startRequest { await play(first) } }
+                    return
+                }
                 // The same episode on the new line, by the same rules automatic line fallback uses (#2560):
                 // exact name, else episode number (drive files name episodes by file), else a single-episode
                 // film — so switching lines keeps the episode instead of restarting at the first one (#3651, #3517).
@@ -5705,7 +5716,7 @@ extension VideoDetailView {
 
     /// The video's title and its remarks or year as supplied by the selected source.
     private var embeddedSource: some View {
-        Text([video.name, video.remarks.isEmpty ? video.year ?? "" : video.remarks]
+        Text([video.displayName, video.remarks.isEmpty ? video.year ?? "" : video.displayRemarks]
             .filter { !$0.isEmpty }.joined(separator: " · "))
             .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
             .accessibilityIdentifier("discover.sources.current")
@@ -6663,7 +6674,7 @@ extension VideoDetailView {
     private var heroFacts: String {
         if tmdb.details != nil, !ratingFacts.isEmpty { return ratingFacts }
         let current = currentVideo()
-        return [current.remarks, current.year ?? "", ratingFacts].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [current.displayRemarks, current.year ?? "", ratingFacts].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var sourceName: String {
