@@ -2704,6 +2704,11 @@
 "%lld helpful" = "%lld 人が参考になったと回答";
 "Douban link or ID" = "豆瓣のリンクまたはID";
 "Paste the link to the title's Douban page, or the number in it." = "作品の豆瓣ページのリンク、またはその中の数字 ID を貼り付けてください。";
+"Douban link, ID, or name" = "豆瓣のリンク・ID・作品名";
+"Paste the title's Douban page link or its ID, or search Douban by name." = "豆瓣のページのリンクか ID を貼り付けるか、作品名で検索します。";
+"Douban Results" = "豆瓣の検索結果";
+"No Douban results." = "豆瓣の検索結果がありません。";
+"This Douban title doesn't fit the selected season." = "この豆瓣作品は選択したシーズンに一致しません。";
 "Could not find a matching Douban title." = "一致する豆瓣作品が見つかりませんでした。";
 "Douban: %@" = "豆瓣：%@";
 "This title has no Douban score yet." = "この作品にはまだ豆瓣の評価がありません。";

@@ -2707,6 +2707,11 @@
 "%lld helpful" = "%lld helpful";
 "Douban link or ID" = "Douban link or ID";
 "Paste the link to the title's Douban page, or the number in it." = "Paste the link to the title's Douban page, or the number in it.";
+"Douban link, ID, or name" = "Douban link, ID, or name";
+"Paste the title's Douban page link or its ID, or search Douban by name." = "Paste the title's Douban page link or its ID, or search Douban by name.";
+"Douban Results" = "Douban Results";
+"No Douban results." = "No Douban results.";
+"This Douban title doesn't fit the selected season." = "This Douban title doesn't fit the selected season.";
 "Could not find a matching Douban title." = "Could not find a matching Douban title.";
 "Douban: %@" = "Douban: %@";
 "This title has no Douban score yet." = "This title has no Douban score yet.";

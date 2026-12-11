@@ -371,13 +371,120 @@ struct MobilePlayerView: View {
                     .accessibilityIdentifier("player.liveTitle")
                 Spacer(minLength: 0)
                 if showsStatus && chromeVisible && !locked { PlayerStatusBadge(grouped: false) }
-                liveFavoriteButton
+                if hasLiveTitleActions {
+                    HStack(spacing: 0) {
+                        liveStepButtons
+                        liveFavoriteButton
+                    }
+                    .chromeGroup(inset: 2)
+                    .allowsHitTesting(!locked)
+                }
             }
             if chromeVisible && !locked && showsTransport && !scrubbingBar { infoRow }
+            if !locked { liveChannelGrid }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16).padding(.top, 14)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// Previous Channel, Channel List and Next Channel, beside the title so they stay put while the controls fade.
+    @ViewBuilder private var liveStepButtons: some View {
+        if let previous = store.step(back: true, from: channel, session: session) {
+            Button { previous.go() } label: {
+                Image(systemName: "backward.end.fill")
+            }
+            .buttonStyle(PlayerCircleStyle(size: 32))
+            .disabled(previous.busy)
+            .accessibilityLabel(previous.title(back: true))
+            .accessibilityIdentifier("player.previousChannel")
+            .help(previous.name)
+        }
+        PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
+            Image(systemName: PlayerChannelsSheet.symbol)
+        }
+        .buttonStyle(PlayerCircleStyle(size: 32))
+        if let next = store.step(back: false, from: channel, session: session) {
+            Button { next.go() } label: {
+                Image(systemName: "forward.end.fill")
+            }
+            .buttonStyle(PlayerCircleStyle(size: 32))
+            .disabled(next.busy)
+            .accessibilityLabel(next.title(back: false))
+            .accessibilityIdentifier("player.nextChannel")
+            .help(next.name)
+        }
+    }
+
+    private var hasLiveTitleActions: Bool {
+        LiveCatalog.isRoomAddress(channel.url)
+            || store.step(back: true, from: channel, session: session) != nil
+            || store.step(back: false, from: channel, session: session) != nil
+            || PlayerChannelsSheet.offered(for: channel, session: session, in: store)
+    }
+
+    /// The channels of the list this one was picked from, two across under the title: a quick switch without a sheet.
+    @ViewBuilder private var liveChannelGrid: some View {
+        let playing = store.playing ?? channel
+        if let lineup = store.lineup(for: playing) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text(L10n.text("Channel List")).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
+                    Spacer(minLength: 0)
+                    Text(lineup.channels.count.formatted())
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.4))
+                }
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            ForEach(lineup.channels) { item in
+                                liveChannelButton(item, current: item.id == playing.id).id(item.id)
+                            }
+                        }
+                        .padding(.bottom, 24)
+                    }
+                    .onAppear { proxy.scrollTo(playing.id, anchor: .center) }
+                    .onChange(of: playing.id) { _, id in
+                        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                    }
+                }
+            }
+            .environment(store.guide(for: playing))
+            .padding(.top, 8)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .accessibilityIdentifier("player.liveChannelList")
+        }
+    }
+
+    private func liveChannelButton(_ item: Channel, current: Bool) -> some View {
+        Button {
+            guard !current else { return }
+            store.playing = item
+            poke()
+        } label: {
+            HStack(spacing: 8) {
+                ChannelLogo(channel: item, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.displayName)
+                        .font(.caption.weight(current ? .semibold : .regular))
+                        .foregroundStyle(.white).lineLimit(1)
+                    NowOnText(channel: item).font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if current {
+                    Image(systemName: "speaker.wave.2.fill")
+                        .font(.caption2).foregroundStyle(Brand.accent)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(current ? Brand.accent.opacity(0.24) : Color.white.opacity(0.06),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(current ? .isSelected : [])
     }
 
     private func playbackContent(pinnedAtTop: Bool) -> some View {
@@ -1168,6 +1275,12 @@ struct MobilePlayerView: View {
         channel.replay == nil && (session.isLive || LiveCatalog.isRoomAddress(channel.url)
             || store.liveLineup?.position(of: channel) != nil)
     }
+    /// A platform room whose comments arrive from the platform's chat, not a playlist's TV channel.
+    private var isLiveRoom: Bool { LiveCatalog.isRoomAddress(channel.url) }
+    /// A live room shows its chat in the danmaku menu; a TV channel has neither chat nor danmaku here.
+    private var showsDanmakuControl: Bool { !isLivePlayback || isLiveRoom }
+    /// A live stream has no subtitles to choose from here, room or TV channel.
+    private var showsSubtitlesControl: Bool { !isLivePlayback }
 
     private func controls(pinnedAtTop: Bool) -> some View {
         let compact = inline || pinnedAtTop
@@ -1403,11 +1516,14 @@ struct MobilePlayerView: View {
                     .accessibilityIdentifier("player.pictureAspectButton")
                 }
             }) }
-            if showsDanmakuButton { AnyView(Group {
+            if showsDanmakuButton, showsDanmakuControl { AnyView(Group {
                 Menu {
                     Group {
                         Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), systemImage: "text.bubble") }
-                        Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), systemImage: "slider.horizontal.3") }
+                        // A room's comments come from its platform's chat, not a VOD source's danmaku index.
+                        if !isLiveRoom {
+                            Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), systemImage: "slider.horizontal.3") }
+                        }
                         Picker(selection: $danmakuArea) {
                             ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
                         } label: { Label(L10n.text("Danmaku Area"), systemImage: "rectangle.tophalf.inset.filled") }
@@ -1427,7 +1543,7 @@ struct MobilePlayerView: View {
                 .accessibilityIdentifier("player.danmakuMenu")
                 .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
             }) }
-            if showsSubtitlesButton { subtitlesButton }
+            if showsSubtitlesButton, showsSubtitlesControl { subtitlesButton }
             // Turns the picture even with Portrait Orientation Lock on, the way the system's own rotation can't.
             // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
             if !inline, !isLivePlayback, showsRotateButton, PlayerOrientation.available, horizontalSizeClass == .compact || verticalSizeClass == .compact { AnyView(Group {
@@ -1562,7 +1678,7 @@ struct MobilePlayerView: View {
                 } label: { Label(L10n.text("Audio"), systemImage: "speaker.wave.2") }
             }
             // While their own button is off (#3650), the subtitles are here as before.
-            if !showsSubtitlesButton {
+            if !showsSubtitlesButton, showsSubtitlesControl {
                 Menu { subtitleItems } label: { Label(L10n.text("Subtitles"), systemImage: "captions.bubble") }
                 if subtitleDelayOffered { PlayerSubtitleDelayMenu(session: session) }
             }

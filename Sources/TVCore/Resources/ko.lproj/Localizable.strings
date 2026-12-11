@@ -2665,6 +2665,11 @@
 "%lld helpful" = "%lld명이 도움 됨";
 "Douban link or ID" = "Douban 링크 또는 ID";
 "Paste the link to the title's Douban page, or the number in it." = "작품의 Douban 페이지 링크나 그 안의 숫자 ID를 붙여 넣으세요.";
+"Douban link, ID, or name" = "Douban 링크, ID 또는 제목";
+"Paste the title's Douban page link or its ID, or search Douban by name." = "Douban 페이지 링크나 ID를 붙여 넣거나 제목으로 검색하세요.";
+"Douban Results" = "Douban 검색 결과";
+"No Douban results." = "Douban 검색 결과가 없습니다.";
+"This Douban title doesn't fit the selected season." = "이 Douban 작품은 선택한 시즌과 맞지 않습니다.";
 "Could not find a matching Douban title." = "일치하는 Douban 작품을 찾을 수 없습니다.";
 "Douban: %@" = "Douban: %@";
 "This title has no Douban score yet." = "이 작품은 아직 Douban 평점이 없습니다.";

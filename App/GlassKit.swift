@@ -783,6 +783,22 @@ enum Layout {
     static var cardColumns: [GridItem] {
         [GridItem(.adaptive(minimum: cardMin), spacing: cardSpacing)]
     }
+    /// Channel cards: two across on a phone, where a full-width row held one channel and a lot of empty glass.
+    static var channelColumns: [GridItem] {
+        #if os(iOS)
+        isPad ? [GridItem(.adaptive(minimum: cardMin), spacing: cardSpacing)]
+              : [GridItem(.flexible(), spacing: cardSpacing), GridItem(.flexible(), spacing: cardSpacing)]
+        #else
+        [GridItem(.adaptive(minimum: cardMin), spacing: cardSpacing)]
+        #endif
+    }
+    static var usesCompactChannelCards: Bool {
+        #if os(iOS)
+        !isPad
+        #else
+        false
+        #endif
+    }
     static var posterColumns: [GridItem] {
         [GridItem(.adaptive(minimum: posterMin), spacing: gridSpacing, alignment: .top)]
     }
@@ -1947,17 +1963,18 @@ struct PosterSkeletonGrid: View {
 struct ChannelSkeletonGrid: View {
     var count = 12
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
+        LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
             ForEach(0..<count, id: \.self) { _ in
-                HStack(spacing: 14) {
-                    SkeletonBlock(cornerRadius: 14).frame(width: 50, height: 50)
-                    VStack(alignment: .leading, spacing: 8) {
-                        SkeletonBlock(cornerRadius: 6).frame(maxWidth: 170).frame(height: 14)
-                        SkeletonBlock(cornerRadius: 6).frame(width: 90, height: 10)
+                let compact = Layout.usesCompactChannelCards
+                HStack(spacing: compact ? 8 : 14) {
+                    SkeletonBlock(cornerRadius: compact ? 8 : 14).frame(width: compact ? 30 : 50, height: compact ? 30 : 50)
+                    VStack(alignment: .leading, spacing: compact ? 4 : 8) {
+                        SkeletonBlock(cornerRadius: 6).frame(maxWidth: 170).frame(height: compact ? 11 : 14)
+                        SkeletonBlock(cornerRadius: 6).frame(maxWidth: 90).frame(height: compact ? 8 : 10)
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(12).contentPanel()
+                .padding(compact ? 8 : 12).contentPanel()
             }
         }
         .accessibilityElement(children: .ignore).accessibilityLabel(L10n.text("Loading channels…"))

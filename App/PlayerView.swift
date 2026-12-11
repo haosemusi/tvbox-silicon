@@ -5,6 +5,7 @@ import CoreImage
 import QuartzCore
 #if os(iOS)
 import Photos
+import UIKit
 #endif
 #if os(macOS)
 import MediaPlayer
@@ -287,6 +288,8 @@ struct PlaybackView: View {
         // Registers the external-display accessory while the player is on screen (iOS 27): the system only
         // offers the display to apps that ask for it, and takes it back when the player closes.
         .background(ExternalDisplaySceneRegistrar().allowsHitTesting(false))
+        // A live player is a cover of its own, with no stack behind it to swipe through.
+        .background { LivePlayerEdgeSwipeBack(enabled: liveSwipeBackEnabled, close: { dismiss() }) }
         // On a watch page the rest of the page keeps its own appearance.
         .modifier(PlayerScheme(ownsScreen: watch == nil))
         // The home indicator fades with the controls while the picture fills the screen (#650); a swipe up
@@ -788,6 +791,11 @@ struct PlaybackView: View {
     private var playerLayout: MobilePlayerLayout {
         guard let watch else { return .screen }
         return watch.fullScreen ? .pageFullScreen : .inline
+    }
+
+    /// Live channels open in a cover of their own, so a swipe leaves the cover rather than a pushed page.
+    private var liveSwipeBackEnabled: Bool {
+        watch == nil && (session.isLive || LiveCatalog.isRoomAddress(channel.url))
     }
 
     @MainActor private func updateDownloadPortrait(for channel: Channel) {
@@ -4830,6 +4838,83 @@ private extension View {
         font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.72))
             .padding(.horizontal, 14).padding(.vertical, 8)
             .playerSurface(.regular.interactive(), in: Capsule(), backed: true).contentShape(Capsule())
+    }
+}
+
+/// A swipe inward from either screen edge leaves the live player. The player is a full-screen cover, not a page
+/// pushed on a stack, so it has no system swipe back of its own.
+private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
+    var enabled: Bool
+    var close: @MainActor () -> Void
+
+    func makeUIView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.isUserInteractionEnabled = false
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.update(view)
+    }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: Coordinator) { coordinator.detach() }
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Anchor: UIView {
+        weak var coordinator: Coordinator?
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            coordinator?.update(self)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: LivePlayerEdgeSwipeBack
+        private weak var anchor: UIView?
+        private var pans: [UIScreenEdgePanGestureRecognizer] = []
+        init(parent: LivePlayerEdgeSwipeBack) { self.parent = parent }
+
+        func update(_ anchor: UIView) {
+            guard parent.enabled, anchor.window != nil else { detach(); return }
+            guard pans.first?.view !== anchor.window else { return }
+            detach()
+            guard let window = anchor.window else { return }
+            for edge in [UIRectEdge.left, .right] {
+                let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
+                pan.edges = edge
+                pan.delegate = self
+                pan.name = "player.liveEdgeSwipe.\(edge == .left ? "left" : "right")"
+                window.addGestureRecognizer(pan)
+                pans.append(pan)
+            }
+            self.anchor = anchor
+        }
+
+        func detach() {
+            for pan in pans { pan.view?.removeGestureRecognizer(pan) }
+            pans = []
+            anchor = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard parent.enabled, let anchor, let window = anchor.window else { return false }
+            var top = window.rootViewController
+            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+            return top.map { anchor.isDescendant(of: $0.view) } ?? false
+        }
+
+        @objc private func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
+            guard pan.state == .ended, let view = pan.view else { return }
+            let moved = pan.translation(in: view).x
+            let speed = pan.velocity(in: view).x
+            // The left edge is swiped right and the right edge left, both inward.
+            let inward = pan.edges == .left ? moved : -moved
+            let inwardSpeed = pan.edges == .left ? speed : -speed
+            guard inward > 80 || (inward > 20 && inwardSpeed > 400) else { return }
+            parent.close()
+        }
     }
 }
 #endif

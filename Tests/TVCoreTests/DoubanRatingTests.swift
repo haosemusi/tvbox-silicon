@@ -101,6 +101,39 @@ import Testing
         #expect(DoubanRating.subjectID("１２３") == nil)
     }
 
+    @Test func titlesCarryingTheirYearMatchDouban() {
+        #expect(DoubanRating.titleYear("尘缘2026") == 2026)
+        #expect(DoubanRating.titleYear("尘缘（2026）") == 2026)
+        #expect(DoubanRating.titleYear("Blade Runner 2049") == nil)
+        #expect(DoubanRating.titleWithoutYear("尘缘2026") == "尘缘")
+        #expect(DoubanRating.titleWithoutYear("尘缘（2026）") == "尘缘")
+        #expect(DoubanRating.titleWithoutYear("机动搜查队404") == nil)
+        #expect(DoubanRating.titleKeys("尘缘2026").contains(DoubanRating.titleKey("尘缘（2026）")))
+        #expect(DoubanRating.titleKeys("尘缘2026").contains(DoubanRating.titleKey("尘缘")))
+        #expect(DoubanRating.searchQueries("尘缘2026").contains("尘缘"))
+    }
+
+    @Test func findsTheYearDoubanPrintsAfterTheName() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [YearInNameProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        let id = Int.random(in: 100_000_000..<Int.max)
+        let score = await DoubanRating.score(tmdbID: id, mediaType: .tv, name: "尘缘2026", year: 2026, session: session)
+        #expect(score == DoubanRating.Score(value: 7.8, count: 4567, subjectID: "99001"))
+
+        let video = Video(id: "source-year", name: "尘缘2026", year: "2026", category: "电视剧")
+        let match = try await DoubanRating.sourceMatch(video, listVideo: video, key: UUID().uuidString, session: session)
+        #expect(match?.id == "99001")
+        #expect(match?.score?.subjectID == "99001")
+
+        let suggestions = try await DoubanRating.suggestions("尘缘2026", session: session)
+        #expect(suggestions.map(\.id) == ["99001"])
+        #expect(suggestions.first?.year == 2026)
+        #expect(suggestions.first?.picture == URL(string: "https://img.example/poster.jpg"))
+    }
+
     @Test func resolvesSourceSeasonsAndExplicitIDsWithoutTMDB() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SeasonRatingProtocol.self]
@@ -160,6 +193,37 @@ private final class SeasonRatingProtocol: URLProtocol, @unchecked Sendable {
             body = #"{"title":"法警小队 第二季","type":"tv","year":"2026","rating":{"value":8.1,"count":123}}"#
         case ("m.douban.com", "/rexxar/api/v2/tv/3"):
             body = #"{"title":"另一部剧 第二季","type":"tv","year":"2026","rating":{"value":9.0,"count":123}}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class YearInNameProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let body: String
+        switch (url.host(), url.path()) {
+        case ("query.wikidata.org", "/sparql"):
+            body = #"{"results":{"bindings":[]}}"#
+        case ("www.douban.com", "/j/search_suggest"):
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "q" }?.value
+            body = query == "尘缘"
+                ? #"{"cards":[{"type":"movie","url":"https://movie.douban.com/subject/99001/","title":"尘缘（2026）","card_subtitle":"7.8 / 2026 / 中国大陆 / 电视剧","picture":"https://img.example/poster.jpg"}]}"#
+                : #"{"cards":[]}"#
+        case ("m.douban.com", "/rexxar/api/v2/tv/99001"):
+            body = #"{"title":"尘缘（2026）","type":"tv","year":"2026","rating":{"value":7.8,"count":4567}}"#
         default:
             client?.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return

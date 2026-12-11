@@ -250,7 +250,9 @@ public enum LiveCatalog {
     /// Checks one saved room without opening its stream. Playlist channels have no room status.
     public static func liveFavorite(_ channel: Channel) async throws -> LiveRoom? {
         guard isRoomAddress(channel.url) else { return nil }
-        guard let (platform, id) = room(channel.url) else { throw TVError.invalidConfiguration }
+        // A room kept from a platform this copy no longer lists can't be checked; that is not a
+        // failed request, so it stays quietly out of Live Now instead of raising an error note.
+        guard let (platform, id) = room(channel.url) else { return nil }
         let user = URLComponents(url: channel.url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "u" }?.value ?? ""
         let details: LiveRoom?

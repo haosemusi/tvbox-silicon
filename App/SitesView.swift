@@ -4071,10 +4071,12 @@ struct VideoDetailView: View {
     /// The lookup's progress or its question, then TMDB's cast, facts and notice, under the page's own content.
     @ViewBuilder private var tmdbStatus: some View {
         TMDBLookupStatus(lookup: tmdb)
-        // Typing a Douban link with the Siri Remote isn't worth a button on every Apple TV page; a match made on the
-        // iPhone, iPad or Mac is per device, and a source's own Douban ID works everywhere.
+        // Always offered, whether or not the TMDB lookup switch is on: the source's name may not be the one Douban
+        // lists, and searching there is how the viewer puts a wrong or missing score right.
+        // Typing with the Siri Remote isn't worth a button on every Apple TV page; a match made on the iPhone, iPad or
+        // Mac is per device, and a source's own Douban ID works everywhere.
         #if !os(tvOS)
-        if looksUpTMDB, let detail, doubanApplies(detail) {
+        if let detail, doubanApplies(detail) {
             Button { editingDouban = true } label: { Label(L10n.text("Match Douban Title"), systemImage: "link") }
                 .accessibilityIdentifier("detail.douban.match")
         }
@@ -5905,6 +5907,8 @@ enum WatchPage {
 struct EdgeSwipeBack: UIViewControllerRepresentable {
     /// Off in Full Screen, where the swipe would leave the page.
     var enabled: Bool
+    /// Hides the page's navigation bar, as the watch page does. Pages that keep their bar pass false.
+    var hidesNavigationBar = true
     /// The player at the top of the page. A swipe that starts on it belongs to the picture (slide to seek, the
     /// progress bar) unless it starts at the edge.
     var pictureHeight: CGFloat = 0
@@ -5913,7 +5917,10 @@ struct EdgeSwipeBack: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
     func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.enabled = enabled; controller.pictureHeight = pictureHeight; controller.goBack = goBack
+        controller.enabled = enabled
+        controller.hidesNavigationBar = hidesNavigationBar
+        controller.pictureHeight = pictureHeight
+        controller.goBack = goBack
     }
 
     /// The system's swipe back, which follows the finger, leaves the navigation stack working after it pops a page
@@ -5924,6 +5931,7 @@ struct EdgeSwipeBack: UIViewControllerRepresentable {
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
         var enabled = true
+        var hidesNavigationBar = true
         var pictureHeight: CGFloat = 0
         var goBack: @MainActor () -> Void = {}
         /// Before iOS 17.4: a swipe from the left edge, which calls `goBack` when let go far or fast enough.
@@ -5938,7 +5946,9 @@ struct EdgeSwipeBack: UIViewControllerRepresentable {
             super.viewWillAppear(animated)
             // Pushed from a search field still active (after Search was pressed), the bar the page hides stayed, and
             // its Back showed over the page's own.
-            if navigationController?.isNavigationBarHidden == false { navigationController?.setNavigationBarHidden(true, animated: animated) }
+            if hidesNavigationBar, navigationController?.isNavigationBarHidden == false {
+                navigationController?.setNavigationBarHidden(true, animated: animated)
+            }
         }
 
         override func viewDidAppear(_ animated: Bool) {
@@ -5964,7 +5974,7 @@ struct EdgeSwipeBack: UIViewControllerRepresentable {
 
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
-            revealBarBesidePage()
+            if hidesNavigationBar { revealBarBesidePage() }
             if let edgeSwipe { edgeSwipe.view?.removeGestureRecognizer(edgeSwipe); self.edgeSwipe = nil }
             // The swipe already under way goes on; other pages get the system's own rules back.
             if let recognizer, recognizer.delegate === self { recognizer.delegate = previous }

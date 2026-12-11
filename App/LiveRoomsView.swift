@@ -53,6 +53,9 @@ struct LivePlatformView: View {
         .screenBackdrop()
         .liveSearchable(fixedArea == nil && searchable, text: $query, prompt: L10n.text("Search %@", platform.name))
         .screenTitle(fixedArea?.name ?? platform.name)
+        #if os(iOS)
+        .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+        #endif
         .onAppear { searchable = platform.searchable }
         #if os(macOS)
         .toolbar { Button { reload() } label: { Image(systemName: "arrow.clockwise") }.disabled(loader != nil).accessibilityLabel(L10n.text("Refresh")) }
@@ -342,6 +345,9 @@ private struct LiveSubcategoryPicker: View {
         }
         .screenBackdrop()
         .screenTitle(group.name)
+        #if os(iOS)
+        .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+        #endif
     }
 
     private func tile(_ area: LiveArea) -> some View {
@@ -566,8 +572,8 @@ struct LiveSearchResults: View {
             if !channels.isEmpty {
                 VStack(alignment: .leading, spacing: Layout.headerSpacing) {
                     SectionHeader(title: L10n.text("Live Channels"))
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
-                        ForEach(channels.prefix(60)) { ChannelCard(channel: $0, play: watch) }
+                    LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
+                        ForEach(channels.prefix(60)) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch) }
                     }
                 }
             }

@@ -11,6 +11,15 @@ public enum DoubanRating {
         public let score: Score?
     }
 
+    /// A card in Douban's own search: what the manual matcher lists for the viewer to pick from.
+    public struct Suggestion: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let title: String
+        public let year: Int?
+        public let detail: String
+        public let picture: URL?
+    }
+
     public struct Score: Codable, Hashable, Sendable {
         public let value: Double
         public let count: Int
@@ -82,6 +91,31 @@ public enum DoubanRating {
         return match
     }
 
+    /// Douban's own search cards for a name, for the manual matcher to list and the viewer to pick from. The name may
+    /// carry the year the way sources write it ("尘缘2026"): the bare name is searched too.
+    public static func suggestions(_ query: String, limit: Int = 10,
+                                   session: URLSession = .shared) async throws -> [Suggestion] {
+        guard subjectID(query) == nil else { return [] }
+        var found: [Suggestion] = []
+        var seen = Set<String>()
+        var failure: Error?
+        for text in searchQueries(query) {
+            try Task.checkCancellation()
+            let cards: [Suggestions.Card]
+            do { cards = try await suggest(text, session: session).cards } catch { failure = error; continue }
+            for card in cards {
+                guard let id = card.subjectID, seen.insert(id).inserted else { continue }
+                let title = card.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !title.isEmpty else { continue }
+                found.append(Suggestion(id: id, title: title, year: card.year, detail: card.card_subtitle ?? "",
+                                        picture: card.picture.flatMap(URL.init(string:))))
+                if found.count >= limit { return found }
+            }
+        }
+        if found.isEmpty, let failure { throw failure }
+        return found
+    }
+
     /// Identify a source's title directly on Douban. Accept an unambiguous candidate with a matching year
     /// or credited person. A known provider ID bypasses text matching.
     /// `searches` false: only a Douban ID the viewer or the source gave counts, with no search by name.
@@ -91,7 +125,7 @@ public enum DoubanRating {
             return try await subject(id, session: session)
         }
         guard searches else { return nil }
-        let year = (video.year ?? listVideo.year).flatMap(Int.init)
+        let year = (video.year ?? listVideo.year).flatMap(Int.init) ?? titleYear(video.name) ?? titleYear(listVideo.name)
         let credits = Set((video.credits ?? listVideo.credits ?? []).map { titleKey($0.name) })
         guard year != nil || !credits.isEmpty else { return nil }
 
@@ -108,16 +142,30 @@ public enum DoubanRating {
             mediaType = number == nil ? nil : .tv
         }
         let season = mediaType == .movie ? nil : number
-        let titles = Set((mediaType == .movie ? [video.name, listVideo.name] : [parsed.core, listTitle.core]).map(titleKey))
+        let titles = Set((mediaType == .movie ? [video.name, listVideo.name] : [parsed.core, listTitle.core])
+            .flatMap { titleKeys($0) })
         let cacheKey = "source-\(key)-\(video.name)-\(year ?? 0)-\(season ?? 0)"
         if let cached = Cache.read(cacheKey) { return cached.match }
 
-        var suggestions = try await suggest(video.name, session: session)
-        if suggestions.cards.isEmpty, titleKey(video.name) != titleKey(listVideo.name) {
-            suggestions = try await suggest(listVideo.name, session: session)
+        var cards: [Suggestions.Card] = []
+        var seenCards = Set<String>()
+        var searched = Set<String>()
+        var failure: Error?
+        for name in [video.name, listVideo.name] {
+            for query in searchQueries(name) where searched.insert(titleKey(query)).inserted {
+                try Task.checkCancellation()
+                let found: [Suggestions.Card]
+                do { found = try await suggest(query, session: session).cards } catch { failure = error; continue }
+                for card in found {
+                    guard year == nil || card.year == nil || card.year == year,
+                          let id = card.subjectID, seenCards.insert(id).inserted else { continue }
+                    cards.append(card)
+                }
+                if cards.count >= 8 { break }
+            }
         }
-        let ids = suggestions.cards.filter { year == nil || $0.year == nil || $0.year == year }
-            .compactMap(\.subjectID)
+        let ids = cards.compactMap(\.subjectID)
+        if ids.isEmpty, let failure { throw failure }
         var checked = Set<String>()
         var matches: [(match: Match, creditAgrees: Bool)] = []
         for id in ids where checked.count < 5 && checked.insert(id).inserted {
@@ -125,7 +173,9 @@ public enum DoubanRating {
             let candidate = try await fetchSubject(id: id, mediaType: mediaType ?? .movie, session: session)
             guard let candidate, let match = candidate.match(id: id), mediaType == nil || candidate.type == mediaType,
                   match.season == season, year == nil || candidate.year == year.map(String.init),
-                  candidate.names.contains(where: { titles.contains(titleKey(match.mediaType == .movie ? $0 : seasonTitle($0).core)) }),
+                  candidate.names.contains(where: {
+                      !titleKeys(match.mediaType == .movie ? $0 : seasonTitle($0).core).isDisjoint(with: titles)
+                  }),
                   year != nil || !candidate.creditNames.isDisjoint(with: credits) else { continue }
             matches.append((match, !candidate.creditNames.isDisjoint(with: credits)))
         }
@@ -196,7 +246,8 @@ public enum DoubanRating {
         do {
             let details = year == nil || name.isEmpty
                 ? try await TMDBMatch.details(mediaType, id: tmdbID, season: nil, session: session) : nil
-            guard let year = year ?? details?.year else { return nil }
+            guard let year = year ?? details?.year
+                    ?? titleYear(details?.name ?? name) ?? titleYear(details?.originalName ?? originalName) else { return nil }
             let match = try await searchMatch(name: details?.name ?? name, originalName: details?.originalName ?? originalName, year: year,
                                               mediaType: mediaType, session: session)
             let score = match?.score
@@ -276,7 +327,9 @@ public enum DoubanRating {
             let names = [title, original_title].compactMap { $0 }
             if mediaType == .tv && names.contains(where: DoubanRating.isLaterSeason) { return false }
             let bases = mediaType == .tv ? names.compactMap(DoubanRating.firstSeasonBase) : []
-            return (names + (aka ?? []) + bases).contains { titles.contains(DoubanRating.titleKey($0)) }
+            return (names + (aka ?? []) + bases).contains {
+                !DoubanRating.titleKeys($0).isDisjoint(with: titles)
+            }
         }
 
         func matchesSeason(_ season: Int, titles: Set<String>, year: Int) -> Bool {
@@ -284,7 +337,7 @@ public enum DoubanRating {
             let names = [title, original_title].compactMap { $0 }
             return names.contains { name in
                 let parsed = DoubanRating.seasonTitle(name)
-                return parsed.season == season && titles.contains(DoubanRating.titleKey(parsed.core))
+                return parsed.season == season && !DoubanRating.titleKeys(parsed.core).isDisjoint(with: titles)
             }
         }
     }
@@ -293,7 +346,9 @@ public enum DoubanRating {
         struct Card: Decodable {
             let type: String
             let url: String?
+            let title: String?
             let card_subtitle: String?
+            let picture: String?
 
             var subjectID: String? {
                 guard type == "movie", let url else { return nil }
@@ -301,16 +356,82 @@ public enum DoubanRating {
             }
 
             var year: Int? {
-                card_subtitle?.components(separatedBy: " / ").dropFirst().first.flatMap(Int.init)
+                card_subtitle?.components(separatedBy: " / ").compactMap {
+                    Int($0.trimmingCharacters(in: .whitespaces))
+                }.first { (1888...2100).contains($0) }
             }
         }
 
         let cards: [Card]
     }
 
+    /// A parenthesized release year at the end of a title ("尘缘（2026）"), never part of the name itself.
+    private static let bracketedYear = try! NSRegularExpression(
+        pattern: #"\s*[（(\[【]\s*((?:18|19|20)\d{2})\s*[）)\]】]\s*$"#)
+    /// A bare release year glued to the end of a name ("尘缘2026").
+    private static let bareYear = try! NSRegularExpression(pattern: #"(?<!\d)((?:19|20)\d{2})\s*$"#)
+
     static func titleKey(_ title: String) -> String {
-        title.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
-            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        TitleMatch.normalize(title)
+    }
+
+    /// The keys a title can match under: its own name, and that name without a release year it carries.
+    /// "尘缘2026", "尘缘（2026）" and "尘缘" all share "尘缘".
+    static func titleKeys(_ title: String) -> Set<String> {
+        var keys: Set<String> = [titleKey(title)]
+        if let base = titleWithoutYear(title) { keys.insert(titleKey(base)) }
+        keys.remove("")
+        return keys
+    }
+
+    /// A title without a release year at its end. A bare year is only taken off when it is plausible (this year or
+    /// earlier), so "Blade Runner 2049" and "机动搜查队404" keep their names.
+    static func titleWithoutYear(_ title: String) -> String? {
+        let value = title.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? title
+        let head: String
+        if let found = bracketedYear.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+           let range = Range(found.range, in: value) {
+            head = String(value[..<range.lowerBound])
+        } else if let found = bareYear.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+                  let digits = Range(found.range(at: 1), in: value), let year = Int(value[digits]),
+                  year <= Calendar.current.component(.year, from: Date()) + 2,
+                  let range = Range(found.range, in: value) {
+            head = String(value[..<range.lowerBound])
+        } else {
+            return nil
+        }
+        let base = head.trimmingCharacters(in: CharacterSet(charactersIn: " -_·:：,，.。|/"))
+        return base.isEmpty ? nil : base
+    }
+
+    /// A four-digit release year written at the end of a title: "尘缘2026" or "尘缘（2026）".
+    static func titleYear(_ title: String) -> Int? {
+        let value = title.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? title
+        for pattern in [bracketedYear, bareYear] {
+            let range = NSRange(value.startIndex..., in: value)
+            guard let found = pattern.firstMatch(in: value, range: range),
+                  let digits = Range(found.range(at: 1), in: value), let year = Int(value[digits]) else { continue }
+            if pattern === bareYear, year > Calendar.current.component(.year, from: Date()) + 2 { continue }
+            guard let full = Range(found.range, in: value) else { continue }
+            let head = value[..<full.lowerBound]
+                .trimmingCharacters(in: CharacterSet(charactersIn: " -_·:：,，.。|/（([【"))
+            if !head.isEmpty { return year }
+        }
+        return nil
+    }
+
+    /// What to type into Douban's own search: the title as written, then without a year it carries, then without a
+    /// season or parenthetical note. Douban's suggestions want the bare name ("尘缘" finds "尘缘（2026）").
+    static func searchQueries(_ title: String) -> [String] {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        var values = [trimmed]
+        if let base = titleWithoutYear(trimmed) { values.append(base) }
+        let core = seasonTitle(trimmed).core
+        if !core.isEmpty, core != trimmed { values.append(core) }
+        if let base = titleWithoutYear(core) { values.append(base) }
+        var seen = Set<String>()
+        return values.filter { !$0.isEmpty && seen.insert(titleKey($0)).inserted }
     }
 
     private static func seasonTitle(_ title: String) -> (core: String, season: Int?) {
@@ -344,20 +465,25 @@ public enum DoubanRating {
                                     season: Int? = nil, session: URLSession) async throws -> Match? {
         var names = [name, originalName].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if season != nil { names = names.map { SeasonTitles.parse($0).core }.filter { !$0.isEmpty } }
-        let titles = Set(names.map(titleKey))
+        let titles = Set(names.flatMap { titleKeys($0) })
+        let cleaned = names.flatMap { searchQueries($0) }
         let queries = season.map { number in
-            names.map { name in
+            cleaned.flatMap { name in
                 name.range(of: #"\p{Han}"#, options: .regularExpression) != nil
-                    ? "\(name) 第\(SeasonTitles.chinese(number) ?? String(number))季"
-                    : "\(name) Season \(number)"
-            } + names
-        } ?? names
+                    ? ["\(name) 第\(SeasonTitles.chinese(number) ?? String(number))季", name]
+                    : ["\(name) Season \(number)", name]
+            }
+        } ?? cleaned
         var searched: Set<String> = []
         var checked: Set<String> = []
         var firstSeasons: [Match] = []
+        var failure: Error?
+        var answered = false
         for query in queries where !query.isEmpty && searched.insert(titleKey(query)).inserted {
             try Task.checkCancellation()
-            let suggestions = try await suggest(query, session: session)
+            let suggestions: Suggestions
+            do { suggestions = try await suggest(query, session: session) } catch { failure = error; continue }
+            answered = true
             var works: [Match] = []
             let candidates = suggestions.cards.filter { $0.year == nil || $0.year == year }
             for id in candidates.compactMap(\.subjectID).prefix(5) where checked.insert(id).inserted {
@@ -377,6 +503,7 @@ public enum DoubanRating {
             }
             if !works.isEmpty { return works.count == 1 ? works.first : nil }
         }
+        if !answered, let failure { throw failure }
         return firstSeasons.count == 1 ? firstSeasons.first : nil
     }
 

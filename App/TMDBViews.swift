@@ -14,30 +14,103 @@ extension DoubanRating.Score {
 struct DoubanSubjectEditor: View {
     @Environment(\.dismiss) private var dismiss
     let current: String?
+    /// The title's own name, offered as the search text until the viewer matches a subject.
+    var suggestion: String = ""
     var accepts: (DoubanRating.Match) -> Bool = { _ in true }
     let save: (DoubanRating.Match) -> Void
     @State private var input = ""
     @State private var lookupID: String?
+    @State private var searchID: String?
+    @State private var results: [DoubanRating.Suggestion] = []
     @State private var match: DoubanRating.Match?
     @State private var failed = false
+    @State private var rejected = false
+    @State private var searched = false
 
     @FocusState private var fieldFocused: Bool
 
+    private var trimmedInput: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var busy: Bool { lookupID != nil || searchID != nil }
+    private var canSearch: Bool { !trimmedInput.isEmpty && !busy }
+
     var body: some View {
         content
-            .onAppear { input = current ?? ""; fieldFocused = input.isEmpty }
+            .onAppear {
+                input = current ?? suggestion
+                fieldFocused = trimmedInput.isEmpty
+            }
             .task(id: lookupID) {
                 guard let id = lookupID else { return }
                 let result = try? await DoubanRating.subject(id)
                 guard !Task.isCancelled else { return }
                 match = result.flatMap { accepts($0) ? $0 : nil }
+                rejected = result != nil && match == nil
                 failed = match == nil
                 lookupID = nil
             }
+            .task(id: searchID) {
+                guard let query = searchID else { return }
+                do {
+                    let found = try await DoubanRating.suggestions(query)
+                    guard !Task.isCancelled else { return }
+                    results = found
+                } catch {
+                    if !Task.isCancelled { failed = true }
+                }
+                searched = true
+                searchID = nil
+            }
     }
 
-    private var canSearch: Bool { DoubanRating.subjectID(input) != nil && lookupID == nil }
-    private func search() { if canSearch { lookupID = DoubanRating.subjectID(input) } }
+    private func search() {
+        let text = trimmedInput
+        guard !text.isEmpty, !busy else { return }
+        reset()
+        if let id = DoubanRating.subjectID(text) { lookupID = id } else { searchID = text }
+    }
+
+    private func pick(_ suggestion: DoubanRating.Suggestion) {
+        reset()
+        lookupID = suggestion.id
+    }
+
+    private func reset() {
+        match = nil
+        failed = false
+        rejected = false
+        searched = false
+        results = []
+        lookupID = nil
+        searchID = nil
+    }
+
+    private func subtitle(for suggestion: DoubanRating.Suggestion) -> String {
+        if !suggestion.detail.isEmpty { return suggestion.detail }
+        return suggestion.year.map(String.init) ?? ""
+    }
+
+    @ViewBuilder private var resultRows: some View {
+        ForEach(results) { suggestion in
+            Button { pick(suggestion) } label: {
+                HStack(spacing: 12) {
+                    PosterImage(url: suggestion.picture, symbol: "film")
+                        .frame(width: 40, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(suggestion.title).font(.headline).foregroundStyle(.primary)
+                        let detail = subtitle(for: suggestion)
+                        if !detail.isEmpty {
+                            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("douban.search.result.\(suggestion.id)")
+        }
+    }
 
     #if os(iOS)
     /// A form sheet like the app's other editors: the bare dialog the Mac uses filled a whole iPhone sheet with an
@@ -46,15 +119,15 @@ struct DoubanSubjectEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(L10n.text("Douban link or ID"), text: $input)
+                    TextField(L10n.text("Douban link, ID, or name"), text: $input)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search).onSubmit(search)
                         .focused($fieldFocused)
-                        .onChange(of: input) { _, _ in match = nil; failed = false; lookupID = nil }
+                        .onChange(of: input) { _, _ in reset() }
                 } footer: {
-                    Text(L10n.text("Paste the link to the title's Douban page, or the number in it."))
+                    Text(L10n.text("Paste the title's Douban page link or its ID, or search Douban by name."))
                 }
-                if lookupID != nil {
+                if busy {
                     Section { HStack(spacing: 10) { ProgressView(); Text(L10n.text("Searching…")).foregroundStyle(.secondary) } }
                 } else if let match {
                     Section {
@@ -65,11 +138,25 @@ struct DoubanSubjectEditor: View {
                         }
                         .padding(.vertical, 2)
                     }
+                } else if rejected {
+                    Section {
+                        Label(L10n.text("This Douban title doesn't fit the selected season."),
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                    }
                 } else if failed {
                     Section {
                         Label(L10n.text("Could not find a matching Douban title."), systemImage: "exclamationmark.magnifyingglass")
                             .foregroundStyle(.secondary)
                     }
+                } else if searched && results.isEmpty {
+                    Section {
+                        Label(L10n.text("No Douban results."), systemImage: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !busy && !results.isEmpty {
+                    Section(L10n.text("Douban Results")) { resultRows }
                 }
             }
             .navigationTitle(L10n.text("Match Douban Title"))
@@ -89,16 +176,29 @@ struct DoubanSubjectEditor: View {
     }
     #else
     private var content: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             Text(L10n.text("Match Douban Title")).font(.headline)
-            TextField(L10n.text("Douban link or ID"), text: $input)
-                .onChange(of: input) { _, _ in match = nil; failed = false; lookupID = nil }
-            if let match {
+            TextField(L10n.text("Douban link, ID, or name"), text: $input)
+                .onSubmit(search)
+                .onChange(of: input) { _, _ in reset() }
+            if busy {
+                HStack(spacing: 8) { ProgressView(); Text(L10n.text("Searching…")).foregroundStyle(.secondary) }
+            } else if let match {
                 Text(match.title).font(.headline)
                 if let score = match.score { Text(score.caption).foregroundStyle(.secondary) }
                 else { Text(L10n.text("This title has no Douban score yet.")).foregroundStyle(.secondary) }
+            } else if rejected {
+                Text(L10n.text("This Douban title doesn't fit the selected season.")).foregroundStyle(.secondary)
             } else if failed {
                 Text(L10n.text("Could not find a matching Douban title.")).foregroundStyle(.secondary)
+            } else if searched && results.isEmpty {
+                Text(L10n.text("No Douban results.")).foregroundStyle(.secondary)
+            }
+            if !busy && !results.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) { resultRows }
+                }
+                .frame(maxHeight: 240)
             }
             HStack {
                 Button(L10n.text("Cancel")) { dismiss() }
@@ -106,12 +206,11 @@ struct DoubanSubjectEditor: View {
                     Button(L10n.text("Save")) { save(match); dismiss() }
                 } else {
                     Button(L10n.text("Search"), action: search).disabled(!canSearch)
-                    if lookupID != nil { ProgressView() }
                 }
             }
         }
         .padding(24)
-        .frame(idealWidth: 440)
+        .frame(idealWidth: 460)
     }
     #endif
 }

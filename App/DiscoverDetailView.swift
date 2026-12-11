@@ -107,7 +107,8 @@ struct DiscoverDetailView: View {
         let season = seasonRatingTitle?.season
         let oneSeason = seasons.count == 1
         let knownID = usesDoubanItem ? doubanItem?.id : nil
-        return DoubanSubjectEditor(current: DoubanRating.chosenSubject(for: key) ?? knownID, accepts: { match in
+        return DoubanSubjectEditor(current: DoubanRating.chosenSubject(for: key) ?? knownID,
+                                   suggestion: searchName, accepts: { match in
             guard item.mediaType == match.mediaType else { return false }
             return match.season == season || (match.season == nil && season == 1 && oneSeason)
         }) { match in
@@ -356,7 +357,7 @@ struct DiscoverDetailView: View {
                 .accessibilityIdentifier(doubanScore == nil ? "rating.\(item.key)" : "rating.douban.\(item.key)")
                 #if !os(tvOS)
                 .contextMenu {
-                    if doubanScore != nil { Button(L10n.text("Match Douban Title"), systemImage: "link") { editingDouban = true } }
+                    Button(L10n.text("Match Douban Title"), systemImage: "link") { editingDouban = true }
                 }
                 #endif
             // A match with too few ratings has no score (#2901): the page showed nothing different
@@ -368,15 +369,11 @@ struct DiscoverDetailView: View {
                     .lineLimit(1)
             }
             #if !os(tvOS)
-            // A bare link glyph right after the scores reads as a link to Douban, but it opens the manual
-            // matcher (#2898). Show it only while the score still needs to be matched: once a score is
-            // shown keep the button for a match the viewer made, so it can still be changed; an automatic match is
-            // corrected from the scores' context menu.
-            if doubanScore == nil || DoubanRating.chosenSubject(for: doubanChoiceKey) != nil {
-                Button { editingDouban = true } label: { Image(systemName: "link").font(.system(size: size * 0.85)) }
-                    .accessibilityLabel(L10n.text("Match Douban Title"))
-                    .accessibilityIdentifier("discover.douban.match")
-            }
+            // A bare link glyph right after the scores reads as a link to Douban, but it opens the manual matcher
+            // (#2898). Keep it there always: it is how a missing score is added and a wrong automatic match is fixed.
+            Button { editingDouban = true } label: { Image(systemName: "link").font(.system(size: size * 0.85)) }
+                .accessibilityLabel(L10n.text("Match Douban Title"))
+                .accessibilityIdentifier("discover.douban.match")
             #endif
         }
     }

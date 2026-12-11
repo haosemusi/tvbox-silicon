@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { doubanScore, pick, sameName } from "../src/douban.ts";
+import { doubanScore, nameWithoutYear, pick, sameName } from "../src/douban.ts";
 import { doubanKey, LIBRARY_LIMIT, type RatingSource, type Ratings, readLibraryTitles, withRatings } from "../src/ratings.ts";
 
 type Answer = (url: string) => Response;
@@ -16,6 +16,34 @@ test("names match across width, case and punctuation", () => {
   assert.equal(pick(cards, { type: "tv", id: 9, names: ["古乐风华录"], year: 2020 }), null, "years too far apart");
   assert.equal(pick([...cards, { id: "3", title: "古乐风华录", year: 2026, unrated: false }], { type: "tv", id: 9, names: ["古乐风华录"] }), null, "two the same: none");
   assert.equal(pick([{ id: "4", title: "献鱼 第一季", year: 2025, unrated: false }], { type: "tv", id: 9, names: ["献鱼"], year: 2025 })?.id, "4");
+});
+
+test("names carrying their year match Douban's parenthesized year", () => {
+  assert.equal(nameWithoutYear("尘缘2026"), "尘缘");
+  assert.equal(nameWithoutYear("尘缘（2026）"), "尘缘");
+  assert.equal(nameWithoutYear("Blade Runner 2049"), null);
+  assert.equal(nameWithoutYear("机动搜查队404"), null);
+  const cards = [{ id: "9", title: "尘缘（2026）", year: 2026, unrated: false }];
+  assert.equal(pick(cards, { type: "tv", id: 1, names: ["尘缘2026"], year: 2026 })?.id, "9");
+  assert.equal(pick([{ id: "9", title: "尘缘", year: 2026, unrated: false }],
+    { type: "tv", id: 1, names: ["尘缘2026"], year: 2026 })?.id, "9");
+});
+
+test("Douban's search falls back to the bare name", async () => {
+  const seen: string[] = [];
+  const answer = (url: string) => {
+    if (url.includes("wikidata")) return wikidata();
+    if (url.includes("search_suggest")) {
+      const query = new URL(url).searchParams.get("q");
+      return Response.json({ cards: query === "尘缘"
+        ? [{ type: "movie", url: "https://movie.douban.com/subject/99/", title: "尘缘（2026）", year: "2026", card_subtitle: "7.5 / 2026" }]
+        : [] });
+    }
+    return subject(7.5, 500);
+  };
+  assert.deepEqual(await doubanScore(fetcher(answer, seen), { type: "tv", id: 1, names: ["尘缘2026"], year: 2026 }),
+    { rating: 7.5, votes: 500 });
+  assert.ok(seen.some((url) => new URL(url).searchParams.get("q") === "尘缘"));
 });
 
 test("Wikidata's subject first, else Douban's search", async () => {

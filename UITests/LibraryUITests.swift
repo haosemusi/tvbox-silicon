@@ -207,30 +207,27 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(channel.waitForExistence(timeout: 15))
     }
 
-    @MainActor func testLivePlaybackShowsTitleBelowVideoAndKeepsTheFullToolbar() {
+    @MainActor func testLivePlaybackShowsTitleAndChannelsWithoutVODControls() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = launch("live", page: nil, extra: ["-qaPlayChannel", "0"])
         let back = app.buttons["player.close"]
         let title = app.staticTexts["player.liveTitle"]
         let options = app.buttons["player.options"]
-        let subtitles = app.buttons["player.subtitlesMenu"]
         let playPause = app.buttons["player.playPause"]
         XCTAssertTrue(options.waitForExistence(timeout: 20))
         XCTAssertTrue(playPause.waitForExistence(timeout: 10))
         XCTAssertTrue(back.isHittable)
         XCTAssertTrue(title.exists)
-        XCTAssertTrue(app.buttons["player.danmakuMenu"].isHittable)
-        XCTAssertTrue(subtitles.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["player.liveChannelList"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["player.channels"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["player.danmakuMenu"].exists)
+        XCTAssertFalse(app.buttons["player.subtitlesMenu"].exists)
         XCTAssertFalse(app.buttons["player.liveMore"].exists)
 
         let videoTop = back.frame.midY - 38
         XCTAssertEqual(playPause.frame.midY, videoTop + app.frame.width * 9 / 32, accuracy: 4)
         XCTAssertGreaterThan(title.frame.minY, videoTop + app.frame.width * 9 / 16)
-
-        subtitles.tap()
-        XCTAssertTrue(app.buttons["添加字幕文件…"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["字幕设置"].exists)
     }
 
     @MainActor func testDoubleTappingWatchNowTabScrollsToTop() throws {

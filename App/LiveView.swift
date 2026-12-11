@@ -125,7 +125,10 @@ struct LiveView: View {
     private var favoriteRooms: some View {
         let channels = favoriteChannels
         let hasLiveRooms = channels.contains { liveFavorites[$0.id] != nil }
-        let failed = channels.contains { favoriteFailures.contains($0.id) }
+        // One unreachable room among several is request noise, not a section-wide failure: the
+        // other rooms still show, and the next refresh asks again. Only say so when nothing could
+        // be checked at all.
+        let allFailed = !channels.isEmpty && favoriteFailures.count == channels.count
         return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             HStack {
                 SectionHeader(title: L10n.text("Live Now"))
@@ -142,11 +145,11 @@ struct LiveView: View {
             }
             if hasLiveRooms {
                 FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision, horizontal: true)
-            } else if !checkingFavorites, !failed {
+            } else if !checkingFavorites, !allFailed {
                 Text(L10n.text(channels.isEmpty ? "No Favorite Live Rooms Yet" : "No Favorite Rooms Are Live"))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
-            if failed {
+            if allFailed {
                 Text(L10n.text("Some favorite rooms could not be checked."))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
@@ -203,7 +206,9 @@ struct LiveView: View {
         }
         await withTaskGroup(of: (String, Result<LiveRoom?, Error>).self) { group in
             var pending = channels.makeIterator()
-            for _ in 0..<6 {
+            // Three at a time, like the On-Air badge probe: a platform script often shares one
+            // runtime, and asking every favorite room at once made transient failures more likely.
+            for _ in 0..<3 {
                 guard let channel = pending.next() else { break }
                 group.addTask { await lookup(channel) }
             }
@@ -213,7 +218,7 @@ struct LiveView: View {
                 case .success(let room): rooms[id] = room
                 case .failure(let error):
                     failures.insert(id)
-                    Diagnostics.shared.failure("live", "favorite room status", error)
+                    Diagnostics.shared.failure("live", "favorite room status \(channels.first { $0.id == id }?.name ?? id)", error)
                 }
                 if let channel = pending.next() { group.addTask { await lookup(channel) } }
             }
@@ -234,6 +239,7 @@ private extension Store {
 
 private struct FavoriteLiveRooms: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
     @Binding var rooms: [String: LiveRoom]
     @Binding var previewRevision: UUID
     var horizontal = false
@@ -268,6 +274,9 @@ private struct FavoriteLiveRooms: View {
             }
             .screenBackdrop()
             .screenTitle(L10n.text("Live Now"))
+            #if os(iOS)
+            .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+            #endif
         }
     }
 
@@ -341,10 +350,6 @@ struct LiveSourceGrid: View {
     /// The playlists in one section per subscription (#815), as the Live tab shows them.
     var grouped = false
     @State private var removing: (source: LiveSource, entry: SubscriptionEntry)?
-    /// Playlist sections the viewer folded. Every section starts open and stays as the viewer left it: a fold is saved
-    /// and comes back on the next visit and launch, the same as the source groups (#517, #3126).
-    @State private var collapsed: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Self.foldKey) ?? [])
-    private static let foldKey = "live.foldedSections"
     var body: some View {
         let platforms = sources.compactMap(\.platform)
         let playlists = sources.filter { !$0.isBuiltIn }
@@ -352,11 +357,30 @@ struct LiveSourceGrid: View {
         VStack(alignment: .leading, spacing: titled ? Layout.sectionSpacing : Layout.cardSpacing) {
             if !platforms.isEmpty {
                 VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-                    if titled { SectionHeader(title: L10n.text("Live Platforms")) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.cardSpacing) {
-                        ForEach(platforms) { platform in
-                            RouteLink { LivePlatformView(platform: platform) } label: { LivePlatformCard(platform: platform) }.tileButton()
-                                .contextMenu { hideButton(platform.source) }
+                    HStack {
+                        if titled { SectionHeader(title: L10n.text("Live Platforms")) }
+                        Spacer(minLength: 0)
+                        if titled, platforms.count > LivePreviewMetrics.limit {
+                            LiveSeeAllLink(id: "live.platforms.seeAll") { LivePlatformsPage() }
+                        }
+                    }
+                    if titled {
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: Layout.cardSpacing) {
+                                ForEach(platforms.prefix(LivePreviewMetrics.limit)) { platform in
+                                    LivePlatformLink(platform: platform).frame(width: LivePreviewMetrics.width)
+                                }
+                            }
+                            #if os(tvOS)
+                            .padding(.horizontal, 20).padding(.vertical, 18)
+                            #endif
+                        }
+                        #if !os(macOS)
+                        .scrollIndicators(.hidden)
+                        #endif
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.cardSpacing) {
+                            ForEach(platforms) { platform in LivePlatformLink(platform: platform) }
                         }
                     }
                 }.tvFocusSection()
@@ -378,37 +402,19 @@ struct LiveSourceGrid: View {
     }
 
     private func playlistSection(_ title: String, _ playlists: [LiveSource]) -> some View {
-        let folded = collapsed.contains(title)
-        return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            if titled {
-                Button {
-                    var next = collapsed
-                    if folded { next.remove(title) } else { next.insert(title) }
-                    UserDefaults.standard.set(next.sorted(), forKey: Self.foldKey)
-                    withAnimation(.smooth) { collapsed = next }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: folded ? "chevron.right" : "chevron.down")
-                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        SectionHeader(title: title)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(title)
-            }
-            if !folded {
-                LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
-                    ForEach(playlists) { source in
-                        RouteLink { ChannelListView(source: source) } label: { LiveSourceCard(source: source) }.tileButton()
-                            .contextMenu {
-                                hideButton(source)
-                                if let entry = store.playlistSubscription(source) {
-                                    Button(role: .destructive) { removing = (source, entry) } label: {
-                                        Label(L10n.text("Remove Playlist"), systemImage: "trash")
-                                    }
+        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+            if titled { SectionHeader(title: title) }
+            LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
+                ForEach(playlists) { source in
+                    RouteLink { ChannelListView(source: source) } label: { LiveSourceCard(source: source) }.tileButton()
+                        .contextMenu {
+                            hideButton(source)
+                            if let entry = store.playlistSubscription(source) {
+                                Button(role: .destructive) { removing = (source, entry) } label: {
+                                    Label(L10n.text("Remove Playlist"), systemImage: "trash")
                                 }
                             }
-                    }
+                        }
                 }
             }
         }.tvFocusSection()
@@ -418,6 +424,57 @@ struct LiveSourceGrid: View {
         Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([source], hidden: true) } } label: {
             Label(L10n.text("Hide"), systemImage: "eye.slash")
         }
+    }
+}
+
+private enum LivePreviewMetrics {
+    static let limit = 5
+    #if os(tvOS)
+    static let width: CGFloat = 320
+    #else
+    static let width: CGFloat = 180
+    #endif
+}
+
+/// A built-in live platform, opened from the Live tab's preview row or its See All page.
+private struct LivePlatformLink: View {
+    @Environment(Store.self) private var store
+    let platform: LivePlatform
+
+    var body: some View {
+        RouteLink { LivePlatformView(platform: platform) } label: { LivePlatformCard(platform: platform) }
+            .tileButton()
+            .contextMenu {
+                Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([platform.source], hidden: true) } } label: {
+                    Label(L10n.text("Hide"), systemImage: "eye.slash")
+                }
+            }
+    }
+}
+
+private struct LivePlatformsPage: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ScrollView {
+            Group {
+                let platforms = store.liveSources.compactMap(\.platform)
+                if platforms.isEmpty {
+                    Text(L10n.text("All Live TV Is Hidden")).font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)],
+                              spacing: Layout.cardSpacing) {
+                        ForEach(platforms) { platform in LivePlatformLink(platform: platform) }
+                    }
+                }
+            }.pageContainer()
+        }
+        .screenBackdrop()
+        .screenTitle(L10n.text("Live Platforms"))
+        #if os(iOS)
+        .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+        #endif
     }
 }
 
@@ -532,14 +589,17 @@ struct ChannelListView: View {
                     EmptyResults(symbol: "magnifyingglass", title: L10n.text("No Matching Channels"))
                 }
                 if !filtered.isEmpty {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
-                        ForEach(filtered) { ChannelCard(channel: $0, play: watch) }
+                    LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
+                        ForEach(filtered) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch) }
                     }
                 }
             }.pageContainer()
         }
         .screenBackdrop()
         .catalogSearchable(text: $query, prompt: L10n.text("Search channels")).screenTitle(source.name)
+        #if os(iOS)
+        .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+        #endif
         .toolbar {
             ChannelResponseTimesButton()
             Button { editingGuide = true } label: { Image(systemName: "calendar") }.accessibilityLabel(L10n.text("Program Guide"))
@@ -965,10 +1025,11 @@ struct FavoritesView: View {
     private var liveSection: some View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             SectionHeader(title: L10n.text("Live TV"))
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
+            LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
                 ForEach(store.favorites.liveChannels) { channel in
                     // The other favorite channels are the ones to switch through in the player (#1010).
-                    ChannelCard(channel: channel, showsStatus: true) { store.watchFavorite($0) }
+                    ChannelCard(channel: channel, showsStatus: true, compact: Layout.usesCompactChannelCards,
+                                play: { store.watchFavorite($0) })
                 }
             }
         }
@@ -1041,25 +1102,31 @@ private struct FavoriteLiveAreasSection: View {
     let areas: [FavoriteLiveArea]
     let platforms: [LivePlatform]
 
-    private var compact: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        false
-        #endif
-    }
-    private let previewLimit = 6
-
     var body: some View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             HStack {
                 SectionHeader(title: L10n.text("Favorite Live Categories"))
-                if compact, areas.count > previewLimit {
-                    Spacer(minLength: 0)
+                Spacer(minLength: 0)
+                if areas.count > LivePreviewMetrics.limit {
                     LiveSeeAllLink(id: "live.favoriteCategories.seeAll") { FavoriteLiveAreasPage() }
                 }
             }
-            FavoriteLiveAreasGrid(areas: compact ? Array(areas.prefix(previewLimit)) : areas, platforms: platforms, compact: compact)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: Layout.cardSpacing) {
+                    ForEach(areas.prefix(LivePreviewMetrics.limit)) { favorite in
+                        FavoriteLiveAreaCard(favorite: favorite,
+                                             platform: platforms.first { $0.id == favorite.platformID },
+                                             compact: true)
+                            .frame(width: LivePreviewMetrics.width)
+                    }
+                }
+                #if os(tvOS)
+                .padding(.horizontal, 20).padding(.vertical, 18)
+                #endif
+            }
+            #if !os(macOS)
+            .scrollIndicators(.hidden)
+            #endif
         }
         .tvFocusSection()
     }
@@ -1067,6 +1134,15 @@ private struct FavoriteLiveAreasSection: View {
 
 private struct FavoriteLiveAreasPage: View {
     @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    private var compact: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         ScrollView {
@@ -1075,17 +1151,19 @@ private struct FavoriteLiveAreasPage: View {
                     Text(L10n.text("No Favorites Yet")).font(.subheadline).foregroundStyle(.secondary)
                 } else {
                     FavoriteLiveAreasGrid(areas: store.favorites.liveAreas,
-                                          platforms: store.allLiveSources.compactMap(\.platform), compact: true)
+                                          platforms: store.allLiveSources.compactMap(\.platform), compact: compact)
                 }
             }.pageContainer()
         }
         .screenBackdrop()
         .screenTitle(L10n.text("Favorite Live Categories"))
+        #if os(iOS)
+        .background { EdgeSwipeBack(enabled: true, hidesNavigationBar: false, goBack: { dismiss() }) }
+        #endif
     }
 }
 
 private struct FavoriteLiveAreasGrid: View {
-    @Environment(Store.self) private var store
     let areas: [FavoriteLiveArea]
     let platforms: [LivePlatform]
     let compact: Bool
@@ -1095,25 +1173,39 @@ private struct FavoriteLiveAreasGrid: View {
             : [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)]
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(areas) { favorite in
-                shortcut(favorite, platform: platforms.first { $0.id == favorite.platformID })
-                    .rowCardButton()
-                    .contextMenu {
-                        Button(L10n.text("Remove from Favorites"), systemImage: "heart.slash") { store.favorites.toggle(favorite) }
-                    }
-                    .accessibilityIdentifier("live.favoriteCategory.\(favorite.platformID).\(favorite.area.id)")
+                FavoriteLiveAreaCard(favorite: favorite,
+                                     platform: platforms.first { $0.id == favorite.platformID },
+                                     compact: compact)
             }
         }
     }
+}
 
-    @ViewBuilder private func shortcut(_ favorite: FavoriteLiveArea, platform: LivePlatform?) -> some View {
-        let label = FileRowLabel(symbol: "dot.radiowaves.left.and.right", tint: platform?.color ?? Brand.accent,
-                                 title: favorite.area.name, subtitle: platform?.name ?? favorite.platformName, chevron: true)
-            .padding(compact ? 8 : 12).frame(minHeight: compact ? 56 : 52).contentPanel().contentShape(Rectangle())
-        if let platform {
-            RouteLink { LivePlatformView(platform: platform, fixedArea: favorite.area) } label: { label }
-        } else {
-            Button { store.error = L10n.text("This live platform is unavailable.") } label: { label }
+private struct FavoriteLiveAreaCard: View {
+    @Environment(Store.self) private var store
+    let favorite: FavoriteLiveArea
+    let platform: LivePlatform?
+    let compact: Bool
+
+    var body: some View {
+        Group {
+            if let platform {
+                RouteLink { LivePlatformView(platform: platform, fixedArea: favorite.area) } label: { label }
+            } else {
+                Button { store.error = L10n.text("This live platform is unavailable.") } label: { label }
+            }
         }
+        .rowCardButton()
+        .contextMenu {
+            Button(L10n.text("Remove from Favorites"), systemImage: "heart.slash") { store.favorites.toggle(favorite) }
+        }
+        .accessibilityIdentifier("live.favoriteCategory.\(favorite.platformID).\(favorite.area.id)")
+    }
+
+    private var label: some View {
+        FileRowLabel(symbol: "dot.radiowaves.left.and.right", tint: platform?.color ?? Brand.accent,
+                     title: favorite.area.name, subtitle: platform?.name ?? favorite.platformName, chevron: true)
+            .padding(compact ? 8 : 12).frame(minHeight: compact ? 56 : 52).contentPanel().contentShape(Rectangle())
     }
 }
 
@@ -1338,11 +1430,25 @@ struct ChannelCard: View {
     let channel: Channel
     /// Whether the card shows if the channel is on the air: the Favorites page does, where a room can be off.
     var showsStatus = false
+    /// The two-across phone card: a logo, the channel and what's on, without the wide row's side buttons.
+    var compact = false
     /// How the card plays its channel, when it is one of a list to switch through (#1010).
     var play: ((Channel) -> Void)? = nil
     var body: some View {
+        Group {
+            if compact { compactCard } else { regularCard }
+        }
+        #if os(iOS)
+        // Not in a strip that reorders by dragging: there a long press starts a drag.
+        .modifier(ChannelPreviewMenu(channel: channel, enabled: drag == nil) {
+            if let play { play(channel) } else { store.playing = channel }
+        })
+        #endif
+    }
+
+    private var regularCard: some View {
         let favorite = store.isFavorite(channel)
-        HStack(spacing: 10) {
+        return HStack(spacing: 10) {
             Button {
                 guard drag?.active != true else { return }
                 if let play { play(channel) } else { store.playing = channel }
@@ -1380,12 +1486,47 @@ struct ChannelCard: View {
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .contentPanel()
-        #if os(iOS)
-        // Not in a strip that reorders by dragging: there a long press starts a drag.
-        .modifier(ChannelPreviewMenu(channel: channel, enabled: drag == nil) {
-            if let play { play(channel) } else { store.playing = channel }
-        })
-        #endif
+    }
+
+    private var compactCard: some View {
+        let favorite = store.isFavorite(channel)
+        return HStack(spacing: 4) {
+            Button {
+                guard drag?.active != true else { return }
+                if let play { play(channel) } else { store.playing = channel }
+            } label: {
+                HStack(spacing: 8) {
+                    ChannelLogo(channel: channel, size: 30)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.displayName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if showsStatus, LiveStatusProbe.probes(channel) { LiveStatusBadge(channel: channel) }
+                            NowOnText(channel: channel, otherwise: channel.displayGroup).lineLimit(1)
+                        }
+                        .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .rowCardButton()
+            ProgrammeCatchupButton(channel: channel) { replay in
+                if let play { play(replay) } else { store.playing = replay }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 26, height: 32)
+            Button { if drag?.active != true { store.toggleFavorite(channel) } } label: {
+                Image(systemName: favorite ? "heart.fill" : "heart")
+                    .font(.footnote)
+                    .foregroundStyle(favorite ? Brand.rose : .secondary)
+                    .frame(width: 26, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(favorite ? L10n.text("Remove %@ from favorites", channel.name) : L10n.text("Add %@ to favorites", channel.name))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentPanel()
     }
 }
 

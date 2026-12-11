@@ -2704,6 +2704,11 @@
 "%lld helpful" = "%lld 有用";
 "Douban link or ID" = "豆瓣連結或 ID";
 "Paste the link to the title's Douban page, or the number in it." = "貼上這部影片的豆瓣頁面連結，或連結裡的數字 ID。";
+"Douban link, ID, or name" = "豆瓣連結、ID 或名稱";
+"Paste the title's Douban page link or its ID, or search Douban by name." = "貼上豆瓣頁面連結或 ID，也可以按名稱搜尋。";
+"Douban Results" = "豆瓣搜尋結果";
+"No Douban results." = "沒有找到豆瓣搜尋結果。";
+"This Douban title doesn't fit the selected season." = "這個豆瓣條目與所選季不匹配。";
 "Could not find a matching Douban title." = "找不到相符的豆瓣條目。";
 "Douban: %@" = "豆瓣：%@";
 "This title has no Douban score yet." = "該條目暫無豆瓣評分。";

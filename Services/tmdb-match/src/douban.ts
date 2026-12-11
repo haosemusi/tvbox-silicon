@@ -20,6 +20,19 @@ export const DOUBAN_MIN_VOTES = 10;
 /** A name as the two sites can agree on it: width, case, spaces and punctuation set aside. */
 export const sameName = (name: string) => name.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
 
+const trimName = (name: string) => name.replace(/^[\s\-_·:：,，.。|/]+|[\s\-_·:：,，.。|/]+$/g, "");
+
+/** The name without a release year at its end: "尘缘2026" and "尘缘（2026）" both give "尘缘". A bare year only
+ * counts when it could be one, so "Blade Runner 2049" and "机动搜查队404" keep their names. */
+export const nameWithoutYear = (name: string): string | null => {
+  const value = trimName(name.normalize("NFKC"));
+  const bracketed = /^(.*?)[\s\-_·:：,，.。|/]*[(\[【]\s*(?:18|19|20)\d{2}\s*[)\]】]\s*$/.exec(value);
+  if (bracketed) return trimName(bracketed[1]) || null;
+  const bare = /^(.*?)(?<!\d)((?:19|20)\d{2})\s*$/.exec(value);
+  if (bare && Number(bare[2]) <= 2035) return trimName(bare[1]) || null;
+  return null;
+};
+
 /** The Douban subject Wikidata gives for the TMDB title, or null. */
 async function wikidata(fetcher: Fetcher, title: DoubanTitle): Promise<string | null> {
   const property = title.type === "movie" ? "P4947" : "P4983";
@@ -52,13 +65,31 @@ async function suggest(fetcher: Fetcher, name: string): Promise<Card[]> {
 /** The one search card that is this title: the same name (or its first season's), and the same year give or take one. */
 export function pick(cards: Card[], title: DoubanTitle): Card | null {
   const names = new Set(title.names.filter(Boolean).map(sameName).filter(Boolean));
+  const bases = new Set(title.names.filter(Boolean).map(nameWithoutYear).filter(Boolean).map((name) => sameName(name!)));
   const first = title.type === "tv" ? new Set([...names].map((name) => name + "第一季")) : new Set<string>();
   const matches = cards.filter((card) => {
     const name = sameName(card.title);
-    if (!names.has(name) && !first.has(name)) return false;
+    const base = nameWithoutYear(card.title);
+    const same = names.has(name) || bases.has(name) || (base !== null && bases.has(sameName(base)));
+    if (!same && !first.has(name)) return false;
     return title.year === undefined || card.year === undefined || Math.abs(card.year - title.year) <= 1;
   });
   return matches.length === 1 ? matches[0] : null;
+}
+
+/** What to type into Douban's search: the names as written, then without a year they carry, then without a
+ * parenthetical note. Douban's suggestions want the bare name ("尘缘" finds "尘缘（2026）"). */
+export function queriesFor(title: DoubanTitle): string[] {
+  const queries: string[] = [];
+  const seen = new Set<string>();
+  for (const name of title.names.filter(Boolean)) {
+    const values = [name, nameWithoutYear(name), name.replace(/[（(【\[][^）)】\]]*[）)】\]]/g, " ")].filter((value): value is string => Boolean(value));
+    for (const value of values) {
+      const key = sameName(value);
+      if (key && !seen.has(key)) { seen.add(key); queries.push(value.trim()); }
+    }
+  }
+  return queries;
 }
 
 /** The subject's score, or null when Douban shows none (too few votes). */
@@ -80,8 +111,11 @@ export async function doubanScore(fetcher: Fetcher, title: DoubanTitle): Promise
   let failed: unknown = null;
   let id = await wikidata(fetcher, title).catch((error) => { failed = error; return null; });
   if (!id) {
-    const name = title.names.find(Boolean);
-    const card = name ? pick(await suggest(fetcher, name), title) : null;
+    let card: Card | null = null;
+    for (const query of queriesFor(title)) {
+      card = pick(await suggest(fetcher, query), title);
+      if (card) break;
+    }
     if (!card || card.unrated) {
       if (failed) throw failed;
       return null;
