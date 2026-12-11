@@ -38,6 +38,7 @@ struct CloudDriveView: View {
                     }
                 }
             }
+            DriveAccessGroup()
             if store.extrasUnlocked {
             SettingsGroup(title: L10n.text("Advanced"),
                           footer: L10n.text("You can also paste existing credentials. They are stored locally and supplied to the subscription plugins you run. Saving restarts plugin sessions.")) {
@@ -371,6 +372,7 @@ struct CloudDriveView: View {
                     }
                 }
             }
+            DriveAccessGroup()
             if let notice { Label(notice, systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.green) }
             if let error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Brand.rose) }
         }

@@ -1376,7 +1376,7 @@ struct MobilePlayerView: View {
     }
 
     private var screenTopRow: some View {
-        PlayerTopBar(fitsButtons: upright) {
+        PlayerTopBar {
             screenBackButton
             // An iPhone held upright has the time and battery at the end of the title's row, where the status bar was:
             // in the buttons' capsule they'd push Back down beside the title.
@@ -1386,23 +1386,33 @@ struct MobilePlayerView: View {
             }
             .shadow(color: .black.opacity(0.6), radius: 4)
             // Upright, the Picture Size and Picture Aspect Ratio shortcuts (#5305) show while the buttons still fit beside
-            // Back: with both, the capsule was wider than the row on most iPhones, so Back dropped to the title's row, and
-            // with a live room's buttons it ran off the screen. Short of room the ratio goes first, then the size; both
-            // stay in Options. `PlayerTopBar` offers that room, and `ViewThatFits` takes the first set it holds.
-            Group {
-                if upright {
-                    ViewThatFits(in: .horizontal) {
-                        screenButtons(.both)
-                        screenButtons(.size)
-                        screenButtons(.none)
-                    }
-                } else {
-                    screenButtons(.both)
-                }
-            }
+            // Back: computed from the known 44pt button width rather than `ViewThatFits`, which evaluated three copies
+            // of `toolbar` (including `AVRoutePickerView`, `Menu`, and glass effects) inside a custom `Layout` and
+            // froze the main thread when entering full screen on iOS 27 (#5636, #5787, #5857).
+            screenButtons(upright ? uprightShortcuts : .both)
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
+    }
+
+    /// Which picture shortcuts fit beside Back in upright full screen without overflowing the top row.
+    private var uprightShortcuts: PictureShortcuts {
+        let rowWidth = pictureArea.width > 0 ? pictureArea.width - 32 : 358
+        // Back button (44pt) + bar spacing (12pt) + capsule padding (~8pt).
+        let maxButtons = max(1, Int((rowWidth - 64) / 44))
+        var base = 1 // optionsMenu
+        if showsAirPlayButton || !tvBrowser.receivers.isEmpty || !CastController.shared.devices.isEmpty { base += 1 }
+        if session.isLive { base += 1 }
+        if pip.supported && allowsPictureInPicture { base += 1 }
+        if showsDanmakuButton { base += 1 }
+        if showsSubtitlesButton { base += 1 }
+        if !inline && showsRotateButton && PlayerOrientation.available
+            && (horizontalSizeClass == .compact || verticalSizeClass == .compact) { base += 1 }
+        if session.isLive && (menuFreeze?.qualities ?? (session.qualities.count > 1)) { base += 1 }
+        let sizeExtra = showsPictureSizeButton ? 1 : 0
+        if base + sizeExtra + 1 <= maxButtons { return .both }
+        if base + sizeExtra <= maxButtons { return .size }
+        return .none
     }
 
     /// The full-screen buttons in their capsule, with these picture shortcuts among them.
@@ -1535,8 +1545,9 @@ struct MobilePlayerView: View {
                     .onDisappear { menuFreeze = nil }
                 } label: {
                     // A wide, tall mark: a size down it sits level with AirPlay and the options beside it.
-                    // A text bubble, filled while comments show: the state at a glance. Subtitles' captions bubble sits beside it.
-                    Image(systemName: showsDanmaku ? "text.bubble.fill" : "text.bubble").font(.playerGlyph).frame(width: 24, height: 24)
+                    // Scrolling text, not a speech bubble: beside Subtitles' captions bubble the two read as one button
+                    // twice (#5984), which is why the desktop menus and the iPad player's chrome already draw it so.
+                    Image(systemName: DanmakuPreference.symbol).font(.playerGlyph).frame(width: 24, height: 24)
                 }
                 .chromeButton()
                 .accessibilityLabel(L10n.text("Danmaku"))
@@ -1984,7 +1995,7 @@ struct MobilePlayerView: View {
             SeekBar(clock: clock, moving: chromeVisible && !session.paused, hold: { if $0 { cancelPendingTap() }; scrubbingBar = $0; hold($0) }, sought: sought,
                     marks: session.chapters.map(\.start), skipMarks: skipMarks, sliding: swipeOnBar,
                     slideStart: swipeOnBar ? swipeStart : nil,
-                    previewLength: inline ? SlideScrubBar.compactPreview : 160) { stepButtons }
+                    previewLength: inline ? SlideScrubBar.compactPreview : 160, oneRow: oneRowBar) { stepButtons }
                 // Gone mid-drag (the next episode began): what made way for the frame comes back.
                 .onDisappear { scrubbingBar = false }
         } else if let duration = session.replayProgressDuration {
@@ -1995,13 +2006,17 @@ struct MobilePlayerView: View {
         } else {
             // Loading with no timeline yet (#2678): the buttons sit where the seek bar's time row will put
             // them, at its height, so they neither drop nor jump when the bar arrives (#5364).
-            HStack(alignment: .top) {
+            HStack(alignment: oneRowBar ? .center : .top) {
                 Spacer(minLength: 0)
                 stepButtons
             }
-            .frame(height: SeekBar<EmptyView>.height, alignment: .top)
+            .frame(height: oneRowBar ? SeekBar<EmptyView>.oneRowHeight : SeekBar<EmptyView>.height, alignment: oneRowBar ? .center : .top)
         }
     }
+
+    /// Full screen, but not on a phone held upright: the time, the seek bar and the episode buttons in one row. Upright,
+    /// and in a watch page, the row is too narrow for the bar, and the time and buttons stay over it.
+    private var oneRowBar: Bool { !inline && !upright }
 
     /// The position moved by a button or the seek bar: the Lock Screen follows.
     private func sought() {
@@ -2258,6 +2273,8 @@ struct SeekBar<Accessory: View>: View {
     static var timeRow: CGFloat { 36 }
     /// The whole bar: the time's row, the gap under it, and the bar's own row.
     static var height: CGFloat { timeRow + 6 + 32 }
+    /// The whole bar in one row (`oneRow`): the time's row, which is as tall as the bar's.
+    static var oneRowHeight: CGFloat { max(timeRow, 32) }
     let clock: PlayerClock
     /// Playing with the controls showing: the bar follows the player every frame.
     let moving: Bool
@@ -2274,7 +2291,12 @@ struct SeekBar<Accessory: View>: View {
     var slideStart: Double? = nil
     /// The longer side of the frame above the handle: smaller in a watch page's player (#4272, #4280).
     var previewLength: CGFloat = 160
-    /// At the right of the time: the episode buttons.
+    /// Full screen on a wide screen: the time, the bar and the episode buttons side by side in one row, rather than the
+    /// time and the buttons over the bar. Nothing in the row changes width while the bar is dragged, so the handle
+    /// stays under the finger: the time keeps room for its longest value, the scrubbing labels sit over it, and the
+    /// buttons stay.
+    var oneRow = false
+    /// At the right of the time (`oneRow`: of the bar): the episode buttons.
     @ViewBuilder let accessory: () -> Accessory
     /// Where a drag began: the position then and the finger's start. The handle moves by as much as the finger does
     /// (Telegram), rather than jumping under it; a touch away from the handle puts it there first.
@@ -2288,13 +2310,18 @@ struct SeekBar<Accessory: View>: View {
     var body: some View {
         // While it plays, as often as the handle moves (`frameInterval`); paused, held or hidden, only when the clock changes.
         let follows = moving && clock.scrubbing == nil
-        TimelineView(.animation(minimumInterval: Self.frameInterval(duration: clock.duration, width: width), paused: !follows)) { _ in
-            bar(clock.scrubbing ?? (follows ? clock.currentPosition : clock.position))
+        HStack(spacing: 12) {
+            TimelineView(.animation(minimumInterval: Self.frameInterval(duration: clock.duration, width: width), paused: !follows)) { _ in
+                bar(clock.scrubbing ?? (follows ? clock.currentPosition : clock.position))
+            }
+            // One row: at the bar's right, outside it (the bar is one accessibility element), and kept while
+            // scrubbing so the bar's width doesn't change under the finger.
+            if oneRow { accessory().frame(height: Self.timeRow) }
         }
-        // Outside the bar, which is one accessibility element. Gone while scrubbing, when the time grows with the
-        // scrubbing speed's label and the finger is there to scrub.
+        // Stacked: over the bar at the time's right. Gone while scrubbing, when the time grows with the scrubbing
+        // speed's label and the finger is there to scrub.
         .overlay(alignment: .topTrailing) {
-            if drag == nil && !sliding { accessory().frame(height: Self.timeRow).transition(.opacity) }
+            if !oneRow && drag == nil && !sliding { accessory().frame(height: Self.timeRow).transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.15), value: drag == nil && !sliding)
         .sensoryFeedback(.selection, trigger: fineness)
@@ -2318,20 +2345,9 @@ struct SeekBar<Accessory: View>: View {
         // How far the video has loaded past the position (#900): a lighter part of the bar ahead of the played one.
         let loaded = duration > 0 ? width * min(max(clock.buffered, value), duration) / duration : 0
         let held = drag != nil || sliding
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(Self.format(value) + " / " + Self.format(duration))
-                if sliding, let slideStart {
-                    let moved = value - slideStart
-                    Text((moved < 0 ? "\u{2212}" : "+") + Self.format(abs(moved))).foregroundStyle(.white.opacity(0.75))
-                }
-                if let speed = Self.fineLabel(fineness) { Text(speed).foregroundStyle(.white.opacity(0.75)) }
-            }
-            .font(.footnote.monospacedDigit().weight(.medium))
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .playerSurface(.regular, in: Capsule())
-            .frame(height: Self.timeRow)
-            .accessibilityHidden(true)
+        let layout = oneRow ? AnyLayout(HStackLayout(alignment: .center, spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        return layout {
+            time(value, duration: duration)
             ZStack(alignment: .leading) {
                 // The played part is an overlay, so it never sizes the bar: at the very end it is the bar's whole
                 // measured width, and as a child it held the bar (and the watch page around it) at the landscape
@@ -2352,23 +2368,11 @@ struct SeekBar<Accessory: View>: View {
                 .onChanged { changed($0, value: value, duration: duration) }
                 .onEnded { ended($0) })
             .animation(.spring(duration: 0.3, bounce: 0.3), value: held)
+            // One row: the frame above the bar itself, where the handle is; the time is beside the bar, not over it.
+            .overlay(alignment: .topLeading) { if oneRow { preview(at: x, held: held) } }
         }
-        // The frame at the finger, above the time, centred on the handle and kept on screen.
-        .overlay(alignment: .topLeading) {
-            if held, let preview = clock.preview {
-                // Sized here rather than by the overlay, which offered the bar's own height: the frame then sat on
-                // the bar and its handle, not above them. An upright video's frame is as tall as a wide one's is wide.
-                let size = Self.previewSize(width: preview.width, height: preview.height, length: previewLength)
-                Image(decorative: preview, scale: 1).resizable()
-                    .frame(width: size.width, height: size.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.8), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.4), radius: 6)
-                    .offset(x: min(max(0, x - size.width / 2), max(0, width - size.width)), y: -size.height - 8)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-        }
+        // Stacked: the frame above the time, centred on the handle and kept on screen.
+        .overlay(alignment: .topLeading) { if !oneRow { preview(at: x, held: held) } }
         .animation(.easeOut(duration: 0.12), value: held && clock.preview != nil)
         .accessibilityElement()
         .accessibilityLabel(L10n.text("Playback Position"))
@@ -2377,6 +2381,79 @@ struct SeekBar<Accessory: View>: View {
         .accessibilityAdjustableAction { direction in
             clock.seek(to: min(max(0, value + (direction == .increment ? 10 : -10)), duration), tolerance: SeekTolerance.skip(10))
             sought()
+        }
+    }
+
+    /// The time in its capsule, with how far a slide has moved and the scrubbing speed beside it. In one row the capsule
+    /// keeps the width of the longest time, and those two labels sit in a capsule over it, so the bar beside it keeps
+    /// its width while it is dragged.
+    @ViewBuilder private func time(_ value: Double, duration: Double) -> some View {
+        let label = Text(Self.format(value) + " / " + Self.format(duration))
+        if oneRow {
+            ZStack(alignment: .leading) {
+                // The room the time needs at its longest: the duration on both sides.
+                Text(Self.format(duration) + " / " + Self.format(duration)).hidden()
+                label
+            }
+            .font(.footnote.monospacedDigit().weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .playerSurface(.regular, in: Capsule())
+            .frame(height: Self.timeRow)
+            .fixedSize()
+            .overlay(alignment: .bottomLeading) {
+                if let extras = scrubbingLabels(value) {
+                    extras
+                        .font(.footnote.monospacedDigit().weight(.medium))
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .playerSurface(.regular, in: Capsule())
+                        .fixedSize()
+                        .offset(y: -(Self.timeRow + 6))
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityHidden(true)
+        } else {
+            HStack(spacing: 8) {
+                label
+                if let extras = scrubbingLabels(value) { extras }
+            }
+            .font(.footnote.monospacedDigit().weight(.medium))
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .playerSurface(.regular, in: Capsule())
+            .frame(height: Self.timeRow)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// While scrubbing: how far a slide across the picture has moved (#5527) and the slower scrubbing speed.
+    private func scrubbingLabels(_ value: Double) -> AnyView? {
+        let moved: String? = sliding ? slideStart.map { start in
+            let moved = value - start
+            return (moved < 0 ? "\u{2212}" : "+") + Self.format(abs(moved))
+        } : nil
+        let speed = Self.fineLabel(fineness)
+        guard moved != nil || speed != nil else { return nil }
+        return AnyView(HStack(spacing: 8) {
+            if let moved { Text(moved).foregroundStyle(.white.opacity(0.75)) }
+            if let speed { Text(speed).foregroundStyle(.white.opacity(0.75)) }
+        })
+    }
+
+    /// The frame at the finger, `x` along the bar, kept within the bar.
+    @ViewBuilder private func preview(at x: CGFloat, held: Bool) -> some View {
+        if held, let preview = clock.preview {
+            // Sized here rather than by the overlay, which offered the bar's own height: the frame then sat on
+            // the bar and its handle, not above them. An upright video's frame is as tall as a wide one's is wide.
+            let size = Self.previewSize(width: preview.width, height: preview.height, length: previewLength)
+            Image(decorative: preview, scale: 1).resizable()
+                .frame(width: size.width, height: size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.8), lineWidth: 1))
+                .shadow(color: .black.opacity(0.4), radius: 6)
+                .offset(x: min(max(0, x - size.width / 2), max(0, width - size.width)), y: -size.height - 8)
+                .transition(.opacity)
+                .allowsHitTesting(false)
         }
     }
 
@@ -2538,16 +2615,8 @@ private struct PlayerTopBar: SwiftUI.Layout {
     var spacing: CGFloat = 12
     var rowSpacing: CGFloat = 10
     var minimumTitle: CGFloat = 160
-    /// The buttons are a `ViewThatFits`: they are offered the room beside Back and answer with the widest set of
-    /// buttons it holds, instead of what all of them would take (an iPhone held upright, #5305).
-    var fitsButtons = false
 
     private enum Arrangement { case oneRow, titleBelow, buttonsAlone }
-
-    private func buttonsSize(_ subviews: LayoutSubviews, back: CGSize, width: CGFloat?) -> CGSize {
-        guard fitsButtons, let width else { return subviews[2].sizeThatFits(.unspecified) }
-        return subviews[2].sizeThatFits(ProposedViewSize(width: max(0, width - back.width - spacing), height: nil))
-    }
 
     private func arrangement(_ width: CGFloat, back: CGSize, buttons: CGSize) -> Arrangement {
         if back.width + spacing + minimumTitle + spacing + buttons.width <= width { return .oneRow }
@@ -2556,7 +2625,7 @@ private struct PlayerTopBar: SwiftUI.Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
         guard subviews.count == 3 else { return .zero }
-        let back = subviews[0].sizeThatFits(.unspecified), buttons = buttonsSize(subviews, back: back, width: proposal.width)
+        let back = subviews[0].sizeThatFits(.unspecified), buttons = subviews[2].sizeThatFits(.unspecified)
         let width = proposal.width ?? back.width + subviews[1].sizeThatFits(.unspecified).width + buttons.width + 2 * spacing
         func title(_ room: CGFloat) -> CGSize { subviews[1].sizeThatFits(ProposedViewSize(width: room, height: nil)) }
         switch arrangement(width, back: back, buttons: buttons) {
@@ -2572,7 +2641,7 @@ private struct PlayerTopBar: SwiftUI.Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) {
         guard subviews.count == 3 else { return }
-        let back = subviews[0].sizeThatFits(.unspecified), buttons = buttonsSize(subviews, back: back, width: bounds.width)
+        let back = subviews[0].sizeThatFits(.unspecified), buttons = subviews[2].sizeThatFits(.unspecified)
         /// Places a subview with its vertical centre at `middle`; the title gets `room` and truncates to it.
         func place(_ index: Int, x: CGFloat, middle: CGFloat, room: CGFloat? = nil) {
             let size = index == 2 ? buttons

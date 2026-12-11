@@ -55,13 +55,15 @@ public struct URLSessionMusicTransport: MusicTransport {
         var chunk = [UInt8]()
         chunk.reserveCapacity(16_384)
         for try await byte in bytes {
+            // Check before appending: a response whose length is exactly `limit` is complete,
+            // not truncated. Only a further byte proves the body was cut off.
+            if body.count + chunk.count >= limit { truncated = true; break }
             chunk.append(byte)
             if let prefixCheck, body.isEmpty, chunk.count == prefixSize {
                 let prefix = MusicHTTPResponse(status: http.statusCode, headers: headers, body: Data(chunk), truncated: true)
                 if prefixCheck.canStop(prefix) { return prefix }
             }
             if chunk.count == 16_384 { body.append(contentsOf: chunk); chunk.removeAll(keepingCapacity: true) }
-            if body.count + chunk.count >= limit { truncated = true; break }
         }
         body.append(contentsOf: chunk)
         if body.count > limit { body = body.prefix(limit) }

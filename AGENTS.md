@@ -29,3 +29,14 @@
 
 - Unsigned iOS IPAs from local Release builds live in `build/release-unsigned/` and use the filename
   `JustSee-<version>-ios-unsigned.ipa`.
+
+## Pull requests
+
+- Follow [Docs/PR_STANDARD.md](Docs/PR_STANDARD.md) for every pull request you open. In short:
+  - Title and description in **English and Simplified Chinese**: English first, then Chinese, in every section.
+  - **Why**: the problem or need, and the issue it fixes.
+  - **How**: how the change solves it, the choices a reviewer might question, and what it leaves out.
+  - **Screenshots**: required for any change people can see. Before and after, on every platform that changed. Push
+    them to an orphan `pr-assets/<topic>` branch, never to the pull request's branch.
+  - **Checks**: what you ran and the results, including anything that failed or wasn't checked.
+- Start from `.github/pull_request_template.md`. Keep its Yingxia points block at the end.
