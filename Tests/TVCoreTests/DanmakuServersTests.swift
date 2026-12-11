@@ -78,6 +78,39 @@ private actor ServersTransport {
     #expect(DanmakuService.title(for: CatalogDanmakuClient.defaultServer) == L10n.text("Built-in Danmaku Services"))
 }
 
+@Test func choosingAServerInFindDanmakuMakesItFirstForLaterShows() throws {
+    let name = "DanmakuPrefer-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    try DanmakuService.save(servers: [CatalogDanmakuClient.defaultServer, "https://custom.example/token"], defaults: defaults)
+    #expect(try DanmakuService.prefer("https://custom.example/token/api/v2", defaults: defaults))
+    #expect(DanmakuService.servers(defaults: defaults) == ["https://custom.example/token", CatalogDanmakuClient.defaultServer])
+    #expect(DanmakuService.priority(defaults: defaults) == .appFirst)
+    #expect(try !DanmakuService.prefer("https://custom.example/token", defaults: defaults))
+}
+
+@Test func danmakuServiceSettingsSyncWithTheServerOrder() throws {
+    let sourceName = "DanmakuSyncSource-" + UUID().uuidString
+    let targetName = "DanmakuSyncTarget-" + UUID().uuidString
+    let source = try #require(UserDefaults(suiteName: sourceName))
+    let target = try #require(UserDefaults(suiteName: targetName))
+    defer {
+        source.removePersistentDomain(forName: sourceName)
+        target.removePersistentDomain(forName: targetName)
+    }
+    try DanmakuService.save(servers: ["https://custom.example", CatalogDanmakuClient.defaultServer], defaults: source)
+    source.set(false, forKey: DanmakuService.automaticKey)
+    source.set(false, forKey: DanmakuService.officialLookupKey)
+    source.set(DanmakuProvider.tencent.rawValue, forKey: DanmakuService.preferredSourceKey)
+
+    DanmakuService.adoptSyncValues(DanmakuService.syncValues(defaults: source), defaults: target)
+
+    #expect(DanmakuService.servers(defaults: target) == ["https://custom.example", CatalogDanmakuClient.defaultServer])
+    #expect(!target.bool(forKey: DanmakuService.automaticKey))
+    #expect(!target.bool(forKey: DanmakuService.officialLookupKey))
+    #expect(DanmakuService.preferredSource(defaults: target) == .tencent)
+}
+
 @Test func danmakuPriorityKeepsThePreviousDefaultUntilAnExplicitChoice() throws {
     let name = "DanmakuPriority-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: name))

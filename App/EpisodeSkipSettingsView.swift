@@ -11,6 +11,8 @@ import TVCore
     func beginEditingSkip()
     func endEditingSkip()
     func applySkipSettings(_ settings: EpisodeSkipSettings)
+    /// Marks the intro's end or the outro's start where the player is now, for the quick menu.
+    func markSkip(intro: Bool)
 }
 
 #if !os(tvOS)
@@ -266,10 +268,83 @@ private struct OnlineSkipStatusRow: View {
 struct SkipTimesMenuButton: View {
     let session: any SkipTimesEditing
     let action: () -> Void
+
+    /// What marking at the current position would save, or nil where the rules refuse it (no duration yet, or a time
+    /// that would run into the other segment). The menu item is disabled rather than doing nothing when tapped.
+    private var introMark: EpisodeSkipSettings? {
+        guard let marked = session.skipSettings.marking(intro: true, at: session.skipPosition,
+                                                       duration: session.skipDuration),
+              marked.introEnd > 0 else { return nil }
+        return marked
+    }
+    private var outroMark: EpisodeSkipSettings? {
+        guard let marked = session.skipSettings.marking(intro: false, at: session.skipPosition,
+                                                       duration: session.skipDuration),
+              marked.outroLength > 0 else { return nil }
+        return marked
+    }
+
     var body: some View {
-        Button(action: action) {
-            Label(L10n.text("Skip intro / outro"), systemImage: "arrow.right.to.line")
-            Text(session.skipSettings.summary)
+        // Folded out, the menu marks either segment where the picture or sound is now, without the sheet's Save.
+        Menu {
+            Button {
+                session.markSkip(intro: true)
+            } label: {
+                Label {
+                    Text(L10n.text("Intro"))
+                    Text(L10n.text("Ends at the current position"))
+                } icon: {
+                    Image(systemName: "arrow.right.to.line")
+                }
+            }
+            .disabled(introMark == nil)
+            .accessibilityIdentifier("player.skip.markIntro")
+
+            Button {
+                session.markSkip(intro: false)
+            } label: {
+                Label {
+                    Text(L10n.text("Outro"))
+                    Text(L10n.text("Starts at the current position"))
+                } icon: {
+                    Image(systemName: "arrow.left.to.line")
+                }
+            }
+            .disabled(outroMark == nil)
+            .accessibilityIdentifier("player.skip.markOutro")
+
+            Button(action: action) {
+                Label(L10n.text("More Settings…"), systemImage: "gearshape")
+            }
+            .accessibilityIdentifier("player.skip.more")
+
+            // A menu item cannot answer a long press, so clearing is an explicit item instead of a hidden gesture.
+            if session.skipSettings.introEnd > 0 || session.skipSettings.outroLength > 0 {
+                Divider()
+                if session.skipSettings.introEnd > 0 {
+                    Button(role: .destructive) {
+                        session.applySkipSettings(session.skipSettings.clearing(intro: true))
+                    } label: {
+                        Label(L10n.text("Clear Intro"), systemImage: "xmark")
+                    }
+                    .accessibilityIdentifier("player.skip.clearIntro")
+                }
+                if session.skipSettings.outroLength > 0 {
+                    Button(role: .destructive) {
+                        session.applySkipSettings(session.skipSettings.clearing(intro: false))
+                    } label: {
+                        Label(L10n.text("Clear Outro"), systemImage: "xmark")
+                    }
+                    .accessibilityIdentifier("player.skip.clearOutro")
+                }
+            }
+        } label: {
+            Label {
+                Text(L10n.text("Skip intro / outro"))
+                Text(session.skipSettings.summary)
+            } icon: {
+                Image(systemName: "arrow.right.to.line")
+            }
         }
         .accessibilityIdentifier("player.skip")
     }

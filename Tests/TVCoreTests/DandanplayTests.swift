@@ -31,11 +31,29 @@ import Testing
         let client = try CatalogDanmakuClient(address: address, transport: transport, credentials: credentials)
         #expect(try await client.search("葬送的芙莉莲").first?.id == "17617")
     }
-    let missing = try CatalogDanmakuClient(transport: DanmakuHTTP { _ in
-        Issue.record("An unconfigured official request must fail before transport")
-        return Data()
+    // A build without the private app id still reaches Dandanplay through the public relay, which predates the
+    // official endpoint and rejects its `format` hint.
+    let relay = try CatalogDanmakuClient(transport: DanmakuHTTP { request in
+        #expect(request.url?.host == "danmaku-api.152468.xyz")
+        #expect(request.url?.path == "/api/v2/search/anime")
+        #expect((request.url?.query ?? "").contains("format=") == false)
+        #expect(request.value(forHTTPHeaderField: "X-AppId") == nil)
+        #expect(request.value(forHTTPHeaderField: "X-Signature") == nil)
+        return Data(#"{"success":true,"animes":[{"animeId":17617,"animeTitle":"葬送的芙莉莲"}]}"#.utf8)
     }, credentials: nil)
-    await #expect(throws: (any Error).self) { try await missing.search("test") }
+    #expect(try await relay.search("葬送的芙莉莲").first?.id == "17617")
+}
+
+@Test func dandanplayClientWithoutCredentialsFetchesCommentsThroughThePublicRelay() async throws {
+    let relay = try CatalogDanmakuClient(transport: DanmakuHTTP { request in
+        #expect(request.url?.host == "danmaku-api.152468.xyz")
+        #expect(request.url?.path == "/api/v2/comment/176170001")
+        #expect((request.url?.query ?? "").contains("format=") == false)
+        return Data(#"{"count":1,"comments":[{"cid":1,"p":"12.5,1,16777215,[qq]","m":"测试弹幕","t":12}]}"#.utf8)
+    }, credentials: nil)
+    let comments = try await relay.comments(CatalogDanmakuEpisode(id: "176170001", title: "第1集"))
+    #expect(comments.count == 1)
+    #expect(comments.first?.text == "测试弹幕")
 }
 
 @Test func dandanplayCommentRedirectsOnlyToItsCDNWithoutAPIHeaders() throws {

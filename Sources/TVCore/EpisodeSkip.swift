@@ -76,7 +76,8 @@ public struct EpisodeSkipSettings: Codable, Equatable, Sendable {
     }
 
     /// These settings with the intro ending, or the outro starting, at `position`, and switched on: what Apple TV's
-    /// "Intro Ends Here" saves, where there is no keyboard for a time (#808). Nil where the rules above refuse it.
+    /// "Intro Ends Here" and the players' quick Skip menu save, where there is no keyboard for a time (#808). Nil
+    /// where the rules above refuse it.
     public func marking(intro: Bool, at position: Double, duration: Double) -> Self? {
         guard position.isFinite, duration.isFinite, position >= 0, position <= duration else { return nil }
         var value = self
@@ -89,6 +90,20 @@ public struct EpisodeSkipSettings: Codable, Equatable, Sendable {
             if value.outroTail >= value.outroLength { value.outroTail = 0 }
         }
         return value.validationError(duration: duration) == nil ? value : nil
+    }
+
+    /// These settings without the intro's or the outro's times. The other segment and the global switch stay as they
+    /// are: clearing one title's intro must not switch automatic skipping off for every title.
+    public func clearing(intro: Bool) -> Self {
+        var value = self
+        if intro {
+            value.introStart = 0
+            value.introEnd = 0
+        } else {
+            value.outroLength = 0
+            value.outroTail = 0
+        }
+        return value
     }
 
     public static func parseTime(_ text: String) -> Double? {

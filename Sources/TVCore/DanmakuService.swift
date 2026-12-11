@@ -63,9 +63,6 @@ public enum DanmakuService {
     public static let automaticKey = "danmakuAutoMatch"
     public static let preferredSourceKey = "danmakuPreferredSource"
     public static let priorityKey = "danmakuPriority"
-    public static var priorityNote: String {
-        L10n.text("If the first choice has no comments, the app tries the other.")
-    }
     /// With the official server: whether iQIYI and Tencent Video episode pages are looked up and sent to dmku.
     public static let officialLookupKey = "danmakuOfficialLookup"
     public static var officialLookupNote: String {
@@ -102,12 +99,25 @@ public enum DanmakuService {
         list.remove(at: from); list.insert(address, at: min(max(index, 0), list.count))
         try save(servers: list, defaults: defaults)
     }
+    /// Makes a server chosen by hand the first one asked for every show, and makes comments from the app's service win
+    /// over the source's own comments, which is what choosing it in Find Danmaku means.
+    @discardableResult
+    public static func prefer(_ address: String, defaults: UserDefaults = .standard) throws -> Bool {
+        let canonical = try normalized(address)
+        var list = servers(defaults: defaults)
+        guard let index = list.firstIndex(of: canonical) else { return false }
+        defaults.set(DanmakuPriority.appFirst.rawValue, forKey: priorityKey)
+        guard index > 0 else { return false }
+        list.remove(at: index); list.insert(canonical, at: 0)
+        try save(servers: list, defaults: defaults)
+        return true
+    }
     /// Removing the last one leaves the built-in services.
     public static func remove(_ address: String, defaults: UserDefaults = .standard) throws {
         try save(servers: servers(defaults: defaults).filter { $0 != address }, defaults: defaults)
     }
     public static var serversNote: String {
-        L10n.text("Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses are saved only on this device.")
+        L10n.text("Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses sync with iCloud when iCloud Sync is on.")
     }
     /// Validates and normalizes an address locally, without contacting the server (#4492). A self-hosted server may
     /// need a cold start or answer several platforms slowly on its first request, so adding it must not hang on a
@@ -172,5 +182,32 @@ public enum DanmakuService {
         // The address comes from a plugin's configuration; encoding falls back like MediaCache's key id does
         // (#3780) instead of crashing on input the app does not control.
         return String(decoding: (try? JSONEncoder().encode([canonical, preferredSource.rawValue])) ?? Data(), as: UTF8.self)
+    }
+
+    /// The settings that follow the viewer to their other devices (Store's `catalogPreferences`).
+    public static func syncValues(defaults: UserDefaults = .standard) -> [String: String] {
+        var values: [String: String] = [
+            automaticKey: (defaults.object(forKey: automaticKey) as? Bool ?? true) ? "1" : "0",
+            officialLookupKey: (defaults.object(forKey: officialLookupKey) as? Bool ?? true) ? "1" : "0",
+            preferredSourceKey: defaults.string(forKey: preferredSourceKey) ?? "",
+        ]
+        if let data = try? JSONEncoder().encode(servers(defaults: defaults)), let text = String(data: data, encoding: .utf8) {
+            values[serversKey] = text
+        }
+        return values
+    }
+    /// Applies `syncValues` from another device. The server list goes through `save`, which normalizes it, updates
+    /// `serverKey` with its first entry, and tells an open player.
+    public static func adoptSyncValues(_ values: [String: String], defaults: UserDefaults = .standard) {
+        for key in [automaticKey, officialLookupKey] {
+            guard let value = values[key], value == "0" || value == "1" else { continue }
+            defaults.set(value == "1", forKey: key)
+        }
+        if let source = values[preferredSourceKey] { defaults.set(source, forKey: preferredSourceKey) }
+        if let text = values[serversKey], let data = text.data(using: .utf8),
+           let list = try? JSONDecoder().decode([String].self, from: data), list != servers(defaults: defaults) {
+            try? save(servers: list, defaults: defaults)
+        }
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 }

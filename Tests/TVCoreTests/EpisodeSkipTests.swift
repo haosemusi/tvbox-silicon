@@ -174,6 +174,15 @@ import Testing
     #expect(marked?.introEnd == 100 && marked?.introStart == 0)
 }
 
+@Test func clearingOneSkipSegmentKeepsTheOtherAndTheSwitch() {
+    let both = EpisodeSkipSettings(enabled: true, introEnd: 90, outroLength: 120, introStart: 10, outroTail: 30)
+    #expect(both.clearing(intro: true) == EpisodeSkipSettings(enabled: true, outroLength: 120, outroTail: 30))
+    #expect(both.clearing(intro: false) == EpisodeSkipSettings(enabled: true, introEnd: 90, introStart: 10))
+    // Clearing a title's only segment leaves the global switch on, so other titles still skip.
+    #expect(EpisodeSkipSettings(enabled: true, introEnd: 90).clearing(intro: true) == EpisodeSkipSettings(enabled: true))
+    #expect(both.clearing(intro: true).clearing(intro: false) == EpisodeSkipSettings(enabled: true))
+}
+
 @Test func episodeSkipMarksTheProgressBar() {
     // The intro's end and the outro's start (#4420), only while skipping is on.
     #expect(EpisodeSkipSettings(enabled: true, introEnd: 90, outroLength: 120).barMarks(duration: 2700) == [90, 2580])

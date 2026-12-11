@@ -12,7 +12,6 @@ struct DanmakuServiceSettings: View {
     @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
-    @AppStorage(DanmakuService.priorityKey) private var priorityChoice = ""
     @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
     /// The servers asked in order (#1408), and an address being added. Adding saves without a forced test (#4492).
     @State private var servers = DanmakuService.servers()
@@ -38,16 +37,6 @@ struct DanmakuServiceSettings: View {
             }
                 .settingsSwitch().accessibilityIdentifier("danmaku.automatic")
             Picker(selection: Binding(
-                get: { DanmakuPriority(rawValue: priorityChoice) ?? DanmakuService.priority() },
-                set: { priorityChoice = $0.rawValue })) {
-                ForEach(DanmakuPriority.allCases, id: \.self) { option in
-                    Text(option.title).tag(option)
-                }
-            } label: {
-                FormLabel(symbol: "arrow.up.arrow.down", tint: .green, title: L10n.text("Danmaku Priority"))
-            }
-            .accessibilityIdentifier("danmaku.priority")
-            Picker(selection: Binding(
                 get: { source },
                 set: { save(server: server, source: $0, automatic: automatic) })) {
                 ForEach(DanmakuProvider.allCases, id: \.self) { option in
@@ -58,7 +47,7 @@ struct DanmakuServiceSettings: View {
             }
             .accessibilityIdentifier("danmaku.preferredSource")
         } header: { Text(L10n.text("Danmaku Service")) }
-          footer: { Text(DanmakuService.priorityNote) }
+          footer: { EmptyView() }
 
         // The official server's fallback sends episode pages to other services; say so, and let it be turned off.
         if servers.contains(CatalogDanmakuClient.defaultServer) {

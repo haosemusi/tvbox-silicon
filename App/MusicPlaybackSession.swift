@@ -1565,7 +1565,8 @@ typealias MusicTrack = TVCore.MusicTrack
         skipPass = EpisodeSkipPass()
     }
 
-    /// The intro ends, or the outro starts, where the sound is now (Apple TV, which has no keyboard for a time).
+    /// The intro ends, or the outro starts, where the sound is now (Apple TV and the quick Skip menu, which have no
+    /// keyboard for a time).
     func markSkip(intro: Bool) {
         guard let settings = skipSettings.marking(intro: intro, at: currentSeconds, duration: skipDuration) else { return }
         applySkipSettings(settings)

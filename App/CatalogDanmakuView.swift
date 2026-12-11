@@ -532,7 +532,12 @@ struct CatalogDanmakuSettingsView: View {
         .onDisappear { cancelWork() }
         .onChange(of: server) { _, _ in resetSearch() }
         .onChange(of: preferredSource) { _, _ in resetSearch() }
-        .onChange(of: searchServer) { _, _ in resetSearch() }
+        .onChange(of: searchServer) { _, selected in
+            // A server picked for this search becomes the first one asked for the shows that follow, including
+            // automatic matching, until another is picked here or in Settings.
+            try? DanmakuService.prefer(selected)
+            resetSearch()
+        }
         .onReceive(NotificationCenter.default.publisher(for: DanmakuService.changed)) { _ in
             servers = DanmakuService.servers()
             if !servers.contains(searchServer) { searchServer = servers[0] }

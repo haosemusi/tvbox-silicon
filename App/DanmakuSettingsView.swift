@@ -315,7 +315,6 @@ private struct TVDanmakuSettingsPage: View {
     private let settings = DanmakuSettings()
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
-    @AppStorage(DanmakuService.priorityKey) private var priorityChoice = ""
     @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
     @State private var failure: String?
@@ -361,14 +360,9 @@ private struct TVDanmakuSettingsPage: View {
                         TVSettingsLink(title: L10n.text("Blocked Words"), value: settings.words.count.formatted()) { TVDanmakuWordsPage() }
                     }
                     // Saved through `DanmakuService`, which checks the address and tells the player, as the iPhone's rows do.
-                    TVSettingsSection(title: L10n.text("Danmaku Service"),
-                                      footer: failure ?? DanmakuService.priorityNote) {
+                    TVSettingsSection(title: L10n.text("Danmaku Service"), footer: failure) {
                         TVSettingsToggle(title: L10n.text("Automatically match the current episode"),
                                          isOn: Binding(get: { automatic }, set: { save(automatic: $0) }))
-                        TVSettingsAction(title: L10n.text("Danmaku Priority"), value: priority.title) {
-                            priorityChoice = (priority == .appFirst ? DanmakuPriority.subscriptionFirst : .appFirst).rawValue
-                        }
-                        .accessibilityIdentifier("danmaku.priority")
                         TVSettingsAction(title: L10n.text("Preferred Source Platform"), value: source.title) {
                             let all = DanmakuProvider.allCases
                             save(source: all[((all.firstIndex(of: source) ?? 0) + 1) % all.count])
@@ -401,8 +395,6 @@ private struct TVDanmakuSettingsPage: View {
     }
 
     private var source: DanmakuProvider { DanmakuProvider(rawValue: preferredSource) ?? .automatic }
-    private var priority: DanmakuPriority { DanmakuPriority(rawValue: priorityChoice) ?? DanmakuService.priority() }
-
     private func save(server: String? = nil, source: DanmakuProvider? = nil, automatic: Bool? = nil) {
         do {
             try DanmakuService.save(server: server ?? self.server, preferredSource: source ?? self.source, automatic: automatic ?? self.automatic)

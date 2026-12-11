@@ -495,15 +495,22 @@ public struct CatalogDanmakuClient: Sendable {
         var parts = URLComponents(url: server, resolvingAgainstBaseURL: false)!
         parts.percentEncodedPath += "/api/v2/" + path
         parts.queryItems = query.isEmpty ? nil : query
-        var request = URLRequest(url: parts.url!, timeoutInterval: timeout)
+        var url = parts.url!
+        var signs = false
+        if DandanplayCredentials.isOfficial(url) {
+            if credentials == nil {
+                // A build made without the private app id (a contributor's, or one whose configuration was removed)
+                // still works through the public relay that preceded the official endpoint. The relay takes the same
+                // Dandanplay paths but rejects the `format` hint, so leave it out there.
+                url = try Self.publicRelayURL(path: parts.percentEncodedPath, query: query)
+            } else {
+                signs = true
+            }
+        }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Yingxia (danmaku; https://www.getmegaportal.com)", forHTTPHeaderField: "User-Agent")
-        if DandanplayCredentials.isOfficial(request.url!) {
-            guard let credentials else {
-                throw TVError.unsupported(L10n.text("This build is missing its Dandanplay API configuration."))
-            }
-            credentials.sign(&request)
-        }
+        if signs { credentials?.sign(&request) }
         if let transport {
             let data: Data
             do { data = try await transport.send(request) }
@@ -530,6 +537,17 @@ public struct CatalogDanmakuClient: Sendable {
         try Task.checkCancellation()
         try Self.checkLimit(data)
         return data
+    }
+
+    /// The public relay accepts the same v2 paths but not the official API's `format=json` parameter (which the
+    /// response doesn't need). Used only when this build has no private Dandanplay credentials.
+    static func publicRelayURL(path: String, query: [URLQueryItem]) throws -> URL {
+        guard var parts = URLComponents(string: legacyDefaultServer) else { throw TVError.invalidURL }
+        parts.percentEncodedPath = path
+        let kept = query.filter { $0.name != "format" }
+        parts.queryItems = kept.isEmpty ? nil : kept
+        guard let url = parts.url else { throw TVError.invalidURL }
+        return url
     }
 
     /// A refusal is a short JSON object; comments and episode lists are far longer and never parsed here.

@@ -2453,7 +2453,7 @@
 "Its subscriptions, favorites, Continue Watching and search history are deleted from this device." = "它的訂閱、收藏、繼續觀看和搜尋記錄會從這部裝置上刪除。";
 "Each profile has its own subscriptions, favorites, Continue Watching, followed shows and search history. Only the main profile syncs with iCloud; downloads, accounts and settings are shared." = "每位使用者都有自己的訂閱、收藏、繼續觀看、追劇和搜尋記錄。只有主要使用者透過 iCloud 同步；離線快取、帳號和設定在各使用者間共用。";
 "Built-in Danmaku Services" = "內建彈幕服務";
-"Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses are saved only on this device." = "依序詢問各伺服器，直到某個伺服器有彈幕。可加入相容彈彈play 的伺服器（如自架的 danmu_api），填寫根位址或以 /api/v2 結尾的 API 前綴；支援路徑中的 token。加入時不會強制測試，隨時可點「測試」。為取得彈幕，片源提供的官方劇集頁面會傳送給你加入的伺服器。位址僅儲存在本裝置上。";
+"Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses sync with iCloud when iCloud Sync is on." = "依序詢問各伺服器，直到某個伺服器有彈幕。可加入相容彈彈play 的伺服器（如自架的 danmu_api），填寫根位址或以 /api/v2 結尾的 API 前綴；支援路徑中的 token。加入時不會強制測試，隨時可點「測試」。為取得彈幕，片源提供的官方劇集頁面會傳送給你加入的伺服器。開啟 iCloud 同步後，位址會隨 iCloud 同步。";
 "Paste an episode link from iQIYI, Tencent Video, Youku, Mango TV or Bilibili." = "請貼上愛奇藝、騰訊視頻、優酷、芒果TV 或嗶哩嗶哩的劇集連結。";
 "No comments were found for this link." = "此連結沒有找到彈幕。";
 "Search On" = "搜尋伺服器";
@@ -2678,6 +2678,11 @@
 "No intro or outro times found for this episode." = "沒有找到這一集的片頭片尾時間。";
 "Intro" = "片頭";
 "Outro" = "片尾";
+"More Settings…" = "更多設定…";
+"Clear Intro" = "清除片頭";
+"Clear Outro" = "清除片尾";
+"Ends at the current position" = "在目前位置結束";
+"Starts at the current position" = "在目前位置開始";
 "Found online in %@. You can change it." = "線上查自 %@，可以修改。";
 
 // Intro and outro ranges, filled from online times (#2653).

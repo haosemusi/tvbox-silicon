@@ -2456,7 +2456,7 @@
 "Its subscriptions, favorites, Continue Watching and search history are deleted from this device." = "Its subscriptions, favorites, Continue Watching and search history are deleted from this device.";
 "Each profile has its own subscriptions, favorites, Continue Watching, followed shows and search history. Only the main profile syncs with iCloud; downloads, accounts and settings are shared." = "Each profile has its own subscriptions, favorites, Continue Watching, followed shows and search history. Only the main profile syncs with iCloud; downloads, accounts and settings are shared.";
 "Built-in Danmaku Services" = "Built-in Danmaku Services";
-"Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses are saved only on this device." = "Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses are saved only on this device.";
+"Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses sync with iCloud when iCloud Sync is on." = "Servers are asked in order until one has comments. Add a Dandanplay-compatible server, such as a self-hosted danmu_api, by its root or an API prefix ending in /api/v2; a token in the path is supported. A server is saved without a forced test; use Test on it whenever you like. Official episode pages from the source are sent to servers you add, to fetch their comments. Addresses sync with iCloud when iCloud Sync is on.";
 "Paste an episode link from iQIYI, Tencent Video, Youku, Mango TV or Bilibili." = "Paste an episode link from iQIYI, Tencent Video, Youku, Mango TV or Bilibili.";
 "No comments were found for this link." = "No comments were found for this link.";
 "Search On" = "Search On";
@@ -2681,6 +2681,11 @@
 "No intro or outro times found for this episode." = "No intro or outro times found for this episode.";
 "Intro" = "Intro";
 "Outro" = "Outro";
+"More Settings…" = "More Settings…";
+"Clear Intro" = "Clear Intro";
+"Clear Outro" = "Clear Outro";
+"Ends at the current position" = "Ends at the current position";
+"Starts at the current position" = "Starts at the current position";
 "Found online in %@. You can change it." = "Found online in %@. You can change it.";
 
 // Intro and outro ranges, filled from online times (#2653).

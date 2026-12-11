@@ -1306,6 +1306,10 @@ import TVCore
 
     private static let syncedLookupKeys = [TMDBMatch.key, TMDBMatch.introKey]
     private static let syncedQualityKeys = [MusicPreferences.qualityKey, MusicPreferences.downloadQualityKey]
+    private static let syncedDanmakuKeys: Set<String> = [
+        DanmakuService.automaticKey, DanmakuService.officialLookupKey,
+        DanmakuService.preferredSourceKey, DanmakuService.serversKey,
+    ]
 
     private var syncedPreferences: [String: String] {
         var values: [String: String] = [:]
@@ -1313,6 +1317,8 @@ import TVCore
             if let value = baseDefaults.object(forKey: key) as? Bool { values[key] = value ? "1" : "0" }
         }
         for key in Self.syncedQualityKeys { values[key] = baseDefaults.string(forKey: key) }
+        values[DanmakuPreference.key] = (baseDefaults.object(forKey: DanmakuPreference.key) as? Bool ?? true) ? "1" : "0"
+        values.merge(DanmakuService.syncValues(defaults: baseDefaults)) { _, new in new }
         return values
     }
 
@@ -1347,6 +1353,17 @@ import TVCore
         }
         for key in Self.syncedQualityKeys where values[key] != before[key] {
             baseDefaults.set(values[key], forKey: key)
+        }
+        let danmaku = values.filter { Self.syncedDanmakuKeys.contains($0.key) }
+        if danmaku != DanmakuService.syncValues(defaults: baseDefaults) {
+            DanmakuService.adoptSyncValues(danmaku, defaults: baseDefaults)
+        }
+        if values[DanmakuPreference.key] != before[DanmakuPreference.key] {
+            if let value = values[DanmakuPreference.key], value == "0" || value == "1" {
+                baseDefaults.set(value == "1", forKey: DanmakuPreference.key)
+            } else {
+                baseDefaults.removeObject(forKey: DanmakuPreference.key)
+            }
         }
         lastSyncedPreferences = syncedPreferences
         music.reloadSyncedQuality()

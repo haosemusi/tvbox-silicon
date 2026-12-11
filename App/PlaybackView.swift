@@ -359,8 +359,8 @@ import CoreAudio
     var skipPosition: Double { position }
     var skipDuration: Double { duration }
 
-    /// The intro ends, or the outro starts, where the picture is now (#808): Apple TV has no keyboard for a time.
-    /// A place the rules refuse (an intro past five minutes, say) changes nothing.
+    /// The intro ends, or the outro starts, where the picture is now (#808): Apple TV's menu and the players' quick
+    /// Skip menu have no keyboard for a time. A place the rules refuse changes nothing.
     func markSkip(intro: Bool) {
         guard let item = player.currentItem,
               let settings = skipSettings.marking(intro: intro, at: player.currentTime().seconds, duration: item.duration.seconds) else { return }

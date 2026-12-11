@@ -23,8 +23,8 @@ and set `DANDANPLAY_CONFIG` to its absolute path when building.
 including TestFlight archives. It writes `DandanplayCredentials.plist` into the
 app resources before signing. No extra flag is required on this configured Mac.
 Missing configuration removes any stale bundled credential and emits a build
-warning; official requests report missing configuration, while custom servers
-and imported comments remain usable.
+warning; official requests then use the public relay (`https://danmaku-api.152468.xyz`)
+with its own shared limits, while custom servers and imported comments remain usable.
 
 Requests use `X-AppId`, Unix-seconds `X-Timestamp`, and
 `X-Signature = base64(sha256(AppId + Timestamp + Path + AppSecret))`.
