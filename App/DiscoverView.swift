@@ -352,7 +352,7 @@ struct DiscoverView: View {
     }
 
     #if DEBUG
-    /// QA: `-qaFollowShows 261315,…` follows those TMDB series; `-qaDiscoverOpen tv:<id>|movie:<id>|following` opens that page.
+    /// QA: `-qaFollowShows 261315,…` follows those TMDB series; `-qaDiscoverOpen tv:<id>|movie:<id>|following|search` opens that page.
     private func qaFollowing() async {
         let defaults = UserDefaults.standard
         if let ids = defaults.string(forKey: "qaFollowShows"), !DiscoverQA.followSeeded {
@@ -369,7 +369,8 @@ struct DiscoverView: View {
         }
         if let page = defaults.string(forKey: "qaDiscoverOpen"), !DiscoverQA.pageOpened {
             DiscoverQA.pageOpened = true
-            if page == "following" { openRoute?(Route { AnyView(DiscoverFollowingView()) }) }
+            if page == "search" { searchShown = true }
+            else if page == "following" { openRoute?(Route { AnyView(DiscoverFollowingView()) }) }
             else if let colon = page.firstIndex(of: ":"), let type = TMDBMatch.MediaType(rawValue: String(page[..<colon])),
                     let id = Int(page[page.index(after: colon)...]) {
                 let item = TMDBCatalog.Item(id: id, mediaType: type, name: "", originalName: "", year: nil, overview: "", poster: nil, backdrop: nil, rating: nil, genreIDs: [])
@@ -1487,10 +1488,13 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                Text(title).font(.system(size: 52, weight: .semibold)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-                    .frame(maxWidth: .infinity).padding(.top, 60)
-                HStack(spacing: 20) { chips() }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 56).focusSection()
+                TVPageActionRow(spacing: 20) {
+                    Text(title).font(.system(size: 44, weight: .semibold))
+                        .lineLimit(1).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 12)
+                    HStack(spacing: 20) { chips() }.layoutPriority(1)
+                }
+                .padding(.top, 60)
                 LazyVGrid(columns: Array(repeating: GridItem(.fixed(DiscoverLayout.posterWidth), spacing: DiscoverLayout.spacing,
                                                            alignment: .top), count: 6), spacing: 66) {
                     ForEach(items, id: \.key) { item in
@@ -1499,7 +1503,7 @@ struct DiscoverTVGrid<Chips: View, Footer: View>: View {
                             .accessibilityIdentifier("\(identifier).\(item.key)")
                             .task { if item.key == items.last?.key { await reachedEnd() } }
                     }
-                }.padding(.top, 54)
+                }.padding(.top, 32)
                 footer().padding(40)
             }
             .frame(width: Self.width).frame(maxWidth: .infinity)

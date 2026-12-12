@@ -83,8 +83,6 @@ struct MusicView: View {
                 if !typed.isEmpty, typed != search.query {
                     SearchQueryButton(query: typed) { remember(typed); search.search(typed, immediately: true) }
                         .padding(.bottom, 12)
-                } else if typed.isEmpty {
-                    MusicNowPlayingButton()
                 }
                 #endif
                 // A playlist link pasted or typed into the search field (on Apple TV, often from an iPhone's
@@ -94,14 +92,37 @@ struct MusicView: View {
                 #if !os(macOS)
                 if !search.query.isEmpty { kinds(search) }
                 #endif
+                #if !os(tvOS)
                 if !search.query.isEmpty { filters(search) }
+                #endif
                 content(search)
             }
             .glassRowInsets()
             .pageContainer()
         }
         .screenBackdrop()
+        #if os(tvOS)
+        .tvCatalogSearchable(text: $query, prompt: L10n.text("Song, artist, album or playlist")) {
+            if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                MusicNowPlayingButton(bottomPadding: 0).frame(maxWidth: 520, alignment: .trailing)
+            }
+            if MusicPlayerSkin.offered.count > 1 {
+                MusicPlayerStyleButton().menuStyle(.button).glassPill()
+            }
+            RouteLink { MusicPlaylistImportView() } label: {
+                Label(MusicPlaylistImportView.title, systemImage: "square.and.arrow.down").labelStyle(.iconOnly)
+            }
+            .controlButton()
+            .accessibilityIdentifier("music.import")
+            Button { showsSettings = true } label: {
+                Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+            }
+            .controlButton()
+            .accessibilityIdentifier("music.settings")
+        }
+        #else
         .catalogSearchable(text: $query, prompt: L10n.text("Song, artist, album or playlist"))
+        #endif
         #if os(macOS)
         .searchBackButton(!search.query.isEmpty) { query = ""; search.clear() }
         #endif
@@ -316,6 +337,12 @@ struct MusicView: View {
                     ForEach(Self.chips, id: \.self) { kind in
                         Chip(title: kind.name, selected: search.kind == kind) { search.search(query, kind: kind, immediately: true) }
                     }
+                    #if os(tvOS)
+                    if !MusicSearchFilter.facets(for: search.kind).isEmpty {
+                        Divider().frame(height: 30).padding(.horizontal, 8).accessibilityHidden(true)
+                        MusicFilterMenus(search: search)
+                    }
+                    #endif
                 }
             }.padding(.vertical, 4)
         }
@@ -323,7 +350,7 @@ struct MusicView: View {
         .tvFocusSection()
     }
 
-    /// The filters get a row of their own, so one that is on stays in sight.
+    /// The filters get a row of their own on touch and desktop.
     @ViewBuilder private func filters(_ search: MusicSearchModel) -> some View {
         if !MusicSearchFilter.facets(for: search.kind).isEmpty {
             ChipRow { HStack(spacing: 8) { MusicFilterMenus(search: search) }.padding(.vertical, 4) }
@@ -473,36 +500,20 @@ private struct MusicHome: View {
         let browse = store.musicBrowse
         let resumable = store.music.track == nil ? library.resumePoint : nil
         let downloads = !MusicDownloadLibrary.shared.items.isEmpty
-        let own = MusicOwnModel.shared
-        let empty = library.history.isEmpty && resumable == nil && !downloads && browse.sections.isEmpty && !browse.loading && store.playlists.playlists.isEmpty
-            && own.servers.isEmpty && !own.showsLocal
-        #if os(tvOS)
-        // Apple TV has no toolbar button for Music Settings (where music sources are added), so the page offers it
-        // here once there is something to show; the empty page below has its own (#1024).
-        if !empty {
-            HStack(spacing: 24) {
-                Button(action: openSettings) { Label(L10n.text("Music Settings"), systemImage: "slider.horizontal.3") }
-                    .glassPill()
-                    .accessibilityIdentifier("music.settings")
-                if MusicPlayerSkin.offered.count > 1 { MusicPlayerStyleButton().menuStyle(.button).glassPill() }
-                RouteLink { MusicPlaylistImportView() } label: { Label(MusicPlaylistImportView.title, systemImage: "square.and.arrow.down") }
-                    .glassPill()
-                    .accessibilityIdentifier("music.import")
-            }
-            .focusSection()
-            .padding(.bottom, 20)
-        }
-        #endif
         if let point = resumable, let track = point.queue.current {
             MusicContinueCard(track: track, source: point.queue.source, position: point.position).padding(.bottom, 20)
         }
-        let likedCollections = store.favorites.musicCollections.count
-        if likedCollections > 0 { MusicLikedCollectionsLink(count: likedCollections).padding(.bottom, 20) }
-        let likedArtists = store.favorites.musicArtists.count
-        if likedArtists > 0 { MusicLikedArtistsLink(count: likedArtists).padding(.bottom, 20) }
-        let playlists = store.playlists.playlists.count
-        if playlists > 0 { MusicPlaylistsLink(count: playlists).padding(.bottom, 20) }
-        if downloads { MusicDownloadsLink().padding(.bottom, 20) }
+        #if os(tvOS)
+        if store.favorites.musicCollections.count > 0 || store.favorites.musicArtists.count > 0 || !store.playlists.playlists.isEmpty || downloads {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 530), spacing: 20)], spacing: 12) {
+                libraryLinks(downloads: downloads)
+            }
+            .padding(.bottom, 20)
+            .focusSection()
+        }
+        #else
+        libraryLinks(downloads: downloads, bottomPadding: 20)
+        #endif
         // The listener's own servers and folders, once set up in Music Settings (#4817, #4860).
         MusicOwnLinks()
         if !browse.sections.isEmpty {
@@ -556,11 +567,27 @@ private struct MusicHome: View {
                 .accessibilityIdentifier("music.recentlyPlayed.all")
             }
         } else if resumable == nil, browse.sections.isEmpty, !browse.loading, !browse.incomplete {
+            #if os(tvOS)
+            EmptyResults(symbol: "music.note", title: L10n.text("Search for a Song"),
+                         message: L10n.text("Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first."))
+                .frame(minHeight: 420)
+            #else
             EmptyPage(symbol: "music.note", title: L10n.text("Search for a Song"),
                       message: L10n.text("Type a song's name, or its name and the artist. JustSee finds the recording and plays it from the best channel available, lossless first."),
                       action: L10n.text("Music Settings"), actionSymbol: "slider.horizontal.3", perform: openSettings)
                 .frame(minHeight: 420)
+            #endif
         }
+    }
+
+    @ViewBuilder private func libraryLinks(downloads: Bool, bottomPadding: CGFloat = 0) -> some View {
+        let likedCollections = store.favorites.musicCollections.count
+        let likedArtists = store.favorites.musicArtists.count
+        let playlists = store.playlists.playlists.count
+        if likedCollections > 0 { MusicLikedCollectionsLink(count: likedCollections).padding(.bottom, bottomPadding) }
+        if likedArtists > 0 { MusicLikedArtistsLink(count: likedArtists).padding(.bottom, bottomPadding) }
+        if playlists > 0 { MusicPlaylistsLink(count: playlists).padding(.bottom, bottomPadding) }
+        if downloads { MusicDownloadsLink().padding(.bottom, bottomPadding) }
     }
 }
 

@@ -6,6 +6,7 @@ import TVCore
 /// remote reaches it in a move from the results, and it opens the full-screen player.
 struct MusicNowPlayingButton: View {
     @Environment(Store.self) private var store
+    var bottomPadding: CGFloat = 16
     var body: some View {
         let music = store.music
         if let track = music.track {
@@ -21,7 +22,7 @@ struct MusicNowPlayingButton: View {
             }
             .glassPill()
             .accessibilityLabel(Text(L10n.text("Now Playing") + ", " + track.title))
-            .padding(.bottom, 16)
+            .padding(.bottom, bottomPadding)
         }
     }
 }

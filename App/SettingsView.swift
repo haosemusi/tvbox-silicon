@@ -4139,8 +4139,10 @@ struct TVSettingsView: View {
             }
             // Live TV opens on the channel watched last (#3985).
             TVSettingsSection(footer: L10n.text("With Play Last Channel on, opening Live TV plays the channel you watched last, from the same playlist.") + " " + L10n.text("With On-Air Badges on, favorited live rooms show whether they are broadcasting.")) {
-                TVSettingsToggle(title: L10n.text("Play Last Channel"), isOn: $playsLastChannel)
-                TVSettingsToggle(title: L10n.text("On-Air Badges"), isOn: $showsOnAirBadges)
+                HStack(spacing: 12) {
+                    TVSettingsToggle(title: L10n.text("Play Last Channel"), isOn: $playsLastChannel)
+                    TVSettingsToggle(title: L10n.text("On-Air Badges"), isOn: $showsOnAirBadges)
+                }
             }
             // What plays when a source offers several qualities (#2609, #1708). Selecting the row moves to the next choice.
             TVSettingsSection(footer: QualityDefault.note) {
@@ -4162,10 +4164,14 @@ struct TVSettingsView: View {
                 TVSettingsToggle(title: L10n.text("Look Up Intro and Outro Times Online"), isOn: $looksUpSkipTimes)
             }
             TVSettingsSection(footer: L10n.text("Shows the video's format, resolution, frame rate and bitrate in a corner of the player.")) {
-                TVSettingsLink(title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
-                TVSettingsLink(title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
-                TVSettingsToggle(title: L10n.text("Show Video Info"), isOn: $showsPlaybackInfo)
-                TVSettingsLink(title: L10n.text("Video Tag Style")) { PlaybackTagStyleView() }
+                HStack(spacing: 12) {
+                    TVSettingsLink(title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
+                    TVSettingsLink(title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
+                }
+                HStack(spacing: 12) {
+                    TVSettingsToggle(title: L10n.text("Show Video Info"), isOn: $showsPlaybackInfo)
+                    TVSettingsLink(title: L10n.text("Video Tag Style")) { PlaybackTagStyleView() }
+                }
             }
             // Off unless chosen (#3835): it ends the black screens of a TV kept in HDR, but drops SDR's frame-rate matching.
             TVSettingsSection(footer: L10n.text("With Match Dynamic Range on in the Apple TV's settings: when this is on, SDR videos leave the TV's mode alone, so there is no black screen switching from HDR and back. SDR videos are then not matched for frame rate either.")) {

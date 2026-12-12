@@ -411,19 +411,14 @@ struct NovelSearchView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-                #if os(tvOS)
-                scopeChips
+                #if !os(tvOS)
+                searchDimension
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 320)
+                    .padding(.horizontal, Layout.gutter)
+                    .accessibilityIdentifier("novel.search.dimension")
                 #endif
-                // What the search matches: the title, or the author (#2974).
-                Picker(L10n.text("Search By"), selection: $store.searchDimension) {
-                    Text(L10n.text("Title")).tag(NovelSearchDimension.title)
-                    Text(L10n.text("Author")).tag(NovelSearchDimension.author)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 320)
-                .padding(.horizontal, Layout.gutter)
-                .accessibilityIdentifier("novel.search.dimension")
                 if submitted.isEmpty {
                     EmptyResults(symbol: "magnifyingglass", title: L10n.text("Search Books"),
                                  message: store.searchSource.map { L10n.text("Searches %@.", $0.name) }
@@ -447,7 +442,24 @@ struct NovelSearchView: View {
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
         }
         .background { Backdrop() }
+        #if os(tvOS)
+        .tvCatalogSearchable(text: $query, prompt: L10n.text("Title or author"), isPresented: $searching,
+                             submit: { submit(query) }, title: L10n.text("Search Books")) {
+            scopeMenu.menuStyle(.button).glassPill()
+            Menu {
+                searchDimension
+            } label: {
+                Label(L10n.text(store.searchDimension == .title ? "Title" : "Author"), systemImage: "textformat")
+            }
+            .menuStyle(.button).glassPill()
+            .accessibilityLabel(L10n.text("Search By"))
+            .accessibilityValue(L10n.text(store.searchDimension == .title ? "Title" : "Author"))
+            .accessibilityIdentifier("novel.search.dimension")
+        }
+        .tabTitle(L10n.text("Search Books"))
+        #else
         .catalogSearchable(text: $query, prompt: L10n.text("Title or author"), isPresented: $searching) { submit(query) }
+        #endif
         // Emptied, the field ends the search, and the page and the next visit start empty: the words used to come back
         // whenever the page opened again (#1841).
         .onChange(of: query) { _, text in
@@ -462,8 +474,8 @@ struct NovelSearchView: View {
             if !Task.isCancelled { submit(query) }
         }
         #endif
-        .screenTitle(L10n.text("Search Books"))
         #if !os(tvOS)
+        .screenTitle(L10n.text("Search Books"))
         .toolbar { ToolbarItem { scopeMenu } }
         #endif
         .onChange(of: store.searchGroup) { _, _ in if !submitted.isEmpty { stopping = false; round += 1 } }
@@ -531,7 +543,13 @@ struct NovelSearchView: View {
         store.searchSource?.name ?? store.searchGroup ?? L10n.text("All Sources")
     }
 
-    #if !os(tvOS)
+    private var searchDimension: some View {
+        Picker(L10n.text("Search By"), selection: $store.searchDimension) {
+            Text(L10n.text("Title")).tag(NovelSearchDimension.title)
+            Text(L10n.text("Author")).tag(NovelSearchDimension.author)
+        }
+    }
+
     /// Where to search: every source that is on, one group of them (big lists file thousands under groups),
     /// or the source being explored (#2873).
     private var scopeMenu: some View {
@@ -550,30 +568,16 @@ struct NovelSearchView: View {
                 .accessibilityLabel(L10n.text("Current Source"))
             }
         } label: {
+            #if os(tvOS)
+            Label(ContentText.display(scopeTitle), systemImage: "line.3.horizontal.decrease.circle")
+                .lineLimit(1).frame(maxWidth: 300)
+            #else
             Label(scopeTitle, systemImage: "line.3.horizontal.decrease.circle")
+            #endif
         }
         .accessibilityLabel(L10n.text("Search In"))
         .accessibilityIdentifier("novel.search.scope")
     }
-    #else
-    private var scopeChips: some View {
-        ChipRow {
-            HStack(spacing: 10) {
-                Chip(title: L10n.text("All Sources (%lld)", store.searchable.count), selected: store.searchGroup == nil && store.searchSourceKey == nil) { store.searchSourceKey = nil; store.searchGroup = nil }
-                ForEach(store.searchGroups.prefix(30), id: \.name) { group in
-                    Chip(title: "\(ContentText.display(group.name)) (\(group.count))", selected: store.searchGroup == group.name) { store.searchSourceKey = nil; store.searchGroup = group.name }
-                }
-                if let current = store.currentSearchSource {
-                    Chip(title: ContentText.display(current.name), selected: store.searchSourceKey == current.key) {
-                        store.searchSourceKey = current.key; store.searchGroup = nil
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, Layout.gutter)
-        .tvFocusSection()
-    }
-    #endif
 
     private func search() async {
         guard !submitted.isEmpty, !stopping else { return }

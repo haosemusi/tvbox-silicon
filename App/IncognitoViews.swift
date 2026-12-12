@@ -68,7 +68,7 @@ private struct IncognitoMenu: View {
 #endif
 
 #if os(tvOS)
-/// Incognito in the More list on tvOS 17 and 18: a row that turns it on or off, as the sidebar item does on tvOS 26.
+/// Incognito in More on tvOS 17 and 18. Selecting it toggles the setting in place.
 struct IncognitoTVRow: View {
     var body: some View {
         let on = Incognito.shared.isOn
@@ -78,6 +78,7 @@ struct IncognitoTVRow: View {
                 Spacer(minLength: 20)
                 Text(L10n.text(on ? "On" : "Off")).foregroundStyle(.secondary)
             }
+            .frame(minHeight: 52)
         }
         .accessibilityValue(L10n.text(on ? "On" : "Off"))
     }

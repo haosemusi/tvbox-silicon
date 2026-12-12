@@ -79,23 +79,14 @@ struct PlaybackHistoryView: View {
         }
     }
 
-    /// Count and actions on one line, or actions under the count when a phone is too narrow;
-    /// managing swaps them for selection actions.
+    /// On Apple TV the count shares a row with the current management actions.
     private var header: some View {
         #if os(tvOS)
-        let title = SectionHeader(title: L10n.text("%lld titles", entries.count))
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 12) {
-                title
-                Spacer(minLength: 12)
-                actions
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                title
-                HStack(spacing: 10) { actions }
-            }
+        TVPageActionRow {
+            SectionHeader(title: L10n.text("%lld titles", entries.count)).lineLimit(1)
+            Spacer(minLength: 0)
+            actions
         }
-        .tvFocusSection()
         #else
         // A quiet count: the actions are in the bar.
         Text(L10n.text("%lld titles", entries.count)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)

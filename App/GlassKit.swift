@@ -9,9 +9,21 @@ import UIKit
 
 extension View {
     func catalogSearchable(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil,
-                           buttonID: String = "page.search", submit: (() -> Void)? = nil) -> some View {
-        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: isPresented, buttonID: buttonID, submit: submit))
+                           buttonID: String = "page.search", focus: FocusState<PageSearchFocus?>.Binding? = nil,
+                           submit: (() -> Void)? = nil) -> some View {
+        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: isPresented, buttonID: buttonID, focus: focus,
+                                   submit: submit, title: nil, actions: EmptyView()))
     }
+
+    #if os(tvOS)
+    func tvCatalogSearchable<Actions: View>(text: Binding<String>, prompt: String, isPresented: Binding<Bool>? = nil,
+                                           buttonID: String = "page.search", focus: FocusState<PageSearchFocus?>.Binding? = nil,
+                                           submit: (() -> Void)? = nil, title: String? = nil,
+                                           @ViewBuilder actions: () -> Actions) -> some View {
+        modifier(CatalogPageSearch(text: text, prompt: prompt, presented: isPresented, buttonID: buttonID, focus: focus,
+                                   submit: submit, title: title, actions: actions()))
+    }
+    #endif
 
     /// The newer system search field: on iPhone and iPad, search mode also ends when the page is
     /// scrolled or the keyboard closes while the query is empty.
@@ -52,28 +64,32 @@ private struct IdleEndingSearch: ViewModifier {
 }
 #endif
 
-private struct CatalogPageSearch: ViewModifier {
+private struct CatalogPageSearch<Actions: View>: ViewModifier {
     @Binding var text: String
     let prompt: String
     let presented: Binding<Bool>?
     let buttonID: String
+    let focus: FocusState<PageSearchFocus?>.Binding?
     let submit: (() -> Void)?
+    let title: String?
+    let actions: Actions
     @State private var showing = false
     private var visible: Binding<Bool> { presented ?? $showing }
 
     @ViewBuilder func body(content: Content) -> some View {
         #if os(tvOS)
         content.safeAreaInset(edge: .top, spacing: 0) {
-            HStack(spacing: 24) {
+            TVPageActionRow(title: title) {
                 Spacer(minLength: 0)
+                actions
                 if visible.wrappedValue {
                     field.frame(maxWidth: 760)
                 } else {
                     button.controlButton()
                 }
             }
-            .padding(.horizontal, Layout.gutter).padding(.vertical, 8)
-            .tvFocusSection()
+            .padding(.horizontal, Layout.gutter).padding(.vertical, 6)
+            .background { if title != nil { TVStyle.background } }
         }
         #else
         content
@@ -103,10 +119,20 @@ private struct CatalogPageSearch: ViewModifier {
     }
 
     private var field: some View {
-        PageSearchInput(text: $text, prompt: prompt, fieldID: buttonID + ".field", submit: submit) {
+        PageSearchInput(text: $text, prompt: prompt, fieldID: buttonID + ".field", submit: submit, focus: focus) {
             text = ""
             visible.wrappedValue = false
         }
+    }
+}
+
+enum PageSearchFocus: Hashable {
+    case field, cancel, clearHistory, recentSearch(String)
+}
+
+private extension View {
+    @ViewBuilder func pageSearchFocus(_ focus: FocusState<PageSearchFocus?>.Binding?, _ target: PageSearchFocus) -> some View {
+        if let focus { focused(focus, equals: target) } else { self }
     }
 }
 
@@ -116,9 +142,11 @@ struct PageSearchInput: View {
     let fieldID: String
     var submit: (() -> Void)? = nil
     var clearsText = false
+    var focus: FocusState<PageSearchFocus?>.Binding? = nil
     let close: () -> Void
-    @FocusState private var focused: Bool
+    @FocusState private var localFocus: PageSearchFocus?
     @State private var hasFocused = false
+    private var searchFocus: FocusState<PageSearchFocus?>.Binding { focus ?? $localFocus }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -134,9 +162,9 @@ struct PageSearchInput: View {
                 .submitLabel(.search)
                 #endif
                 .autocorrectionDisabled()
-                .focused($focused)
+                .focused(searchFocus, equals: .field)
                 .onSubmit {
-                    focused = false
+                    searchFocus.wrappedValue = nil
                     submit?()
                 }
                 .accessibilityIdentifier(fieldID)
@@ -150,6 +178,7 @@ struct PageSearchInput: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .frame(width: 34, height: 34)
                 #endif
+                .pageSearchFocus(focus, .cancel)
             }
         }
         #if !os(tvOS)
@@ -162,7 +191,7 @@ struct PageSearchInput: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             hasFocused = true
-            focused = true
+            searchFocus.wrappedValue = .field
         }
         #if os(macOS)
         .onExitCommand(perform: close)
@@ -745,6 +774,7 @@ enum Layout {
     #if os(tvOS)
     static let gutter: CGFloat = 64, posterMin: CGFloat = 300, cardMin: CGFloat = 480, tileMin: CGFloat = 420
     static let heroTitle: CGFloat = 68, detailPoster: CGFloat = 300, episodeMin: CGFloat = 200
+    static let topControlHeight: CGFloat = 58
     #elseif os(macOS)
     static let gutter: CGFloat = 24, posterMin: CGFloat = 210, cardMin: CGFloat = 280, tileMin: CGFloat = 280
     static let heroTitle: CGFloat = 48, detailPoster: CGFloat = 210, episodeMin: CGFloat = 120
@@ -968,6 +998,31 @@ extension View {
         #endif
     }
 }
+
+#if os(tvOS)
+struct TVPageActionRow<Content: View>: View {
+    var title: String? = nil
+    var spacing: CGFloat = 16
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(spacing: spacing) {
+            if let title {
+                Text(title).font(.system(size: 38, weight: .bold))
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            content
+        }
+            .frame(minHeight: Layout.topControlHeight)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
+        // Pushed pages can extend underneath the floating sidebar's collapsed label.
+        .padding(.top, title != nil && TVBack.usesFloatingSidebar ? 34 : 0)
+    }
+}
+
+#endif
 
 private struct InCardButtonKey: EnvironmentKey { static let defaultValue = false }
 private struct IconActiveKey: EnvironmentKey { static let defaultValue = false }
@@ -1359,6 +1414,7 @@ struct RecentSearches: View {
     let clear: () -> Void
     /// Forgetting one of them from its long-press menu, when the place has an answer for it (#5526).
     var remove: ((String) -> Void)? = nil
+    var focus: FocusState<PageSearchFocus?>.Binding? = nil
     let pick: (String) -> Void
     var body: some View {
         if !history.isEmpty {
@@ -1368,11 +1424,14 @@ struct RecentSearches: View {
                     Spacer()
                     Button(L10n.text("Clear"), action: clear)
                         .buttonStyle(.plain).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .pageSearchFocus(focus, .clearHistory)
                 }
                 ChipRow {
                     GlassGroup(spacing: 8) {
                         HStack(spacing: 8) {
-                            ForEach(history.prefix(8), id: \.self) { item in chip(item) }
+                            ForEach(history.prefix(8), id: \.self) { item in
+                                chip(item).pageSearchFocus(focus, .recentSearch(item))
+                            }
                         }
                     }.padding(.vertical, 4)
                 }

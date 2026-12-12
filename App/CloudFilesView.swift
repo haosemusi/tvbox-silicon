@@ -129,16 +129,7 @@ struct CloudFolderView: View {
                 #else
                 FilesList {
                     FilesSection(title: nil, footer: nil) {
-                        #if os(tvOS)
                         CloudComicsContinue(drive: drive, folder: folder) { comicRequest = CloudComicRequest(comic: $0) }
-                        if CloudComics.reads(files) {
-                            Button { readFolder() } label: {
-                                FileRowLabel(symbol: "book.fill", tint: .orange, title: L10n.text("Read as Comic"))
-                            }
-                            .glassRow()
-                        }
-                        if Self.hasTitles(files, drive) { layoutButton.glassRow() }
-                        #endif
                         // Pinned items first; playback still steps through the drive's own order (#1715).
                         ForEach(CloudPins.shared.arrange(files, drive: drive)) { row($0, in: files) }
                     }
@@ -178,14 +169,30 @@ struct CloudFolderView: View {
             }
         }
         .screenBackdrop()
+        #if os(tvOS)
+        .tabTitle(name)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            TVPageActionRow(title: name) {
+                Spacer(minLength: 0)
+                if let files {
+                    if CloudComics.reads(files) {
+                        Button(L10n.text("Read as Comic"), systemImage: "book") { readFolder() }
+                            .controlButton()
+                            .accessibilityIdentifier("files.readComic")
+                    }
+                    if Self.hasTitles(files, drive) { layoutButton.controlButton() }
+                }
+            }
+            .padding(.horizontal, Layout.gutter).padding(.vertical, 6)
+            .background(TVStyle.background)
+        }
+        .onExitCommand { dismiss() }
+        #else
         .screenTitle(name)
         #if os(macOS)
         // The page's own header names the folder once its files are in.
         .hidesToolbarTitle(files?.isEmpty == false)
-        #endif
-        #if os(tvOS)
-        .onExitCommand { dismiss() }
-        #elseif os(iOS)
+        #else
         .toolbar {
             if let files, CloudComics.reads(files) {
                 ToolbarItem(placement: .primaryAction) {
@@ -194,6 +201,7 @@ struct CloudFolderView: View {
             }
             if let files, Self.hasTitles(files, drive) { ToolbarItem(placement: .primaryAction) { layoutButton } }
         }
+        #endif
         #endif
         .task { if files == nil { await load() } }
         .cloudComicReader($comicRequest)
@@ -227,12 +235,7 @@ struct CloudFolderView: View {
             posters = !shown
             CloudFilesLayout.set(!shown, drive, folder: folder)
         } label: {
-            #if os(tvOS)
-            FileRowLabel(symbol: shown ? "list.bullet" : "square.grid.2x2", tint: .indigo,
-                         title: L10n.text(shown ? "Show as List" : "Show as Posters"))
-            #else
             Label(L10n.text(shown ? "Show as List" : "Show as Posters"), systemImage: shown ? "list.bullet" : "square.grid.2x2")
-            #endif
         }
         .accessibilityIdentifier("files.layout")
     }
@@ -244,9 +247,7 @@ struct CloudFolderView: View {
         let parent = posterParent
         return ScrollView {
             VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-                #if os(tvOS)
-                layoutButton.controlButton()
-                #elseif os(macOS)
+                #if os(macOS)
                 macHeader(count: files.count, search: false, layouts: true)
                 #endif
                 LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {

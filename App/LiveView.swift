@@ -11,7 +11,9 @@ struct LiveView: View {
     @State private var favoriteCheck = UUID()
     @State private var previewRevision = UUID()
     @State private var refreshing = false
-    #if !os(tvOS)
+    #if os(tvOS)
+    @FocusState private var focusedSearchControl: PageSearchFocus?
+    #else
     @State private var editing = false
     #endif
     /// The open profile's live searches, as Music keeps its own (#3864).
@@ -24,6 +26,13 @@ struct LiveView: View {
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var favoriteChannels: [Channel] { store.favoriteRoomChannels }
     private var platforms: [LivePlatform] { store.liveSources.compactMap(\.platform) }
+    private var searchFocus: FocusState<PageSearchFocus?>.Binding? {
+        #if os(tvOS)
+        $focusedSearchControl
+        #else
+        nil
+        #endif
+    }
 
     /// A search the viewer asked for (Return, or a past one picked): newest first in Recent Searches.
     private func remember(_ text: String) {
@@ -40,7 +49,8 @@ struct LiveView: View {
                                 if searching {
                                     let past = SearchHistory.decode(historyData)
                                     RecentSearches(history: past, clear: { historyData = Data() },
-                                                   remove: { historyData = SearchHistory.encode(SearchHistory.removing($0, from: past)) }) { item in
+                                                   remove: { historyData = SearchHistory.encode(SearchHistory.removing($0, from: past)) },
+                                                   focus: searchFocus) { item in
                                         query = item; remember(item)
                                     }
                                 }
@@ -53,13 +63,6 @@ struct LiveView: View {
                                     emptySources
                                 } else {
                                     LiveSourceGrid(sources: sources, grouped: true)
-                                    #if os(tvOS)
-                                    // No toolbar on Apple TV: the way to hide a platform or bring one back is where the list ends.
-                                    RouteLink { LiveSourcesEditor(presented: false) } label: {
-                                        Label(L10n.text("Hide or Show Live TV"), systemImage: "eye.slash")
-                                    }
-                                    .buttonStyle(.bordered)
-                                    #endif
                                 }
                             }
                         } else {
@@ -71,8 +74,27 @@ struct LiveView: View {
                 .scrollBounceBehavior(.always, axes: .vertical)
                 #endif
                 .refreshable { await refresh() }
+                #if os(tvOS)
+                .tvCatalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"),
+                                     isPresented: $searching, buttonID: "live.search", focus: searchFocus,
+                                     submit: { remember(query) }) {
+                    refreshButton
+                    if !sources.isEmpty {
+                        RouteLink { LiveSourcesEditor(presented: false) } label: {
+                            Label(L10n.text("Hide or Show Live TV"), systemImage: "slider.horizontal.3").lineLimit(1)
+                        }
+                        .controlButton()
+                        .accessibilityIdentifier("live.edit")
+                    }
+                }
+                .onChange(of: focusedSearchControl) { previous, current in
+                    // Moving among the search controls, including recent searches, keeps the field open.
+                    if previous != nil && current == nil { searching = false }
+                }
+                #else
                 .catalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"),
-                                   isPresented: $searching, buttonID: "live.search") { remember(query) }
+                                   isPresented: $searching, buttonID: "live.search", focus: searchFocus) { remember(query) }
+                #endif
                 #if os(macOS)
                 .searchBackButton(!trimmed.isEmpty) { query = "" }
                 #endif
@@ -134,9 +156,6 @@ struct LiveView: View {
                 SectionHeader(title: L10n.text("Live Now"))
                 if checkingFavorites { ProgressView().appControlSize(.small) }
                 Spacer(minLength: 0)
-                #if os(tvOS)
-                refreshButton
-                #endif
                 if hasLiveRooms {
                     LiveSeeAllLink(id: "live.rooms.seeAll") {
                         FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision)
@@ -158,7 +177,9 @@ struct LiveView: View {
     }
 
     private var refreshButton: some View {
-        Button { Task { await refresh() } } label: { Label(L10n.text("Refresh"), systemImage: "arrow.clockwise") }
+        Button { Task { await refresh() } } label: {
+            Label(L10n.text("Refresh"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+        }
             .controlButton().disabled(checkingFavorites || refreshing)
             .accessibilityIdentifier("live.refresh")
     }

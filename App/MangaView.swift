@@ -402,28 +402,13 @@ struct MangaCategoriesView: View {
     }
 }
 
-/// Option chips of a source (sort order, time range), one row per option.
+/// A horizontal row of filter menus for a source's category.
 struct MangaOptionRows: View {
     let options: [MangaSourceInfo.Option]
     let info: MangaSourceInfo
     @Binding var values: [String]
     var body: some View {
-        #if os(tvOS)
-        ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-            ChipRow {
-                HStack(spacing: 10) {
-                    ForEach(option.choices, id: \.value) { choice in
-                        Chip(title: info.text(choice.text), selected: values.indices.contains(index) && values[index] == choice.value) {
-                            if values.indices.contains(index) { values[index] = choice.value }
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, Layout.gutter)
-            .tvFocusSection()
-        }
-        #else
-        // As a source's category filters on Watch Now: one glass "Sort: Popular" chip per option, each a menu.
+        // Each filter shows its current choice in one horizontal strip.
         if !options.isEmpty {
             CategoryFilterBar(filters: filters, choices: Dictionary(uniqueKeysWithValues: values.enumerated().map { ("\($0.offset)", $0.element) })) { next in
                 for index in options.indices where values.indices.contains(index) {
@@ -432,7 +417,6 @@ struct MangaOptionRows: View {
             }
             .padding(.horizontal, Layout.gutter)
         }
-        #endif
     }
 
     private var filters: [CategoryFilter] {

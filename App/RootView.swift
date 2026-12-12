@@ -51,6 +51,11 @@ enum TVBack {
     static let twiceToStopKey = "tv.backTwiceToStop"
     /// How long the first Back waits for the second.
     static let twiceWindow = 2.5
+
+    static var usesFloatingSidebar: Bool {
+        if #available(tvOS 26, *) { return true }
+        return false
+    }
 }
 #endif
 
@@ -726,13 +731,25 @@ extension EnvironmentValues {
 private struct TVMoreView: View {
     let sections: [AppSection]
     var body: some View {
-        List(sections) { section in
-            if section == .incognito { IncognitoTVRow() }
-            else { NavigationLink(value: section) { Label(section.title, systemImage: section.icon) } }
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 400), spacing: 20)], spacing: 12) {
+                ForEach(sections) { section in
+                    if section == .incognito {
+                        IncognitoTVRow().glassRow()
+                    } else {
+                        NavigationLink(value: section) {
+                            Label(section.title, systemImage: section.icon)
+                                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        }
+                        .glassRow()
+                    }
+                }
+            }
+            .font(.system(size: 29, weight: .medium))
+            .pageContainer()
+            .focusSection()
         }
-        // The rows at Settings' width on the app's navy canvas, instead of the system's grey across the screen.
-        .frame(maxWidth: Layout.settingsWidth)
-        .frame(maxWidth: .infinity)
+        .scrollClipDisabled()
         .background { Backdrop() }
         .navigationTitle(AppSection.more.title)
     }

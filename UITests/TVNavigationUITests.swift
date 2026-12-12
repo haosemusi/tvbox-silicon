@@ -81,6 +81,105 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Can't play this right now"].exists, "The stream failed before Back was pressed")
     }
 
+    @MainActor func testLiveSearchClosesWhenFocusLeavesSearchControls() {
+        let app = XCUIApplication()
+        let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
+        app.launchArguments = ["-qaSection", "live", "-qaIsolatedData", "1",
+                               "-qaSubscription", "http://127.0.0.1:8776/config.json",
+                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        if app.alerts.buttons["OK"].exists { remote.press(.select) }
+
+        let search = app.buttons["live.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        let refresh = app.buttons["live.refresh"]
+        let edit = app.buttons["live.edit"]
+        XCTAssertTrue(refresh.exists)
+        XCTAssertTrue(edit.exists)
+        XCTAssertEqual(refresh.frame.midY, search.frame.midY, accuracy: 4)
+        XCTAssertEqual(edit.frame.midY, search.frame.midY, accuracy: 4)
+
+        if sidebarIsExpanded(in: app) { remote.press(.right) }
+        for _ in 0..<4 where !search.hasFocus && !edit.hasFocus && !refresh.hasFocus {
+            remote.press(.up)
+        }
+        if refresh.hasFocus { remote.press(.right); XCTAssertTrue(edit.hasFocus) }
+        if edit.hasFocus { remote.press(.right) }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Live TV action row"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertTrue(search.hasFocus, "The Live TV search button was unreachable")
+        remote.press(.left)
+        XCTAssertTrue(edit.hasFocus, "Left from Search should reach Hide or Show Live TV")
+        remote.press(.right)
+        XCTAssertTrue(search.hasFocus)
+        remote.press(.select)
+
+        let field = app.textFields["live.search.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        remote.press(.right)
+        XCTAssertTrue(app.buttons["Cancel"].hasFocus)
+        XCTAssertTrue(field.exists, "Moving within the search controls should keep the field open")
+
+        remote.press(.left)
+        XCTAssertTrue(field.hasFocus)
+        remote.press(.down)
+        XCTAssertTrue(search.waitForExistence(timeout: 5), "Moving into the page should close the search field")
+        XCTAssertFalse(field.exists)
+        XCTAssertFalse(search.hasFocus, "Closing search should keep focus on the page")
+    }
+
+    @MainActor func testDiscoverSearchMovesAcrossFieldAndFilters() {
+        let app = XCUIApplication()
+        let base = "http://127.0.0.1:8776"
+        let feed = base + "/watch-now-cache/feed"
+        app.launchArguments = ["-qaSection", "discover", "-qaDiscoverOpen", "search", "-qaIsolatedData", "1",
+                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed, "-qaTMDB", base + "/",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let notice = app.alerts.buttons["OK"].firstMatch
+        if notice.exists {
+            remote.press(.select)
+            XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+        }
+        let field = app.textFields["discover.search.field"]
+        let type = app.buttons["discover.filter.section.type"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        if !field.hasFocus, sidebarIsExpanded(in: app) { remote.press(.right) }
+        XCTAssertTrue(type.exists)
+        XCTAssertEqual(field.frame.midY, type.frame.midY, accuracy: 4)
+        XCTAssertTrue(field.hasFocus)
+        remote.press(.right)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Catalog search action row"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        // SwiftUI's menu label reports its geometry but not the UIKit menu button's focus.
+        remote.press(.select)
+        let movies = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Movies")).firstMatch
+        XCTAssertTrue(movies.waitForExistence(timeout: 5), "Right and Select from the field should open the Type menu")
+        remote.press(.menu)
+        XCTAssertTrue(movies.waitForNonExistence(timeout: 5))
+        for _ in 0..<2 where !field.hasFocus { remote.press(.left) }
+        XCTAssertTrue(field.hasFocus, "Left should return to the search field")
+        for _ in 0..<5 { remote.press(.right) }
+        remote.press(.select)
+        let moreScreenshot = XCTAttachment(screenshot: app.screenshot())
+        moreScreenshot.name = "Catalog search More menu"
+        moreScreenshot.lifetime = .keepAlways
+        add(moreScreenshot)
+        let keywords = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Keywords")).firstMatch
+        XCTAssertTrue(keywords.waitForExistence(timeout: 5), "The More menu should offer Keywords")
+        remote.press(.menu)
+        XCTAssertTrue(keywords.waitForNonExistence(timeout: 5))
+        for _ in 0..<5 where !field.hasFocus { remote.press(.left) }
+        XCTAssertTrue(field.hasFocus, "Left should return to the search field")
+    }
+
     /// Back still closes a loading episode once the transport bar has taken focus: it shows the episode
     /// buttons, focus moves onto one, and AVKit then kept the press to itself until the picture started.
     func testBackWhileAnEpisodeLoadsClosesThePlayerFromTheTransportBar() throws {
@@ -756,6 +855,11 @@ final class TVNavigationUITests: XCTestCase {
         snap("second Back")
         XCTAssertEqual(app.state, .runningForeground, "The second Back left the app")
         XCTAssertFalse(discover.exists, "The second Back on the sidebar did not go to Watch Now; focus is \(focus())")
+    }
+
+    private func sidebarIsExpanded(in app: XCUIApplication) -> Bool {
+        let sidebar = app.collectionViews.matching(NSPredicate(format: "label == %@", "Sidebar")).firstMatch
+        return sidebar.exists && !sidebar.frame.isEmpty
     }
 
     /// Poster titles are part of their card's label, so look for the text anywhere in a label.

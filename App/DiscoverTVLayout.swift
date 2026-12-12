@@ -538,8 +538,7 @@ struct DiscoverTVChipStyle: ButtonStyle {
     }
 }
 
-/// Catalog search on the Apple TV, a page laid out for the remote: the field across the top, filters as a row of
-/// chips that open menus, then people and rows of wide title cards, each row opening into a grid.
+/// Catalog search on Apple TV, with the field and filter chips above the results.
 struct DiscoverTVSearchView: View {
     private enum Field: Hashable { case query }
     @State private var model = DiscoverSearchModel()
@@ -557,15 +556,15 @@ struct DiscoverTVSearchView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 44) {
-                HStack(spacing: 30) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 30, weight: .medium))
-                        .frame(width: 70, height: 70).background(.white.opacity(0.12), in: Circle())
+                TVPageActionRow(spacing: 20) {
                     TextField(L10n.text("Search"), text: $query)
+                        .frame(width: 380)
                         .focused($focus, equals: .query)
                         .onSubmit { model.remember(keyword) }
                         .accessibilityIdentifier("discover.search.field")
-                }.padding(.horizontal, gutter).focusSection()
-                chips
+                    filters
+                }
+                .padding(.horizontal, gutter)
                 if model.loading && model.groups.isEmpty { ProgressView().frame(maxWidth: .infinity).padding(.top, 80) }
                 ForEach([TMDBCatalog.SearchKind.person, .movie, .tv], id: \.self) { kind in
                     if let group = model.groups[kind], group.count > 0 { section(group, kind: kind) }
@@ -594,76 +593,84 @@ struct DiscoverTVSearchView: View {
 
     // MARK: Filters
 
-    private var chips: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 20) {
-                menu(.type) {
-                    Picker(DiscoverFilterSection.type.title, selection: binding(\.kind, set: { $0.switchKind($1) })) {
-                        ForEach([TMDBCatalog.SearchKind.movie, .tv], id: \.self) { Text($0.title).tag($0) }
+    @ViewBuilder private var filters: some View {
+        menu(.type) {
+            Picker(DiscoverFilterSection.type.title, selection: binding(\.kind, set: { $0.switchKind($1) })) {
+                ForEach([TMDBCatalog.SearchKind.movie, .tv], id: \.self) { Text($0.title).tag($0) }
+            }
+        }
+        menu(.genres) {
+            ForEach(DiscoverGenres.ids(for: current.kind), id: \.self) { id in
+                let selected = current.genres.contains(id)
+                Button {
+                    update { if selected { $0.genres.remove(id) } else if $0.genres.count < 8 { $0.genres.insert(id) } }
+                } label: {
+                    let name = L10n.text(DiscoverGenres.names[id] ?? (id == 10766 ? "Soap" : "War & Politics"))
+                    if selected { Label(name, systemImage: "checkmark") } else { Text(name) }
+                }
+            }
+        }
+        menu(.years) {
+            Picker(DiscoverFilterSection.years.title, selection: Binding(get: { "\(current.from)-\(current.to)" }, set: { value in
+                let parts = value.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+                update { $0.from = parts.first ?? ""; $0.to = parts.last ?? "" }
+            })) {
+                ForEach(yearRanges, id: \.key) { Text($0.title).tag($0.key) }
+            }
+        }
+        menu(.sort) {
+            Picker(DiscoverFilterSection.sort.title, selection: binding(\.sort)) {
+                ForEach(DiscoverSearchFilters.sortOptions(current.kind), id: \.0) { Text(L10n.text($0.1)).tag($0.0) }
+            }
+            Picker(L10n.text("Minimum Rating"), selection: binding(\.rating)) {
+                ForEach([0, 6, 7, 8, 9], id: \.self) { Text($0 == 0 ? L10n.text("Any") : "\($0)+").tag($0) }
+            }
+            Picker(L10n.text("Minimum Votes"), selection: binding(\.votes)) {
+                ForEach([0, 100, 500, 1000, 5000], id: \.self) { Text($0 == 0 ? L10n.text("Any") : "\($0)+").tag($0) }
+            }
+        }
+        moreFilters
+        if filter != nil {
+            Button { filter = nil } label: {
+                Label(L10n.text("Reset Filters"), systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .buttonStyle(DiscoverTVChipStyle(active: false))
+            .accessibilityIdentifier("discover.search.resetFilters")
+        }
+    }
+
+    private var moreFilters: some View {
+        Menu {
+            Menu(DiscoverFilterSection.platform.chipTitle(filter)) {
+                Picker(DiscoverFilterSection.platform.title, selection: binding(\.company)) {
+                    Text(L10n.text("Any")).tag("")
+                    ForEach(DiscoverSearchFilters.platforms(current.kind), id: \.0) { Text($0.1).tag($0.0) }
+                }
+            }
+            Menu(DiscoverFilterSection.language.chipTitle(filter)) {
+                Picker(DiscoverFilterSection.language.title, selection: binding(\.originalLanguage)) {
+                    Text(L10n.text("Any")).tag("")
+                    ForEach(DiscoverSearchFilters.languages, id: \.self) { code in
+                        Text(Locale(identifier: TMDBMatch.language).localizedString(forLanguageCode: code) ?? code).tag(code)
                     }
                 }
-                menu(.genres) {
-                    ForEach(DiscoverGenres.ids(for: current.kind), id: \.self) { id in
-                        let selected = current.genres.contains(id)
-                        Button {
-                            update { if selected { $0.genres.remove(id) } else if $0.genres.count < 8 { $0.genres.insert(id) } }
-                        } label: {
-                            let name = L10n.text(DiscoverGenres.names[id] ?? (id == 10766 ? "Soap" : "War & Politics"))
-                            if selected { Label(name, systemImage: "checkmark") } else { Text(name) }
-                        }
+            }
+            Menu(DiscoverFilterSection.region.chipTitle(filter)) {
+                Picker(DiscoverFilterSection.region.title, selection: binding(\.region)) {
+                    Text(L10n.text("Any")).tag("")
+                    ForEach(DiscoverSearchFilters.regions, id: \.self) { code in
+                        Text(Locale(identifier: TMDBMatch.language).localizedString(forRegionCode: code) ?? code).tag(code)
                     }
                 }
-                menu(.years) {
-                    Picker(DiscoverFilterSection.years.title, selection: Binding(get: { "\(current.from)-\(current.to)" }, set: { value in
-                        let parts = value.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
-                        update { $0.from = parts.first ?? ""; $0.to = parts.last ?? "" }
-                    })) {
-                        ForEach(yearRanges, id: \.key) { Text($0.title).tag($0.key) }
-                    }
-                }
-                menu(.sort) {
-                    Picker(DiscoverFilterSection.sort.title, selection: binding(\.sort)) {
-                        ForEach(DiscoverSearchFilters.sortOptions(current.kind), id: \.0) { Text(L10n.text($0.1)).tag($0.0) }
-                    }
-                    Picker(L10n.text("Minimum Rating"), selection: binding(\.rating)) {
-                        ForEach([0, 6, 7, 8, 9], id: \.self) { Text($0 == 0 ? L10n.text("Any") : "\($0)+").tag($0) }
-                    }
-                    Picker(L10n.text("Minimum Votes"), selection: binding(\.votes)) {
-                        ForEach([0, 100, 500, 1000, 5000], id: \.self) { Text($0 == 0 ? L10n.text("Any") : "\($0)+").tag($0) }
-                    }
-                }
-                menu(.platform) {
-                    Picker(DiscoverFilterSection.platform.title, selection: binding(\.company)) {
-                        Text(L10n.text("Any")).tag("")
-                        ForEach(DiscoverSearchFilters.platforms(current.kind), id: \.0) { Text($0.1).tag($0.0) }
-                    }
-                }
-                menu(.language) {
-                    Picker(DiscoverFilterSection.language.title, selection: binding(\.originalLanguage)) {
-                        Text(L10n.text("Any")).tag("")
-                        ForEach(DiscoverSearchFilters.languages, id: \.self) { code in
-                            Text(Locale(identifier: TMDBMatch.language).localizedString(forLanguageCode: code) ?? code).tag(code)
-                        }
-                    }
-                }
-                menu(.region) {
-                    Picker(DiscoverFilterSection.region.title, selection: binding(\.region)) {
-                        Text(L10n.text("Any")).tag("")
-                        ForEach(DiscoverSearchFilters.regions, id: \.self) { code in
-                            Text(Locale(identifier: TMDBMatch.language).localizedString(forRegionCode: code) ?? code).tag(code)
-                        }
-                    }
-                }
-                Button(DiscoverFilterSection.keywords.chipTitle(filter)) { keywordsShown = true }
-                    .buttonStyle(DiscoverTVChipStyle(active: !current.keywords.isEmpty))
-                    .accessibilityIdentifier("discover.filter.section.keywords")
-                if filter != nil {
-                    Button { filter = nil } label: { Label(L10n.text("Reset Filters"), systemImage: "xmark") }
-                        .buttonStyle(DiscoverTVChipStyle(active: false))
-                        .accessibilityIdentifier("discover.search.resetFilters")
-                }
-            }.padding(.horizontal, gutter).padding(.vertical, 16)
-        }.scrollClipDisabled().focusSection()
+            }
+            Button(DiscoverFilterSection.keywords.chipTitle(filter)) { keywordsShown = true }
+        } label: {
+            Label(L10n.text("More"), systemImage: "line.3.horizontal.decrease")
+        }
+        .menuStyle(.button)
+        .buttonStyle(DiscoverTVChipStyle(active: !current.company.isEmpty || !current.originalLanguage.isEmpty
+                                         || !current.region.isEmpty || !current.keywords.isEmpty))
+        .accessibilityIdentifier("discover.filter.more")
     }
 
     private func menu(_ section: DiscoverFilterSection, @ViewBuilder content: () -> some View) -> some View {
