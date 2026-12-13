@@ -18,6 +18,7 @@ struct AccountView: View {
     @State private var showsAllPullRequests = false
     @State private var appleRequest = AppleSignInRequest()
     @Environment(\.scenePhase) private var scenePhase
+    @StoredSetting(AudienceFaces.titlePageKey) private var showOnTitlePages = true
     #if !os(tvOS)
     /// The viewer's own picture (#4038): asked for as the reader asks for its background.
     @State private var choosingPhoto = false
@@ -52,6 +53,7 @@ struct AccountView: View {
                 endSection
             } else {
                 if accounts.telegramLogin != nil { telegramSection } else { signedOutSection }
+                SettingsGroup(title: L10n.text("Audience")) { titlePageFacesRow }
                 guideSection
                 messages
             }
@@ -413,6 +415,7 @@ struct AccountView: View {
         let footer = L10n.text("Titles you play that match TMDB show your name and picture in their audience on Discover. Turning this off also removes what you shared.")
             + (social.sharing ? "\n\n" + L10n.text("People who open your profile see the titles you watched. With this off they don't, though you still show in each title's audience.") : "")
         SettingsGroup(title: L10n.text("Audience"), footer: footer) {
+            titlePageFacesRow
             #if os(tvOS)
             TVSettingsToggle(title: L10n.text("Share What I Watch"), isOn: sharing)
             if social.sharing { TVSettingsToggle(title: L10n.text("Show History on My Profile"), isOn: history) }
@@ -430,6 +433,18 @@ struct AccountView: View {
             }
             #endif
         }
+    }
+
+    /// Show Who Watched on Title Pages: a title's own Audience row, on this device only (#6311, #6312). On by default.
+    @ViewBuilder private var titlePageFacesRow: some View {
+        #if os(tvOS)
+        TVSettingsToggle(title: L10n.text("Show Who Watched on Title Pages"), isOn: $showOnTitlePages)
+        #else
+        Toggle(isOn: $showOnTitlePages) {
+            Label { Text(L10n.text("Show Who Watched on Title Pages")) } icon: { SettingsIcon(symbol: "person.2.fill", tint: .orange) }
+        }
+        .accessibilityIdentifier("account.audience.showOnTitlePages")
+        #endif
     }
 
     private func setHistoryShown(_ shown: Bool) {

@@ -42,6 +42,8 @@ struct SourcesLibraryView: View {
     /// The server being added (a blank one) or edited.
     @State private var editingServer: AListServer?
     @State private var removingServer: AListServer?
+    /// The music extensions, read again with the page (their library isn't observed) for the Music section's row.
+    @State private var musicExtensions: [MusicExtension] = []
     #if !os(tvOS)
     /// Folders on this device (#2755), the one being removed, and what the system's picker is choosing: a folder to
     /// add, or a file to play.
@@ -168,6 +170,27 @@ struct SourcesLibraryView: View {
             proxy.scrollTo("library." + target, anchor: .top)
         }
         #endif
+        // Another page sent the viewer to a section here (Music Settings' Music Sources row): scroll to it, once.
+        .onChange(of: store.sourcesAnchor, initial: true) { _, anchor in
+            guard let anchor else { return }
+            store.sourcesAnchor = nil
+            #if os(tvOS)
+            // Apple TV keeps the focused control in view, which undid the scroll: pick the section's chip instead, so
+            // the page under the counts is that section.
+            if let kind = LibraryFilter(rawValue: anchor), filters.contains(kind) {
+                filterKey = kind.rawValue
+                return
+            }
+            #endif
+            filterKey = LibraryFilter.all.rawValue
+            #if !os(tvOS)
+            sourceQuery = ""
+            #endif
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation(.smooth(duration: 0.4)) { proxy.scrollTo("library." + anchor, anchor: .top) }
+            }
+        }
         }
         .screenBackdrop()
         .tabTitle(L10n.text("Sources"))
@@ -176,16 +199,17 @@ struct SourcesLibraryView: View {
     /// The library's sections, under the chips that pick them.
     @ViewBuilder private func sections(groups: [SourceGroup], collections: [SourceGroup], sites: [Site]) -> some View {
         if filters.count > 2 { filterChips }
-        if shows(.subscriptions) { subscriptionSection(groups: groups, collections: collections) }
+        if shows(.subscriptions) || filter == .off { subscriptionSection(groups: groups, collections: collections) }
         if shows(.drives) { driveSection }
         #if !os(tvOS)
         if shows(.drives) { localSection }
         #endif
         if shows(.accounts), !platformAccounts.isEmpty { accountSection }
         if shows(.live), hasLive { liveSection }
-        if shows(.music), !store.lxSources.isEmpty { musicSection }
+        if shows(.music), showsMusic { musicSection }
         if shows(.manga), !MangaStore.shared.repositories.isEmpty { mangaSection }
         if shows(.novels), hasNovels { novelSection }
+        // Manage holds mixed on/off actions; it belongs to everything or Subscriptions, not the switched-off view.
         if shows(.subscriptions), !store.subscriptions.isEmpty || store.subscription != nil { manageSection(sites: sites) }
     }
 
@@ -316,13 +340,17 @@ struct SourcesLibraryView: View {
     /// The kinds this library has, in the chips' order; a kind with nothing in it has no chip.
     private var filters: [LibraryFilter] {
         var kinds: [LibraryFilter] = [.all, .subscriptions, .drives]
+        // A chip for the subscriptions the viewer switched off, so they can be gathered and turned back on (#6443).
+        if store.subscriptions.contains(where: { !$0.enabled }) { kinds.append(.off) }
         if !platformAccounts.isEmpty { kinds.append(.accounts) }
         if hasLive { kinds.append(.live) }
-        if !store.lxSources.isEmpty { kinds.append(.music) }
+        if showsMusic { kinds.append(.music) }
         if !MangaStore.shared.repositories.isEmpty { kinds.append(.manga) }
         if hasNovels { kinds.append(.novels) }
         return kinds
     }
+    /// Music's sources show while Music does, or while LX Music sources are added (they came with a subscription).
+    private var showsMusic: Bool { !store.hiddenSections.contains(.music) || !store.lxSources.isEmpty }
     private var hasLive: Bool { store.extrasUnlocked || !store.livePlugins.isEmpty || !store.allLiveSources.isEmpty }
     private var hasNovels: Bool { !NovelStore.shared.lists.isEmpty || !NovelStore.shared.offers.isEmpty }
 
@@ -355,7 +383,11 @@ struct SourcesLibraryView: View {
 
     @ViewBuilder
     private func subscriptionSection(groups: [SourceGroup], collections: [SourceGroup]) -> some View {
-        LibrarySection(id: "subscriptions", title: L10n.text("Subscriptions"), count: store.subscriptions.count,
+        // The switched-off view gathers the subscriptions the viewer turned off, regardless of their own groups (#6443).
+        let off = filter == .off
+        let subscriptions = off ? store.subscriptions.filter { !$0.enabled } : store.subscriptions
+        LibrarySection(id: "subscriptions", title: off ? L10n.text("Turned Off") : L10n.text("Subscriptions"),
+                       count: subscriptions.count,
                        refresh: store.subscriptions.isEmpty ? nil : { Task { await store.refreshSubscriptions() } },
                        refreshDisabled: store.importing,
                        action: (L10n.text("Add"), openAdd)) {
@@ -366,18 +398,22 @@ struct SourcesLibraryView: View {
                                  action: L10n.text("Add a Source"), perform: openAdd)
             } else {
                 LazyVGrid(columns: LibraryMetrics.cardColumns, alignment: .leading, spacing: LibraryMetrics.gridSpacing) {
-                    ForEach(collections) { group in
-                        RouteLink { SitesView(only: group.id) } label: { CollectionCard(group: group) }
-                            .tileButton()
-                            .contextMenu {
-                                if let folder = group.folderID.flatMap(store.sourceFolders.folder(id:)) {
-                                    SourceFolderActions(folder: folder) { namingFolder = .rename($0) }
+                    if !off {
+                        ForEach(collections) { group in
+                            RouteLink { SitesView(only: group.id) } label: { CollectionCard(group: group) }
+                                .tileButton()
+                                .contextMenu {
+                                    if let folder = group.folderID.flatMap(store.sourceFolders.folder(id:)) {
+                                        SourceFolderActions(folder: folder) { namingFolder = .rename($0) }
+                                    }
                                 }
-                            }
-                            .accessibilityIdentifier("sources.collection." + group.id)
+                                .accessibilityIdentifier("sources.collection." + group.id)
+                        }
                     }
                     // A subscription whose sources all went into the viewer's own groups shows as those groups (#3670).
-                    ForEach(store.subscriptions.filter { !store.isFiledAway($0, groups: groups) }) { entry in
+                    // In the off view every switched-off subscription shows, even one filed into a group, so the chip
+                    // lists all of them and its menu can turn them back on.
+                    ForEach(subscriptions.filter { off || !store.isFiledAway($0, groups: groups) }) { entry in
                         // A Telegram channel's card opens the group its channel is in (#4559).
                         subscriptionCard(entry, card: SubscriptionFiling.card(for: entry, document: store.documents[entry.address], groups: groups))
                     }
@@ -669,11 +705,36 @@ struct SourcesLibraryView: View {
         }
     }
 
+    /// Where Music's songs come from (they were in Music Settings): a page for each kind, LX Music sources first with
+    /// each source's own row after it, as Live Plugins lists its plugins.
     private var musicSection: some View {
-        LibrarySection(id: "music", title: L10n.text("Music"), count: store.lxSources.count) {
+        let _ = store.sourceKindsRevision
+        let count = store.lxSources.count + musicExtensions.count + MusicSpiders.shared.all.count + MusicOwnModel.shared.servers.count
+        return LibrarySection(id: "music", title: L10n.text("Music"), count: count) {
             LazyVGrid(columns: LibraryMetrics.rowColumns, alignment: .leading, spacing: LibraryMetrics.gridSpacing) {
-                ForEach(store.lxSources.map(SubscriptionExtra.lxSource)) { extraRow($0) }
+                ForEach(MusicSourceKind.shown) { kind in
+                    RouteLink { MusicSourcesPage(kind: kind) } label: {
+                        LibraryRow(symbol: kind.icon, tint: kind.tint, title: kind.title, value: musicValue(kind))
+                    }
+                    .tileButton()
+                    .accessibilityIdentifier("sources.music." + kind.rawValue)
+                    if kind == .lx { ForEach(store.lxSources.map(SubscriptionExtra.lxSource)) { extraRow($0) } }
+                }
             }
+        }
+    }
+
+    /// How many of a kind there are (and on), or nothing while there are none.
+    private func musicValue(_ kind: MusicSourceKind) -> String? {
+        let own = MusicOwnModel.shared
+        switch kind {
+        case .lx: return store.lxSources.isEmpty ? nil : L10n.text("%lld on", store.lxSources.filter(\.enabled).count)
+        case .extensions: return musicExtensions.isEmpty ? nil : L10n.text("%lld on", musicExtensions.filter(\.enabled).count)
+        case .spiders:
+            let count = MusicSpiders.shared.all.count
+            return count == 0 ? nil : L10n.text("%lld on", count)
+        case .servers: return own.servers.isEmpty ? nil : L10n.text("%lld servers", own.servers.count)
+        case .local: return own.localSongs > 0 ? MusicCount.songs(own.localSongs) : nil
         }
     }
 
@@ -868,6 +929,7 @@ struct SourcesLibraryView: View {
         accounts = (try? CloudDriveAccounts.load()) ?? CloudDriveAccounts()
         platformAccounts = LibraryAccount.all(store)
         servers = AListServers.load()
+        musicExtensions = MusicExtensionLibrary.shared.extensions
         #if !os(tvOS)
         localFolders = LocalFolders.folders()
         #endif
@@ -956,12 +1018,13 @@ struct EncryptedDNSView: View {
 
 /// The kinds the library's chips choose between.
 enum LibraryFilter: String, CaseIterable, Identifiable {
-    case all, subscriptions, drives, accounts, live, music, manga, novels
+    case all, subscriptions, drives, accounts, live, music, manga, novels, off
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: L10n.text("All")
         case .subscriptions: L10n.text("Subscriptions")
+        case .off: L10n.text("Turned Off")
         case .drives: L10n.text("Cloud Drives")
         case .accounts: L10n.text("Accounts")
         case .live: L10n.text("Live TV")
@@ -974,6 +1037,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: "square.grid.2x2"
         case .subscriptions: "list.bullet.rectangle"
+        case .off: "pause.circle"
         case .drives: "externaldrive"
         case .accounts: "person.crop.circle"
         case .live: "dot.radiowaves.left.and.right"
@@ -987,6 +1051,7 @@ enum LibraryFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: "l-grid"
         case .subscriptions: "l-rss"
+        case .off: "l-rss"
         case .drives: "l-cloud"
         case .accounts: "l-user-round"
         case .live: "l-radio-tower"
@@ -1604,8 +1669,10 @@ private struct SubscriptionCard: View {
 
     /// What kind of list it is, and its file (or, for a named one, where it lives).
     private func detail(live: Bool, loaded: Bool) -> String {
-        if ImportedFiles.isImported(entry.address) { return L10n.text("Added from a file") }
-        var parts: [String] = []
+        var parts: [String] = entry.note.isEmpty ? [] : [entry.note]
+        if ImportedFiles.isImported(entry.address) {
+            return (parts + [L10n.text("Added from a file")]).joined(separator: " · ")
+        }
         if loaded {
             parts.append(live ? L10n.text("Live playlist")
                 : SubscriptionFiling.isTelegramChannel(store.documents[entry.address]) ? L10n.text("Telegram channel") : L10n.text("TVBox subscription"))

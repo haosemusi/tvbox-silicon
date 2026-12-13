@@ -16,8 +16,8 @@ settings:
     # a view there is safe, so keep the compile-time checks and drop the runtime trap.
     # https://developer.apple.com/forums/thread/802729
     OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-dynamic-actor-isolation
-    MARKETING_VERSION: '1.8.50'
-    CURRENT_PROJECT_VERSION: '89'
+    MARKETING_VERSION: '1.8.51'
+    CURRENT_PROJECT_VERSION: '90'
     # Use the bundle names from the checked-in Info.plists. Build scripts use the target names.
     GENERATE_INFOPLIST_FILE: NO
     ENABLE_USER_SCRIPT_SANDBOXING: NO
@@ -131,8 +131,18 @@ targets:
       - name: Embed Dandanplay API configuration
         script: '"$SRCROOT/Scripts/embed-dandanplay-config.py"'
         basedOnDependencyAnalysis: false
-      - name: Embed private-script keys
-        script: '"$SRCROOT/Scripts/embed-script-keys.py"'
+      # Yingxia Release builds need the vault. JustSee internal TestFlight builds have no Yingxia release key.
+      - name: Require the private-script key vault (release builds)
+        script: |
+          if [ "$CONFIGURATION" = Release ]; then
+            case "$PRODUCT_BUNDLE_IDENTIFIER: ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " in
+              com.jj.yingxia.ios:*" JUSTSEE_INTERNAL_TESTFLIGHT "|com.jj.yingxia.tv:*" JUSTSEE_INTERNAL_TESTFLIGHT ") exit 0 ;;
+            esac
+            "$SRCROOT/Scripts/generate-script-vault.sh" --check >/dev/null || {
+              echo "error: this Release build has no private-script key vault; run Scripts/generate-script-vault.sh before xcodebuild (see Docs/PRIVATE_SCRIPTS.md)" >&2
+              exit 1
+            }
+          fi
         basedOnDependencyAnalysis: false
       - name: Check the bundled Java host
         script: '"$SRCROOT/Scripts/check-java-host.sh" "$SRCROOT/build/JavaHost/host.jar" && touch "$DERIVED_FILE_DIR/java-host-checked"'
@@ -234,8 +244,18 @@ targets:
       - name: Embed Dandanplay API configuration
         script: '"$SRCROOT/Scripts/embed-dandanplay-config.py"'
         basedOnDependencyAnalysis: false
-      - name: Embed private-script keys
-        script: '"$SRCROOT/Scripts/embed-script-keys.py"'
+      # Yingxia Release builds need the vault. JustSee internal TestFlight builds have no Yingxia release key.
+      - name: Require the private-script key vault (release builds)
+        script: |
+          if [ "$CONFIGURATION" = Release ]; then
+            case "$PRODUCT_BUNDLE_IDENTIFIER: ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " in
+              com.jj.yingxia.ios:*" JUSTSEE_INTERNAL_TESTFLIGHT "|com.jj.yingxia.tv:*" JUSTSEE_INTERNAL_TESTFLIGHT ") exit 0 ;;
+            esac
+            "$SRCROOT/Scripts/generate-script-vault.sh" --check >/dev/null || {
+              echo "error: this Release build has no private-script key vault; run Scripts/generate-script-vault.sh before xcodebuild (see Docs/PRIVATE_SCRIPTS.md)" >&2
+              exit 1
+            }
+          fi
         basedOnDependencyAnalysis: false
     platform: iOS
     sources:
@@ -406,8 +426,18 @@ targets:
       - name: Embed Dandanplay API configuration
         script: '"$SRCROOT/Scripts/embed-dandanplay-config.py"'
         basedOnDependencyAnalysis: false
-      - name: Embed private-script keys
-        script: '"$SRCROOT/Scripts/embed-script-keys.py"'
+      # Yingxia Release builds need the vault. JustSee internal TestFlight builds have no Yingxia release key.
+      - name: Require the private-script key vault (release builds)
+        script: |
+          if [ "$CONFIGURATION" = Release ]; then
+            case "$PRODUCT_BUNDLE_IDENTIFIER: ${SWIFT_ACTIVE_COMPILATION_CONDITIONS:-} " in
+              com.jj.yingxia.ios:*" JUSTSEE_INTERNAL_TESTFLIGHT "|com.jj.yingxia.tv:*" JUSTSEE_INTERNAL_TESTFLIGHT ") exit 0 ;;
+            esac
+            "$SRCROOT/Scripts/generate-script-vault.sh" --check >/dev/null || {
+              echo "error: this Release build has no private-script key vault; run Scripts/generate-script-vault.sh before xcodebuild (see Docs/PRIVATE_SCRIPTS.md)" >&2
+              exit 1
+            }
+          fi
         basedOnDependencyAnalysis: false
     platform: tvOS
     sources:

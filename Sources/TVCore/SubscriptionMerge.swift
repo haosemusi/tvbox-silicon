@@ -123,16 +123,22 @@ public struct SubscriptionEntry: Codable, Hashable, Identifiable, Sendable {
     /// Off keeps this subscription and any file it uses on this device: iCloud neither receives it nor applies
     /// another device's copy. On by default, including for entries saved before this setting existed.
     public var syncsWithICloud: Bool
+    /// The user's own note on this subscription, shown beside its name so several
+    /// subscriptions can be told apart. Empty when unset.
+    public var note: String
     public var id: String { address }
-    public init(address: String, name: String = "", enabled: Bool = true, syncsWithICloud: Bool = true) {
-        self.address = address; self.name = name; self.enabled = enabled; self.syncsWithICloud = syncsWithICloud
+    public init(address: String, name: String = "", enabled: Bool = true, syncsWithICloud: Bool = true, note: String = "") {
+        self.address = address; self.name = name; self.enabled = enabled; self.syncsWithICloud = syncsWithICloud; self.note = note
     }
-    private enum CodingKeys: String, CodingKey { case address, name, enabled, syncsWithICloud }
+    private enum CodingKeys: String, CodingKey { case address, name, enabled, syncsWithICloud, note }
+
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         address = try values.decode(String.self, forKey: .address)
         name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
         enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        // Entries saved before notes existed have no key; they must still load.
+        note = try values.decodeIfPresent(String.self, forKey: .note) ?? ""
         syncsWithICloud = try values.decodeIfPresent(Bool.self, forKey: .syncsWithICloud) ?? true
     }
     /// Its name, else where it lives and its file: many subscriptions share a host such as
