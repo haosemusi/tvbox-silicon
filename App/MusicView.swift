@@ -536,36 +536,45 @@ private struct MusicHome: View {
             .padding(.bottom, 20)
         }
         if !library.history.isEmpty {
-            HStack {
-                SectionHeader(title: L10n.text("Recently Played"))
-                Spacer()
-                Button(L10n.text("Clear")) { library.clearHistory() }.controlButton()
-            }
-            .padding(.bottom, 8)
-            .tvFocusSection()
-            ForEach(library.history.prefix(20)) { entry in
-                // One entry can go on its own, from its menu, besides Clear for all of them (#1742).
-                if let collection = entry.collection {
-                    MusicCollectionRow(collection: collection) { library.remove(entry) }
-                } else if let track = entry.track {
-                    MusicTrackRow(track: track, removeFromHistory: { library.remove(entry) }) { store.music.play(track) }
-                }
-            }
-            if library.history.count > 20 {
-                // The rest of a long history waits on its own page, as the liked songs have (#2004).
-                RouteLink { MusicRecentlyPlayedView() } label: {
-                    HStack(spacing: MusicLayout.gap) {
-                        Text(L10n.text("See All")).font(.headline).foregroundStyle(.primary)
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+            // One stack, so clearing removes a single lazy item instead of the header, twenty rows and See All at
+            // once, which could leave overlapping rows behind. Identity transition: no fade left over the shelves
+            // moving up.
+            VStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                HStack {
+                    SectionHeader(title: L10n.text("Recently Played"))
+                    Spacer()
+                    Button(L10n.text("Clear")) {
+                        withAnimation(.snappy(duration: 0.25)) { library.clearHistory() }
                     }
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
+                    .controlButton()
                 }
-                .glassRow()
+                .padding(.bottom, 8)
                 .tvFocusSection()
-                .accessibilityIdentifier("music.recentlyPlayed.all")
+                ForEach(library.history.prefix(20)) { entry in
+                    // One entry can go on its own, from its menu, besides Clear for all of them (#1742).
+                    if let collection = entry.collection {
+                        MusicCollectionRow(collection: collection) { library.remove(entry) }
+                    } else if let track = entry.track {
+                        MusicTrackRow(track: track, removeFromHistory: { library.remove(entry) }) { store.music.play(track) }
+                    }
+                }
+                if library.history.count > 20 {
+                    // The rest of a long history waits on its own page, as the liked songs have (#2004).
+                    RouteLink { MusicRecentlyPlayedView() } label: {
+                        HStack(spacing: MusicLayout.gap) {
+                            Text(L10n.text("See All")).font(.headline).foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .glassRow()
+                    .tvFocusSection()
+                    .accessibilityIdentifier("music.recentlyPlayed.all")
+                }
             }
+            .transition(.identity)
         } else if resumable == nil, browse.sections.isEmpty, !browse.loading, !browse.incomplete {
             #if os(tvOS)
             EmptyResults(symbol: "music.note", title: L10n.text("Search for a Song"),
@@ -667,63 +676,26 @@ struct MusicTrackRow: View {
         return Button {
             if picking, let picker { picker.toggle(track) } else { action() }
         } label: {
-            HStack(spacing: MusicLayout.gap) {
-                if picking { MusicPickMark(on: picker?.contains(track) == true) }
-                else if let isSelected { MusicSelectionMark(selected: isSelected) }
-                if let number {
-                    Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                        .frame(width: MusicLayout.art * 0.6, alignment: .trailing)
-                } else {
-                    MusicArtwork(url: track.artwork, size: MusicLayout.art)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).lineLimit(1)
-                        .foregroundStyle(current ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.primary))
-                    Text([track.displayArtistLine, number == nil && !artistOnly ? track.displayAlbum : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    if !cachedDetails.isEmpty {
-                        Text(cachedDetails).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 8)
-                ForEach(track.tags.sorted(), id: \.self) { tag in Pill(text: tag.name) }
-                if current { MusicActivityMark() }
-                // A slot for the download state on every row, saved or not, and lengths at least as wide
-                // as "00:00", trailing: the marks and the lengths each stay in a column.
-                Group {
-                    if let saved { DownloadState(status: saved.status, fraction: saved.fraction) }
-                }
-                .frame(width: DownloadState.size * 1.2)
-                #if os(tvOS)
-                if showsFavoriteMark, store.favorites.contains(.music(track)) {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: DownloadState.size, weight: .semibold))
-                        .foregroundStyle(Brand.rose)
-                        .accessibilityHidden(true)
-                }
-                #endif
-                if let duration = track.duration {
-                    ZStack(alignment: .trailing) {
-                        Text(verbatim: "00:00").hidden()
-                        Text(MusicTime.text(duration))
-                    }
-                    .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, number == nil ? 6 : 10)
-            .contentShape(Rectangle())
+            label(picking: picking, current: current, title: title, saved: saved, cachedDetails: cachedDetails)
         }
         .glassRow()
         // On Apple TV, a long press. In edit mode it acts on every picked song there; elsewhere edit mode has the bar.
+        #if os(iOS)
+        // The row itself has no background on iOS, so the system's own preview let the rows under it show through
+        // and their titles overlapped the lifted row's (#6203); the preview draws the same row on an opaque surface.
         .contextMenu {
-            if picking {
-                #if os(tvOS)
-                if let picker { MusicPickerActions(picker: picker, tracks: pickable) }
-                #endif
-            } else {
-                menu
-            }
+            menuContent(picking: picking)
+        } preview: {
+            label(picking: picking, current: current, title: title, saved: saved, cachedDetails: cachedDetails)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity)
+                .background { Surface() }
         }
+        #else
+        .contextMenu {
+            menuContent(picking: picking)
+        }
+        #endif
         .accessibilityLabel(Text([title, track.artistLine, cachedDetails].filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityAddTraits((picking && picker?.contains(track) == true) || isSelected == true ? .isSelected : [])
     }
@@ -733,6 +705,64 @@ struct MusicTrackRow: View {
         let parts = track.title.components(separatedBy: " - ")
         guard parts.count > 1, parts[0] == track.artistLine || track.artists.contains(parts[0]) else { return track.title }
         return parts.dropFirst().joined(separator: " - ")
+    }
+
+    @ViewBuilder private func menuContent(picking: Bool) -> some View {
+        if picking {
+            #if os(tvOS)
+            if let picker { MusicPickerActions(picker: picker, tracks: pickable) }
+            #endif
+        } else {
+            menu
+        }
+    }
+
+    private func label(picking: Bool, current: Bool, title: String, saved: MusicDownload?, cachedDetails: String) -> some View {
+        HStack(spacing: MusicLayout.gap) {
+            if picking { MusicPickMark(on: picker?.contains(track) == true) }
+            else if let isSelected { MusicSelectionMark(selected: isSelected) }
+            if let number {
+                Text("\(number)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: MusicLayout.art * 0.6, alignment: .trailing)
+            } else {
+                MusicArtwork(url: track.artwork, size: MusicLayout.art)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).lineLimit(1)
+                    .foregroundStyle(current ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.primary))
+                Text([track.displayArtistLine, number == nil && !artistOnly ? track.displayAlbum : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if !cachedDetails.isEmpty {
+                    Text(cachedDetails).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            ForEach(track.tags.sorted(), id: \.self) { tag in Pill(text: tag.name) }
+            if current { MusicActivityMark() }
+            // A slot for the download state on every row, saved or not, and lengths at least as wide
+            // as "00:00", trailing: the marks and the lengths each stay in a column.
+            Group {
+                if let saved { DownloadState(status: saved.status, fraction: saved.fraction) }
+            }
+            .frame(width: DownloadState.size * 1.2)
+            #if os(tvOS)
+            if showsFavoriteMark, store.favorites.contains(.music(track)) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: DownloadState.size, weight: .semibold))
+                    .foregroundStyle(Brand.rose)
+                    .accessibilityHidden(true)
+            }
+            #endif
+            if let duration = track.duration {
+                ZStack(alignment: .trailing) {
+                    Text(verbatim: "00:00").hidden()
+                    Text(MusicTime.text(duration))
+                }
+                .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, number == nil ? 6 : 10)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var menu: some View {
@@ -1612,7 +1642,12 @@ struct MusicRecentlyPlayedView: View {
                 HStack {
                     SectionHeader(title: L10n.text("Recently Played"))
                     Spacer()
-                    if !empty { Button(L10n.text("Clear")) { library.clearHistory() }.controlButton() }
+                    if !empty {
+                        Button(L10n.text("Clear")) {
+                            withAnimation(.snappy(duration: 0.25)) { library.clearHistory() }
+                        }
+                        .controlButton()
+                    }
                 }
                 .padding(.bottom, 8)
                 .tvFocusSection()
@@ -1622,8 +1657,10 @@ struct MusicRecentlyPlayedView: View {
                     ForEach(library.history) { entry in
                         if let collection = entry.collection {
                             MusicCollectionRow(collection: collection) { library.remove(entry) }
+                                .transition(.identity)
                         } else if let track = entry.track {
                             MusicTrackRow(track: track, removeFromHistory: { library.remove(entry) }) { store.music.play(track) }
+                                .transition(.identity)
                         }
                     }
                 }
