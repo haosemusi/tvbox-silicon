@@ -1583,7 +1583,7 @@ import CoreAudio
             self.retrying(via: "vp9")
             self.detachItem(); self.observation = nil
             Diagnostics.shared.record(.warning, "player", "hls of vp9 alone; converting host=\(source.host() ?? "-") \(failure.map(Self.describe) ?? "-")")
-            self.note(L10n.text("Repackaging the video for this device"))
+            self.waitActivity = L10n.text("Repackaging the video for this device")
             self.loading = true
             var remuxed: URL?
             do { remuxed = try await HLSRemux.open(source, headers: channel.headers) }
