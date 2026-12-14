@@ -142,10 +142,11 @@ struct PlayerEpisodesSheet: View {
                     Text("\(items.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button { reversesEpisodes.toggle() } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+                        Image(systemName: reversesEpisodes ? "arrow.down" : "arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                             .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.plain)
                     .help(L10n.text("Reverse Order"))
@@ -221,10 +222,11 @@ struct PlayerEpisodesSheet: View {
                     Text("\(items.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button { reversesEpisodes.toggle() } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+                        Image(systemName: reversesEpisodes ? "arrow.down" : "arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                             .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                            .contentTransition(.symbolEffect(.replace))
                     }
                     .buttonStyle(.plain)
                     .help(L10n.text("Reverse Order"))
@@ -281,7 +283,7 @@ struct PlayerEpisodesSheet: View {
         let current = playing.historyContext?.episode(in: episodes)
         let flag = selectedFlag.flatMap { flags.contains($0) ? $0 : nil } ?? current?.flag ?? flags.first ?? ""
         let items = episodes.filter { $0.flag == flag }
-        // A long series in pages of 50 or 100, opening at the one with the episode playing (#1464).
+        // A long series in pages of 50, opening at the one with the episode playing (#1464).
         let pages = EpisodePages.pages(count: items.count)
         let index = current.flatMap { current in items.firstIndex { $0.id == current.id } }
         let shownPage = pages.isEmpty ? nil : min(page ?? EpisodePages.page(holding: index, in: pages), pages.count - 1)
@@ -335,10 +337,11 @@ struct PlayerEpisodesSheet: View {
             Spacer(minLength: 8)
             if tmdb.details != nil { TMDBBadge() }
             Button { reversesEpisodes.toggle() } label: {
-                Image(systemName: "arrow.up.arrow.down")
+                Image(systemName: reversesEpisodes ? "arrow.down" : "arrow.up")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                     .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                    .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
             .help(L10n.text("Reverse Order"))

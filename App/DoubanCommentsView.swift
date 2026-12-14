@@ -4,38 +4,72 @@ import TVCore
 /// The Douban rating on a video detail page. Only a resolved subject can open comments.
 struct DoubanScoreLink: View {
     @Environment(\.openRoute) private var openRoute
-    let value: RatingValue
+    let value: RatingValue?
     let subject: DoubanComments.Subject?
     var size: CGFloat = 14
+    /// Opens the detail page's Douban subject editor.
+    var match: (() -> Void)?
     /// Ran immediately before the comments page is pushed.
     var beforeOpen: () -> Void = {}
+    @State private var showingActions = false
+    @State private var pushedSubject: DoubanComments.Subject?
 
+    @ViewBuilder
     var body: some View {
-        if let subject {
-            Group {
-                if let openRoute {
-                    Button {
-                        beforeOpen()
-                        openRoute(Route { AnyView(DoubanCommentsView(subject: subject)) })
-                    } label: {
-                        RatingBadge(value: value, size: size).contentShape(Rectangle())
-                    }
-                } else {
-                    RouteLink { DoubanCommentsView(subject: subject) } label: {
-                        RatingBadge(value: value, size: size).contentShape(Rectangle())
-                    }
+        if subject != nil || match != nil {
+            Button {
+                showingActions = true
+                if let subject {
+                    Task { await DoubanComments.prefetch(.short, for: subject) }
                 }
+            } label: {
+                badge.contentShape(Rectangle())
+            }
+            .confirmationDialog(L10n.text("Douban"), isPresented: $showingActions, titleVisibility: .visible) {
+                if let match {
+                    Button(L10n.text("Match Douban Title")) { match() }
+                        .accessibilityIdentifier("detail.douban.match")
+                }
+                Button(L10n.text("Comments")) {
+                    if let subject { openComments(subject) }
+                }
+                .disabled(subject == nil)
+                .accessibilityIdentifier("detail.douban.comments")
+            }
+            .navigationDestination(item: $pushedSubject) { subject in
+                DoubanCommentsView(subject: subject)
             }
             #if os(tvOS)
             .glassPill(lift: 1.04)
             #else
             .buttonStyle(.plain)
             #endif
-            .accessibilityLabel(value.label)
-            .accessibilityHint(L10n.text("Douban Comments"))
-            .accessibilityIdentifier("detail.douban.comments")
+            .accessibilityLabel(value?.label ?? L10n.text("Douban"))
+            .accessibilityHint("\(L10n.text("Match Douban Title")), \(L10n.text("Comments"))")
         } else {
+            badge
+        }
+    }
+
+    @ViewBuilder private var badge: some View {
+        if let value {
             RatingBadge(value: value, size: size)
+        } else {
+            HStack(spacing: size * 0.26) {
+                Image(systemName: "link").frame(width: size, height: size)
+                Text(L10n.text("Douban"))
+                    .font(.system(size: size * 0.92, weight: .semibold, design: .rounded))
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    private func openComments(_ subject: DoubanComments.Subject) {
+        beforeOpen()
+        if let openRoute {
+            openRoute(Route { AnyView(DoubanCommentsView(subject: subject)) })
+        } else {
+            pushedSubject = subject
         }
     }
 }
@@ -51,7 +85,8 @@ struct DetailRatingRow: View {
         if douban != nil || !values.isEmpty {
             RatingFlowLayout(spacing: size * 0.62, lineSpacing: size * 0.5) {
                 if let douban {
-                    DoubanScoreLink(value: douban.value, subject: douban.subject, size: size)
+                    DoubanScoreLink(value: douban.value, subject: douban.subject, size: size,
+                                    match: douban.match, beforeOpen: douban.beforeOpen)
                 }
                 ForEach(values) { RatingBadge(value: $0, size: size) }
             }

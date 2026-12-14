@@ -4247,16 +4247,6 @@ struct VideoDetailView: View {
     /// The lookup's progress or its question, then TMDB's cast, facts and notice, under the page's own content.
     @ViewBuilder private var tmdbStatus: some View {
         if looksUpTMDB { TMDBLookupStatus(lookup: tmdb) }
-        // Always offered, whether or not the TMDB lookup switch is on: the source's name may not be the one Douban
-        // lists, and searching there is how the viewer puts a wrong or missing score right.
-        // Typing with the Siri Remote isn't worth a button on every Apple TV page; a match made on the iPhone, iPad or
-        // Mac is per device, and a source's own Douban ID works everywhere.
-        #if !os(tvOS)
-        if let detail, doubanApplies(detail) {
-            Button { editingDouban = true } label: { Label(L10n.text("Match Douban Title"), systemImage: "link") }
-                .accessibilityIdentifier("detail.douban.match")
-        }
-        #endif
     }
     /// Douban rates films and series, not the short dramas, uploads and music TMDB's lookup skips.
     private func doubanApplies(_ detail: Video) -> Bool {
@@ -4304,16 +4294,27 @@ struct VideoDetailView: View {
     }
     private var doubanScoreLink: DoubanScoreLink? {
         let score = doubanRating
-        guard let value = RatingValue.douban(score, ratingDetails?.ratings) else { return nil }
+        let value = RatingValue.douban(score, ratingDetails?.ratings)
         let subject: DoubanComments.Subject?
-        if let sourceDouban, sourceDouban.score != nil {
+        if let sourceDouban {
             subject = DoubanComments.Subject(sourceDouban.id, mediaType: sourceDouban.mediaType)
         } else if let mediaType = ratingDetails?.mediaType {
             subject = DoubanComments.Subject(score?.subjectID, mediaType: mediaType)
         } else {
             subject = nil
         }
-        return DoubanScoreLink(value: value, subject: subject) {
+        #if os(tvOS)
+        let match: (() -> Void)? = nil
+        #else
+        let match: (() -> Void)?
+        if let detail, doubanApplies(detail) {
+            match = { editingDouban = true }
+        } else {
+            match = nil
+        }
+        #endif
+        guard value != nil || subject != nil || match != nil else { return nil }
+        return DoubanScoreLink(value: value, subject: subject, match: match) {
             #if os(iOS)
             if watchLayout { store.beginWatchPageDetailCover() }
             #endif
@@ -4729,6 +4730,11 @@ struct VideoDetailView: View {
                 noEpisodes(detail)
             } else {
                 let items = activeEpisodes
+                let current = displayedPlaybackContext?.episode(in: items)
+                let currentIndex = current.flatMap { episode in items.firstIndex { $0.id == episode.id } }
+                let pages = EpisodePages.pages(count: items.count)
+                let page = pages.isEmpty ? nil : min(episodePage ?? EpisodePages.page(holding: currentIndex, in: pages),
+                                                     pages.count - 1)
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         #if os(tvOS)
@@ -4749,7 +4755,11 @@ struct VideoDetailView: View {
                         }
                     }
                     flagPicker
-                    episodeList(items)
+                    if let page {
+                        EpisodePageTabs(pages: pages, selection: page, reversed: reversesEpisodes) { episodePage = $0 }
+                            .accessibilityIdentifier("detail.episodes.pages")
+                    }
+                    episodeList(page.map { Array(items[pages[$0]]) } ?? items)
                 }
             }
         }
@@ -4760,12 +4770,18 @@ struct VideoDetailView: View {
             ChipRow {
                 HStack(spacing: 8) {
                     ForEach(flags, id: \.self) { flag in
-                        Chip(title: flag.isEmpty ? L10n.text("Play") : ContentText.display(flag), selected: flag == activeFlag) { selectedFlag = flag }
+                        Chip(title: flag.isEmpty ? L10n.text("Play") : ContentText.display(flag), selected: flag == activeFlag) {
+                            selectedFlag = flag
+                            episodePage = nil
+                        }
                     }
                 }
             }.tvFocusSection()
             #else
-            SourceStrip(items: flags.map { .init(id: $0, name: $0.isEmpty ? L10n.text("Play") : $0) }, selection: activeFlag) { selectedFlag = $0 }
+            SourceStrip(items: flags.map { .init(id: $0, name: $0.isEmpty ? L10n.text("Play") : $0) }, selection: activeFlag) {
+                selectedFlag = $0
+                episodePage = nil
+            }
             #endif
         }
     }
@@ -4789,10 +4805,11 @@ struct VideoDetailView: View {
     /// The small button beside the episode count that turns the lists around (倒序).
     private var episodeOrderButton: some View {
         Button { reversesEpisodes.toggle() } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Image(systemName: reversesEpisodes ? "arrow.down" : "arrow.up")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                 .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
+                .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
         .help(L10n.text("Reverse Order"))
@@ -5764,7 +5781,7 @@ extension VideoDetailView {
         let items = activeEpisodes
         let tile = compactTileWidth(items)
         let stills = presentedTMDBEpisodes(items)
-        // A long series in pages of 50 or 100, opening at the one with the episode being watched (#1464).
+        // A long series in pages of 50, opening at the one with the episode being watched (#1464).
         let pages = EpisodePages.pages(count: items.count)
         let current = currentEpisodeID.flatMap { id in items.firstIndex { $0.id == id } }
         let page = pages.isEmpty ? nil : min(episodePage ?? EpisodePages.page(holding: current, in: pages), pages.count - 1)

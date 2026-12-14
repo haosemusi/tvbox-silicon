@@ -4,11 +4,10 @@ import Foundation
 /// episode 800 of a long anime, where the list was one grid to scroll through from the top. A list of 100 or fewer is
 /// one page, with no tabs.
 public enum EpisodePages {
-    /// The pages of a list of `count` episodes, as index ranges: none for 100 or fewer, then 50 to a page, and 100 to a
-    /// page past 500 so a very long series keeps a short row of tabs.
+    /// The pages of a list of `count` episodes, as index ranges: none for 100 or fewer, then 50 to a page.
     public static func pages(count: Int) -> [Range<Int>] {
         guard count > 100 else { return [] }
-        let size = count <= 500 ? 50 : 100
+        let size = 50
         return stride(from: 0, to: count, by: size).map { $0..<min($0 + size, count) }
     }
 

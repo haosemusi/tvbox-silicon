@@ -13,10 +13,13 @@ import Testing
         #expect(pages.map(EpisodePages.title) == ["1–50", "51–100", "101–123"])
     }
 
-    @Test func veryLongListsGoAHundredToAPage() {
-        let pages = EpisodePages.pages(count: 1_155)
-        #expect(pages.count == 12)
-        #expect(pages.last == 1_100..<1_155)
+    @Test func veryLongListsKeepFiftyEpisodesToAPage() {
+        let pages = EpisodePages.pages(count: 1_000)
+        #expect(pages.count == 20)
+        #expect(pages.first == 0..<50)
+        #expect(pages.last == 950..<1_000)
+        #expect(pages.map(EpisodePages.title).prefix(2) == ["1–50", "51–100"])
+        #expect(pages.last.map(EpisodePages.title) == "951–1000")
     }
 
     @Test func opensAtThePageOfTheEpisode() {

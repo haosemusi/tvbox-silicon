@@ -13,7 +13,7 @@ public enum DoubanComments {
         }
     }
 
-    public enum Kind: String, CaseIterable, Sendable {
+    public enum Kind: String, CaseIterable, Hashable, Sendable {
         case short = "interests"
         case reviews
     }
@@ -34,6 +34,18 @@ public enum DoubanComments {
     }
 
     public static func page(_ kind: Kind, for subject: Subject, start: Int = 0, session: URLSession = .shared) async throws -> Page {
+        if session === URLSession.shared {
+            return try await PageCache.shared.page(kind, for: subject, start: start)
+        }
+        return try await loadPage(kind, for: subject, start: start, session: session)
+    }
+
+    /// Starts loading the first page while the viewer is still choosing between matching the title and reading comments.
+    public static func prefetch(_ kind: Kind, for subject: Subject, session: URLSession = .shared) async {
+        _ = try? await page(kind, for: subject, session: session)
+    }
+
+    private static func loadPage(_ kind: Kind, for subject: Subject, start: Int, session: URLSession) async throws -> Page {
         let count = 20
         let data = try await fetch("\(subject.mediaType.rawValue)/\(subject.id)/\(kind.rawValue)", query: [
             URLQueryItem(name: "start", value: String(start)),
@@ -104,5 +116,67 @@ public enum DoubanComments {
     private struct Review: Decodable {
         let id: String
         let content: String
+    }
+
+    /// A short-lived cache for the pages the app opens. The first page is fetched when the rating menu opens, and the
+    /// comments page reuses that request instead of starting another one as its task appears.
+    private actor PageCache {
+        static let shared = PageCache()
+
+        private struct Key: Hashable {
+            let subject: Subject
+            let kind: Kind
+            let start: Int
+        }
+
+        private struct Entry {
+            let page: Page
+            let stored: Date
+        }
+
+        private var entries: [Key: Entry] = [:]
+        private var recency: [Key] = []
+        private var requests: [Key: Task<Page, Error>] = [:]
+        private let lifetime: TimeInterval = 120
+        private let capacity = 48
+
+        func page(_ kind: Kind, for subject: Subject, start: Int) async throws -> Page {
+            let key = Key(subject: subject, kind: kind, start: start)
+            if let entry = entries[key], Date().timeIntervalSince(entry.stored) < lifetime {
+                touch(key)
+                return entry.page
+            }
+            entries[key] = nil
+            recency.removeAll { $0 == key }
+            if let request = requests[key] { return try await request.value }
+
+            let request = Task {
+                try await DoubanComments.loadPage(kind, for: subject, start: start, session: .shared)
+            }
+            requests[key] = request
+            do {
+                let page = try await request.value
+                requests[key] = nil
+                store(Entry(page: page, stored: Date()), for: key)
+                return page
+            } catch {
+                requests[key] = nil
+                throw error
+            }
+        }
+
+        private func touch(_ key: Key) {
+            recency.removeAll { $0 == key }
+            recency.append(key)
+        }
+
+        private func store(_ entry: Entry, for key: Key) {
+            entries[key] = entry
+            touch(key)
+            while recency.count > capacity, let oldest = recency.first {
+                recency.removeFirst()
+                entries[oldest] = nil
+            }
+        }
     }
 }
