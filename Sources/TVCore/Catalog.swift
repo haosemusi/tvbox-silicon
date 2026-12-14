@@ -98,8 +98,7 @@ public struct Episode: Identifiable, Hashable, Sendable, Codable {
     }
 }
 /// A person a source credits for a video (`vod_director`, `vod_actor`). A TVBox credit link
-/// (`[a=cr:{"id":"…","name":"…"}/]name[/a]`, FongMi's markup) also names a category of the source that lists their
-/// works; the page opens it as a listing, as it opens a drive's folder.
+/// (`[a=cr:{"id":"…","name":"…"}/]name[/a]`, FongMi's markup) can also identify a category for that person.
 public struct VideoCredit: Hashable, Sendable, Codable {
     public enum Role: String, Hashable, Sendable, Codable { case director, actor }
     public let name: String

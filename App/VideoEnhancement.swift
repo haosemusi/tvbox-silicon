@@ -37,6 +37,19 @@ enum VideoEnhancement {
     /// Keep the surface and observer available when an HDR display is connected later.
     static var supported: Bool { canUpscale || canSmooth || supportsHDRConversion }
 
+    /// Whether the viewer switched on something AVKit can't show by itself: in-between frames at the
+    /// screen's rate, or SDR frames made HDR. Only then does the player set the TV's display mode
+    /// itself. With every switch off, AVKit matches the video before playback starts; asking for the
+    /// same mode ourselves after the item had opened switched the TV mid-play, and the `resync` seek
+    /// that followed hitched the picture once (#3951).
+    static var steersDisplay: Bool {
+        guard supported else { return false }
+        let defaults = UserDefaults.standard
+        if canSmooth, usable(.smooth), defaults.bool(forKey: smoothKey) { return true }
+        if canConvertHDR, defaults.bool(forKey: hdrKey) { return true }
+        return false
+    }
+
     /// Whether Sharper Picture is offered: with Apple's scaler, or with Anime4K or Waifu2x (`VideoUpscaler`).
     static var canUpscale: Bool { canUpscaleWithApple || canUpscaleWithAI }
 
@@ -409,10 +422,11 @@ private protocol EnhancementEngine: AnyObject, Sendable {
 
 #if os(tvOS)
 /// In-between frames need the TV at 60 Hz, but AVKit's automatic display matching would switch it to the film's
-/// own 24 Hz and drop them, and AVKit refuses to turn that off once playback has begun. So on an Apple TV that can
-/// smooth, or with "Match Dynamic Range for HDR Only" on, the player applies the display criteria itself
+/// own 24 Hz and drop them, and AVKit refuses to turn that off once playback has begun. So while Smooth Motion or
+/// SDR to HDR is on, or with "Match Dynamic Range for HDR Only" on, the player applies the display criteria itself
 /// (`DisplayModeRule`): the video's own, as AVKit would, or none for an SDR video with that setting (#3835), which
-/// AVKit can't be told; and while smoothing, the rate of the frames drawn.
+/// AVKit can't be told; and while smoothing, the rate of the frames drawn. With those switches off AVKit matches
+/// the video itself, before playback starts, so the TV never switches under a running picture.
 @MainActor final class DisplayCriteriaKeeper {
     private weak var controller: AVPlayerViewController?
     private weak var enhancer: VideoEnhancer?
@@ -425,12 +439,19 @@ private protocol EnhancementEngine: AnyObject, Sendable {
     private weak var player: AVPlayer?
     /// Watches a mode switch asked for while the item may already play (`resync`).
     private var switchWatch: Task<Void, Never>?
+    /// Whether this player sets the TV's mode itself. False when AVKit's own matching can do it: AVKit
+    /// asks before playback starts, while asking after the item opened switched the TV mid-play.
+    private let steers: Bool
+    /// A criteria was asked already: turning Smooth Motion off mid-play asks for the video's own again.
+    private var asked = false
 
     init(controller: AVPlayerViewController, player: AVPlayer, enhancer: VideoEnhancer) {
         self.controller = controller
         self.enhancer = enhancer
         self.player = player
-        controller.appliesPreferredDisplayCriteriaAutomatically = false
+        steers = VideoEnhancement.steersDisplay || DisplayCriteria.hdrOnly || DisplayCriteria.qa
+        controller.appliesPreferredDisplayCriteriaAutomatically = !steers
+        Diagnostics.shared.record(.info, "player", "display criteria \(steers ? "steered by player" : "matched by AVKit")")
         observation = player.observe(\.currentItem, options: [.initial, .new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.apply() }
         }
@@ -457,9 +478,13 @@ private protocol EnhancementEngine: AnyObject, Sendable {
         // The black stand-in while mpv plays (`MPVStandInItem`) says nothing about the video: the mode stays.
         if controller?.player?.currentItem is MPVStandInItem { return }
         #endif
-        applying?.cancel()
         // Smoothing: the rate the frames are drawn at. Otherwise the video's own criteria, as AVKit would.
         let request = enhancer?.displayRequest
+        // Nothing to steer, and AVKit matches this video itself: asking for the same criteria again
+        // would switch the TV mid-play. A request that appears mid-play (Smooth Motion switched on)
+        // still needs this player's criteria.
+        guard steers || request != nil || asked else { return }
+        applying?.cancel()
         let wanted = request.map { AVDisplayCriteria(refreshRate: Float($0.rate), formatDescription: $0.format) }
         let asset = request == nil ? controller?.player?.currentItem?.asset : nil
         applying = Task { [weak self] in
@@ -484,6 +509,7 @@ private protocol EnhancementEngine: AnyObject, Sendable {
                     if let old = self.manager, old !== manager { DisplayCriteria.withdraw(on: old, by: self) }
                     self.manager = manager
                     DisplayCriteria.prefer(criteria, on: manager, by: self)
+                    if criteria != nil { self.asked = true }
                     if criteria != nil, self.switchWatch == nil { self.switchWatch = Task { [weak self] in await self?.resync(after: manager) } }
                     return
                 }

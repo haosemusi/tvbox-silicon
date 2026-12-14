@@ -315,6 +315,69 @@ struct CatalogRatings: View {
     }
 }
 
+enum TMDBDisplayItem: Int, CaseIterable, Identifiable {
+    case title = 0, backdrop = 1, overview = 2, ratings = 3, cast = 4, crew = 5, studios = 6, genres = 7
+    case information = 8, episodeArtwork = 9, episodeTitles = 10, episodeSynopsis = 11, episodeRuntime = 12, recommendations = 13
+
+    var id: Int { rawValue }
+    var mask: Int { 1 << rawValue }
+
+    var title: String {
+        let key = switch self {
+        case .title: "Title and Logo"
+        case .backdrop: "Background Artwork"
+        case .overview: "Overview"
+        case .ratings: "Ratings"
+        case .cast: "Cast"
+        case .crew: "Crew"
+        case .studios: "Studios & Networks"
+        case .genres: "Genres"
+        case .information: "Information"
+        case .episodeArtwork: "Episode Artwork"
+        case .episodeTitles: "Episode Titles"
+        case .episodeSynopsis: "Episode Synopsis"
+        case .episodeRuntime: "Episode Runtime"
+        case .recommendations: "You May Like"
+        }
+        return L10n.text(key)
+    }
+}
+
+struct TMDBDisplay {
+    var hidden = 0
+    /// Ordinary source cards originally showed no synopsis. Embedded Discover cards did.
+    var episodeSynopsis: Bool? = nil
+
+    func shows(_ item: TMDBDisplayItem, synopsisByDefault: Bool = false) -> Bool {
+        if item == .episodeSynopsis { return episodeSynopsis ?? synopsisByDefault }
+        return hidden & item.mask == 0
+    }
+
+    func showsEpisodeMetadata(synopsisByDefault: Bool) -> Bool {
+        shows(.episodeArtwork) || shows(.episodeTitles)
+            || shows(.episodeSynopsis, synopsisByDefault: synopsisByDefault) || shows(.episodeRuntime)
+    }
+}
+
+struct TMDBDisplaySettings: DynamicProperty {
+    @AppStorage("tmdbHiddenDisplayItems") private var hidden = 0
+    @AppStorage("tmdbShowsEpisodeSynopsis") private var episodeSynopsis: Bool?
+
+    var display: TMDBDisplay { TMDBDisplay(hidden: hidden, episodeSynopsis: episodeSynopsis) }
+
+    func binding(for item: TMDBDisplayItem) -> Binding<Bool> {
+        Binding(get: { display.shows(item) }, set: { shown in
+            if item == .episodeSynopsis {
+                episodeSynopsis = shown
+            } else if shown {
+                hidden &= ~item.mask
+            } else {
+                hidden |= item.mask
+            }
+        })
+    }
+}
+
 /// A video page's TMDB details (`TMDBMatch`): what this device already knows shows at once; otherwise the lookup runs
 /// while the page is open and its steps show, since a title nobody opened before takes some seconds.
 @MainActor @Observable final class TMDBLookup {
@@ -589,10 +652,12 @@ extension TMDBMatch.Step {
 
 extension TMDBMatch.Details {
     /// Year, genres and length (or seasons); the scores show as badges beside it (`ratingValues`).
-    var facts: String {
+    var facts: String { facts(showsGenres: true) }
+
+    func facts(showsGenres: Bool) -> String {
         var parts: [String] = []
         if let year { parts.append(String(year)) }
-        if !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: " / ")) }
+        if showsGenres, !genres.isEmpty { parts.append(genres.prefix(3).joined(separator: " / ")) }
         if mediaType == .tv {
             let count = seasons.filter { $0.number > 0 }.count
             if count > 1 { parts.append(L10n.text("%lld Seasons", count)) }
@@ -922,6 +987,7 @@ struct TMDBInfoGrid: View {
     /// The studios row above already names them.
     var studiosShown = false
     let showsCredits: Bool
+    var showsNetworks = true
     private var rows: [(String, String)] {
         var rows: [(String, String)] = []
         if !details.originalName.isEmpty, details.originalName != details.name { rows.append((L10n.text("Original Title"), details.originalName)) }
@@ -929,7 +995,7 @@ struct TMDBInfoGrid: View {
             let makers = details.crew.map { ContentText.display($0.name) }.joined(separator: "、")
             if !makers.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Created By" : "Directed By"), makers)) }
         }
-        if !studiosShown, !details.networks.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Network" : "Studio"), details.networks.joined(separator: "、"))) }
+        if showsNetworks, !studiosShown, !details.networks.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Network" : "Studio"), details.networks.joined(separator: "、"))) }
         if let date = details.date { rows.append((L10n.text(details.mediaType == .tv ? "First Aired" : "Released"), date)) }
         let countries = details.countries.compactMap { Locale.current.localizedString(forRegionCode: $0) }
         if !countries.isEmpty { rows.append((L10n.text("Country or Region"), countries.joined(separator: "、"))) }
@@ -1161,6 +1227,9 @@ struct TMDBBanner<Actions: View>: View {
     var source: String? = nil
     var douban: DoubanScoreLink? = nil
     var fetchesDouban = true
+    var display = TMDBDisplay()
+    var sourceTitle: String? = nil
+    var sourceFacts = ""
     @ViewBuilder let actions: Actions
     @State private var logoAspect: CGFloat?
     @State private var rating: (CatalogRatingTitle, DoubanRating.Score)?
@@ -1181,17 +1250,18 @@ struct TMDBBanner<Actions: View>: View {
                     title(width: width)
                     VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                         let score = rating?.0 == work ? rating?.1 : nil
-                        let facts = ContentText.display([details.facts, unmatched].filter { !$0.isEmpty }.joined(separator: " · "))
+                        let info = display.shows(.information) ? details.facts(showsGenres: display.shows(.genres)) : sourceFacts
+                        let facts = ContentText.display([info, display.shows(.title) ? unmatched : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                         VideoSourceFacts(facts: facts, source: source)
                             .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
-                        let values = details.ratingValues(douban: score)
+                        let values = display.shows(.ratings) ? details.ratingValues(douban: score) : []
                         if fetchesDouban {
                             RatingBadgeRow(values: values, size: TMDBBannerMetrics.badge)
                         } else {
                             DetailRatingRow(douban: douban, values: values.filter { $0.site != .douban },
                                             size: TMDBBannerMetrics.badge)
                         }
-                        if !details.tagline.isEmpty {
+                        if display.shows(.overview), !details.tagline.isEmpty {
                             Text(ContentText.display(details.tagline)).font(TMDBBannerMetrics.factsFont.italic()).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                         }
                         actions.padding(.top, 6)
@@ -1204,14 +1274,14 @@ struct TMDBBanner<Actions: View>: View {
         .foregroundStyle(.white).environment(\.colorScheme, .dark)
         .clipShape(RoundedRectangle(cornerRadius: TMDBBannerMetrics.corner, style: .continuous))
         .task(id: work) {
-            guard fetchesDouban else { return }
+            guard fetchesDouban, display.shows(.ratings) else { return }
             let score = await work.doubanScore()
             if !Task.isCancelled { rating = score.map { (work, $0) } }
         }
     }
 
     @ViewBuilder private func title(width: CGFloat) -> some View {
-        if let logo = details.logo {
+        if display.shows(.title), let logo = details.logo {
             // The name until the logo is in, and instead of one that fails.
             let size = logoSize(width)
             ZStack(alignment: .leading) {
@@ -1235,7 +1305,8 @@ struct TMDBBanner<Actions: View>: View {
     }
 
     private var nameText: some View {
-        Text(ContentText.display(details.name)).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
+        Text(ContentText.display(display.shows(.title) ? details.name : sourceTitle ?? details.name))
+            .font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .shadow(color: .black.opacity(0.4), radius: 8)
     }
@@ -1355,6 +1426,8 @@ struct TMDBEpisodeTile: View {
     /// One line under the picture, TMDB's title then the name: the player's compact Episodes tab.
     var oneLine = false
     var showsOverview = false
+    var scrollsTitleOnFocus = false
+    var display = TMDBDisplay()
     private var backdrop: URL? {
         guard !backdrops.isEmpty else { return nil }
         let number = max(info?.number ?? TMDBMatch.episodeNumber(name) ?? 1, 1)
@@ -1365,9 +1438,9 @@ struct TMDBEpisodeTile: View {
         VStack(alignment: .leading, spacing: 6) {
             Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
-                    if let still = info?.still {
+                    if display.shows(.episodeArtwork), let still = info?.still {
                         PosterImage(url: still, symbol: "play.rectangle")
-                    } else if let backdrop {
+                    } else if display.shows(.episodeArtwork), let backdrop {
                         // Written first, so on Apple TV it's painted under the other overlays, into the lifted cover.
                         PosterImage(url: backdrop, symbol: "play.rectangle").coverOverlay { EpisodeNumberArt(name: shownName, onImage: true) }
                     } else {
@@ -1379,7 +1452,7 @@ struct TMDBEpisodeTile: View {
                 // bottom right. One row, so badges that would run into the length give way (`MediaBadgeRow`).
                 .coverOverlay(alignment: .bottom) {
                     let badges = detail?.badges ?? []
-                    let runtime = info?.runtime ?? 0
+                    let runtime = display.shows(.episodeRuntime) ? info?.runtime ?? 0 : 0
                     if !badges.isEmpty || runtime > 0 {
                         HStack(alignment: .bottom, spacing: 6) {
                             // Ahead of the spacer, which would otherwise take half the free width from the badges.
@@ -1402,8 +1475,10 @@ struct TMDBEpisodeTile: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white, lineWidth: 3)
                         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Brand.accent, lineWidth: 2) }
                 } }
-            let episodeTitle = info.map { EpisodeLabels.displayLabel($0.name) }
-                .flatMap { $0.isEmpty || $0 == shownName || Self.isPlaceholder($0) ? nil : $0 }
+            let episodeTitle = display.shows(.episodeTitles)
+                ? info.map { EpisodeLabels.displayLabel($0.name) }
+                    .flatMap { $0.isEmpty || $0 == shownName || Self.isPlaceholder($0) ? nil : $0 }
+                : nil
             // TMDB's scraped title is the primary line when there is one; the resource's name moves to the caption,
             // so the episode is still found by its file name.
             let primary = episodeTitle ?? shownName
@@ -1413,16 +1488,16 @@ struct TMDBEpisodeTile: View {
                     .font(.caption.weight(current ? .bold : .medium)).lineLimit(1)
                     .foregroundStyle(current ? Brand.accent : .primary).cardCaption()
             } else {
-                Text(primary).font(.subheadline.weight(current ? .bold : .semibold)).lineLimit(1)
+                caption(primary, font: .subheadline.weight(current ? .bold : .semibold))
                     .foregroundStyle(current ? Brand.accent : .primary).cardCaption()
                 // Always a second line, so tiles in a row stay one height.
                 // The source's name first: with a still there is no number on the picture, and a long detail
                 // ("4K · 5.2G") mustn't push it off the line.
                 let file = detail.flatMap { $0.badges.isEmpty ? $0.text : $0.size }
-                let caption = [resourceName, file].compactMap { $0 }
-                Text(caption.isEmpty ? " " : caption.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
-                if showsOverview, let overview = info?.overview, !overview.isEmpty {
+                let details = [resourceName, file].compactMap { $0 }
+                caption(details.isEmpty ? " " : details.joined(separator: " · "), font: .caption)
+                    .foregroundStyle(.secondary).cardCaption()
+                if display.shows(.episodeSynopsis, synopsisByDefault: showsOverview), let overview = info?.overview, !overview.isEmpty {
                     Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2).cardCaption()
                 }
             }
@@ -1432,11 +1507,77 @@ struct TMDBEpisodeTile: View {
         .contentShape(Rectangle())
     }
 
+    @ViewBuilder private func caption(_ title: String, font: Font) -> some View {
+        let text = Text(title).font(font)
+        #if os(tvOS)
+        if scrollsTitleOnFocus {
+            TVFocusedEpisodeTitle(title: title, text: text)
+        } else {
+            text.lineLimit(1)
+        }
+        #else
+        text.lineLimit(1)
+        #endif
+    }
+
     /// TMDB's stand-in for an episode it has no title for yet (第08集, Episode 8), which only repeats the number.
     static func isPlaceholder(_ name: String) -> Bool {
         name.wholeMatch(of: /(?:第\s*\d+\s*[集话話]|[Ee]pisode\s*\d+|[Ee][Pp]\.?\s*\d+)/) != nil
     }
 }
+
+#if os(tvOS)
+/// A one-line episode label that scrolls within its own cell while it has focus and overflows.
+struct TVFocusedEpisodeTitle: View {
+    let title: String
+    let text: Text
+    var truncation: Text.TruncationMode = .tail
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if focused && !reduceMotion {
+            ViewThatFits(in: .horizontal) {
+                text.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                ScrollingEpisodeTitle(text: text).id(title)
+            }
+        } else {
+            text.lineLimit(1).truncationMode(truncation)
+        }
+    }
+}
+
+private struct ScrollingEpisodeTitle: View {
+    let text: Text
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var viewportWidth: CGFloat = 0
+    @State private var textWidth: CGFloat = 0
+    @State private var offset: CGFloat = 0
+
+    private var travel: CGFloat { viewportWidth > 0 ? max(0, textWidth - viewportWidth) : 0 }
+
+    var body: some View {
+        text.lineLimit(1).hidden()
+            .overlay(alignment: .leading) {
+                text.lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { textWidth = $0 }
+                    .offset(x: layoutDirection == .rightToLeft ? offset : -offset)
+            }
+            .clipped()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
+            .task(id: travel) {
+                withAnimation(nil) { offset = 0 }
+                guard travel > 1 else { return }
+                do {
+                    try await Task.sleep(for: .milliseconds(650))
+                    withAnimation(.linear(duration: Double(travel) / 54).repeatForever(autoreverses: true)) {
+                        offset = travel
+                    }
+                } catch { }
+            }
+    }
+}
+#endif
 
 /// Large TMDB artwork: backdrops at the banner's size (posters stop at 720 pixels) and logos, which are transparent.
 struct TMDBArtwork: View {

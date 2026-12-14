@@ -28,25 +28,7 @@ private struct AssistantEntry: ViewModifier {
             // A page pushed over it, another tab or a player hides it: the swipe is only taken while it shows.
             .onAppear { assistant.entryPages.insert(section) }
             .onDisappear { assistant.entryPages.remove(section) }
-            #if os(tvOS)
-            .overlay(alignment: .top) {
-                // Discover draws its own, beside its search button. Watch Now keeps its history shortcut here too.
-                if section == .home {
-                    VStack {
-                        HStack(spacing: 24) {
-                            AssistantTVButton()
-                            WatchNowHistoryButton().glassPill()
-                        }
-                        .padding(.trailing, 50)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .focusSection()
-                        .padding(.top, 50)
-                        Spacer(minLength: 0)
-                    }
-                    .ignoresSafeArea()
-                }
-            }
-            #else
+            #if !os(tvOS)
             .toolbar {
                 // On the Mac the open panel's own header, up in this band, has the close button instead.
                 if enabled && !(isMac && assistant.isOpen) {
@@ -129,10 +111,9 @@ struct AssistantTVButton: View {
     }
     private var button: some View {
         Button { assistant.setOpen(true) } label: {
-            Image(systemName: "sparkles").font(.system(size: 28))
-                .frame(width: 76, height: 76).glassSurface(.regular, in: Circle())
+            Image(systemName: "sparkles").frame(width: 34)
         }
-        .tileButton()
+        .glassPill()
         .accessibilityLabel(L10n.text("Assistant"))
         .accessibilityIdentifier("assistant.open")
     }

@@ -1386,7 +1386,7 @@ import TVCore
         cloudSync?.changed("recommendationSource")
     }
 
-    private static let syncedLookupKeys = [TMDBMatch.key, TMDBMatch.introKey]
+    private static let syncedLookupKeys = [TMDBMatch.introKey]
     private static let syncedQualityKeys = [MusicPreferences.qualityKey, MusicPreferences.downloadQualityKey]
     private static let syncedDanmakuKeys: Set<String> = [
         DanmakuService.automaticKey, DanmakuService.officialLookupKey,
@@ -1405,7 +1405,8 @@ import TVCore
     }
 
     private func setUpPreferenceSync(_ sync: CloudSync) {
-        sync.register("catalogPreferences", content: .preferences, current: { [weak self] in self?.syncedPreferences ?? [:] }, apply: { [weak self] in
+        sync.register("catalogPreferences", content: .preferences, excluding: [TMDBMatch.key],
+                      current: { [weak self] in self?.syncedPreferences ?? [:] }, apply: { [weak self] in
             self?.adoptPreferences($0)
         })
         lastSyncedPreferences = syncedPreferences

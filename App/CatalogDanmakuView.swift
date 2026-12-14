@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
     private(set) var track = ""
     private(set) var revision = UUID()
     var offset = 0.0
+    /// The matched service's timing correction for this file; the viewer's `offset` remains separate.
+    private(set) var automaticShift = 0.0
     var enabled = UserDefaults.standard.object(forKey: "danmakuEnabled") == nil ? true : UserDefaults.standard.bool(forKey: "danmakuEnabled") {
         didSet {
             guard enabled != oldValue, !synchronizingPreferences else { return }
@@ -136,14 +138,14 @@ import UniformTypeIdentifiers
 
     @ObservationIgnored private var renderedKey: String?
     @ObservationIgnored private var rendered: [Danmaku] = []
-    var renderedRevision: String { "\(revision):\(offset)" }
+    var renderedRevision: String { "\(revision):\(automaticShift):\(offset)" }
     var renderedComments: [Danmaku] {
         if comments.isEmpty { return nativeComments }
         let key = renderedRevision
         if renderedKey != key {
             renderedKey = key
             rendered = comments.map { comment in
-                Danmaku(time: max(0, comment.time + offset),
+                Danmaku(time: max(0, comment.time + automaticShift + offset),
                     position: comment.mode == .top ? .top : comment.mode == .bottom ? .bottom : .scroll,
                     color: comment.color, text: comment.text)
             }
@@ -163,6 +165,7 @@ import UniformTypeIdentifiers
         #if DEBUG
         if QADanmaku.rate > 0 {
             nativeComments = QADanmaku.comments(rate: QADanmaku.rate)
+            automaticShift = 0
             revision = UUID()
             return
         }
@@ -181,12 +184,15 @@ import UniformTypeIdentifiers
                 case .catalog(let result, let picked):
                     self.comments = result.comments
                     self.track = result.track; self.source = result.source; self.fromCache = result.cached
+                    self.automaticShift = result.shift ?? 0
                     self.manuallySelected = picked; self.selectedOverridesSource = settings.priority == .appFirst
                     self.automaticState = result.state
                 case .native(let comments):
                     self.nativeComments = comments
+                    self.automaticShift = 0
                     self.automaticState = "loaded"
                 case nil:
+                    self.automaticShift = 0
                     self.automaticState = "idle"
                 }
                 self.offset = 0; self.revision = UUID()
@@ -276,6 +282,7 @@ import UniformTypeIdentifiers
         let platform = episode.source.isEmpty ? anime.source : episode.source
         source = platform.isEmpty ? L10n.text("Danmaku Service") : episode.source.isEmpty ? anime.sourceTitle : episode.sourceTitle
         fromCache = false; manuallySelected = true; selectedOverridesSource = true; currentResolver = resolver
+        automaticShift = 0
         cacheCurrent(resolver: resolver, ticket: ticket)
         if let context = automaticContext, !siblings.isEmpty, !resolver.isCustomServer {
             // The official server: saved as Dandanplay's, which is where automatic matching looks for (and first asks)
@@ -314,6 +321,7 @@ import UniformTypeIdentifiers
         let ticket = automaticContext.map { resolver.invalidateEpisodes(for: $0) } ?? MediaCache.shared.ticket()
         comments = result.comments; track = result.track; source = result.source
         fromCache = false; manuallySelected = true; selectedOverridesSource = true; currentResolver = resolver
+        automaticShift = result.shift ?? 0
         cacheCurrent(resolver: resolver, ticket: ticket)
         offset = 0; revision = UUID(); automaticState = "loaded"; enabled = true
     }
@@ -333,7 +341,7 @@ import UniformTypeIdentifiers
         nativeComments = native
     }
     private func resetComments() {
-        comments = []; nativeComments = []; track = ""; source = ""; fromCache = false; offset = 0; revision = UUID()
+        comments = []; nativeComments = []; track = ""; source = ""; fromCache = false; offset = 0; automaticShift = 0; revision = UUID()
         manuallySelected = false; selectedOverridesSource = false; currentResolver = nil
     }
 
@@ -346,13 +354,14 @@ import UniformTypeIdentifiers
         guard !parsed.isEmpty else { throw TVError.unsupported(L10n.text("No matching episode has comments.")) }
         cancelAutomatic()
         comments = parsed; track = url.deletingPathExtension().lastPathComponent
-        source = L10n.text("Imported file"); fromCache = false; manuallySelected = true; selectedOverridesSource = true
+        source = L10n.text("Imported file"); fromCache = false; manuallySelected = true; selectedOverridesSource = true; automaticShift = 0
         let resolver = Preferences.load().resolver(); currentResolver = resolver; cacheCurrent(resolver: resolver)
         offset = 0; revision = UUID(); automaticState = "loaded"; enabled = true
     }
     private func cacheCurrent(resolver: DanmakuResolver, ticket: MediaCache.Ticket? = nil) {
         guard let context = automaticContext, !comments.isEmpty else { return }
-        resolver.cache(AutomaticDanmakuResult(comments: comments, track: track, source: source, state: "loaded", manuallySelected: true),
+        resolver.cache(AutomaticDanmakuResult(comments: comments, track: track, source: source,
+                       shift: automaticShift == 0 ? nil : automaticShift, state: "loaded", manuallySelected: true),
                        for: context, ticket: ticket ?? MediaCache.shared.ticket())
     }
 }
@@ -501,9 +510,7 @@ struct CatalogDanmakuSettingsView: View {
                 // Grouped forms scroll on Mac, including a show with thousands of episodes.
                 .formStyle(.grouped)
                 #if os(tvOS)
-                // Full screen, the screen's safe area keeps the rows in from the sides. The player's Find Danmaku tab
-                // has none, so the rows ran to its edges and a focused row's plate and first letters were cut off
-                // (12-03). contentMargins shifted the rows right instead of narrowing them, and hid the headers.
+                // Keep the focused row's plate and label inside the margins in the full-width QA panel.
                 .safeAreaPadding(.horizontal, 60)
                 #endif
                 .navigationTitle(L10n.text("Danmaku"))

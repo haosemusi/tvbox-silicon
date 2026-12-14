@@ -188,6 +188,7 @@ struct GlobalSearchView: View {
     #if os(tvOS)
     /// The keyboard's own screen, opened from the search field.
     @State private var entering = false
+    @State private var loadingTrending = true
     #endif
     private var model: SearchModel { store.searchModel }
     private var history: [String] { (try? JSONDecoder().decode([String].self, from: historyData)) ?? [] }
@@ -327,7 +328,7 @@ struct GlobalSearchView: View {
         searchResults
             // A field beside the sidebar button rather than the system keyboard across the top of the page, so the
             // results get the screen (#415). Selecting it opens the keyboard on a screen of its own.
-            .modifier(BesideSidebarButton(title: AppSection.search.title, isTabRoot: isTabRoot) {
+            .modifier(BesideSidebarButton(isTabRoot: isTabRoot) {
                 HStack(spacing: 12) {
                     searchField
                     searchFilterButton.searchAction(selected: store.searchSources.isLimited)
@@ -535,9 +536,7 @@ struct GlobalSearchView: View {
                 if let config = store.subscription {
                     if model.keyword.isEmpty {
                         #if os(tvOS)
-                        // Recent searches are on the keyboard's screen, with the suggestions.
-                        Text(L10n.text("Search all available sources in your subscription.")).font(.body).foregroundStyle(.secondary)
-                            .frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
+                        tvSearchLanding
                         #else
                         idle.frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                         #endif
@@ -666,32 +665,29 @@ struct GlobalSearchView: View {
         .accessibilityIdentifier("search.field")
     }
 
-    /// The system search keyboard, full screen: past searches and suggested titles under it, then the button that
-    /// runs the search and closes it. Back closes it without searching.
+    /// The full-screen keyboard offers completions for the draft and an explicit action to search.
     private var searchEntry: some View {
         @Bindable var model = model
         return NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    // Editing, dictation and search completions only update the draft. The remote
-                    // needs an explicit, focusable submit action before starting expensive plugins.
+                VStack {
                     if let config = store.subscription {
                         let query = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !query.isEmpty, query != model.keyword {
                             SearchQueryButton(query: query) { submit(config) }.accessibilityIdentifier("search.submit")
                         }
                     }
-                    idle.frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
                 }.pageContainer()
             }
             .searchable(text: $model.draft, prompt: Text(L10n.text("Search videos")))
             .searchFieldWidth()
             .searchSuggestions {
-                // Past searches first, then titles for what is typed: a remote spells "xyj" and picks 西游记, as on
-                // FongMi's TV search. A completion only fills the field; the Search button below still starts the search.
-                let past = Array(history.filter { model.draft.isEmpty || $0.localizedCaseInsensitiveContains(model.draft) }.prefix(6))
-                ForEach(past + (model.draft.isEmpty ? trending : suggested).filter { !past.contains($0) }, id: \.self) { query in
-                    Text(query).searchCompletion(query)
+                let draft = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !draft.isEmpty {
+                    let past = Array(history.filter { $0.localizedCaseInsensitiveContains(draft) }.prefix(6))
+                    ForEach(past + suggested.filter { !past.contains($0) }, id: \.self) { query in
+                        Text(query).searchCompletion(query)
+                    }
                 }
             }
             .task(id: model.draft) { await suggest(model.draft) }
@@ -699,6 +695,111 @@ struct GlobalSearchView: View {
             .screenBackdrop()
         }
     }
+
+    private var tvSearchLanding: some View {
+        HStack(alignment: .top, spacing: 32) {
+            if #available(tvOS 26, *), isTabRoot {
+                // The search row starts outside the safe area. Line up the panels with its field inside the page.
+                TVSidebarLabelSpace(section: .search)
+                    .padding(.leading, DiscoverLayout.gutter - max(80, (1920 - Layout.maxWidth) / 2) - Layout.gutter)
+            }
+            VStack(spacing: 24) {
+                let recent = tvSearchHistory
+                tvSearchPanel(L10n.text("Recent Searches")) {
+                    if !recent.isEmpty {
+                        Button(L10n.text("Clear")) { historyData = Data() }.controlButton()
+                    }
+                } content: {
+                    tvSearchGrid(recent, ranked: false)
+                }
+                tvSearchPanel(L10n.text("Trending Searches")) {
+                    if !trendingOff, !trending.isEmpty {
+                        Button { trendingOff = true } label: { Image(systemName: "eye.slash") }
+                            .controlButton()
+                            .accessibilityLabel(L10n.text("Hide Trending Searches"))
+                    }
+                } content: {
+                    if trendingOff {
+                        Button(L10n.text("Show Trending Searches")) { trendingOff = false }.controlButton()
+                    } else if loadingTrending {
+                        ProgressView()
+                    } else {
+                        tvSearchGrid(trending, ranked: true)
+                    }
+                }
+            }
+        }
+        .padding(.top, 24)
+        .task(id: trendingOff) { await loadTVTrending() }
+    }
+
+    private func tvSearchPanel<Action: View, Content: View>(_ title: String, @ViewBuilder action: () -> Action,
+                                                           @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                SectionHeader(title: title).accessibilityAddTraits(.isHeader)
+                Spacer()
+                action()
+            }
+            .frame(minHeight: Layout.topControlHeight)
+            content()
+        }
+        .padding(22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
+        .focusSection()
+    }
+
+    @ViewBuilder private func tvSearchGrid(_ items: [String], ranked: Bool) -> some View {
+        if items.isEmpty {
+            Text(L10n.text("No Results")).foregroundStyle(.secondary)
+                .frame(minHeight: Layout.topControlHeight, alignment: .topLeading)
+        } else {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
+            LazyVGrid(columns: columns, spacing: 14) {
+                ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                    Button { useHistory(item) } label: {
+                        Label(item, systemImage: ranked ? "\(index + 1).circle" : "clock.arrow.circlepath")
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .glassPill(lift: 1)
+                    .accessibilityLabel(item)
+                    .accessibilityIdentifier(ranked ? "search.trending.\(index)" : "search.history.\(index)")
+                }
+            }
+        }
+    }
+
+    private var tvSearchHistory: [String] {
+        #if DEBUG
+        if let fixture = qaSearchTitles("qaSearchHistory") { return fixture }
+        #endif
+        return history
+    }
+
+    private func loadTVTrending() async {
+        guard !trendingOff, trending.isEmpty else { return }
+        loadingTrending = true
+        #if DEBUG
+        // Screenshot and remote-focus fixtures keep this screen independent of the chart service.
+        if let fixture = qaSearchTitles("qaSearchTrending") {
+            trending = fixture
+            loadingTrending = false
+            return
+        }
+        #endif
+        let titles = await SearchSuggestions.trending()
+        guard !Task.isCancelled else { return }
+        trending = titles
+        loadingTrending = false
+    }
+
+    #if DEBUG
+    private func qaSearchTitles(_ key: String) -> [String]? {
+        UserDefaults.standard.string(forKey: key)?.split(separator: "|").map(String.init)
+    }
+    #endif
     #endif
 
     private func searchHeader(_ config: Subscription) -> some View {
@@ -1107,18 +1208,9 @@ struct GlobalSearchView: View {
         }
     }
 
+    #if !os(tvOS)
     private var idle: some View {
-        VStack(alignment: .leading, spacing: idleSpacing) {
-            #if os(tvOS)
-            Text(L10n.text("Search all available sources in your subscription.")).font(.body).foregroundStyle(.secondary)
-            if !history.isEmpty {
-                HStack {
-                    Text(L10n.text("Recent Searches")).font(.headline)
-                    Spacer()
-                    Button(L10n.text("Clear")) { historyData = Data() }.controlButton()
-                }
-            }
-            #else
+        VStack(alignment: .leading, spacing: 8) {
             let typed = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
             if !typed.isEmpty {
                 // Past searches that hold what is typed, then the titles it may be: "xyj" offers 西游记 (#1737, #2263).
@@ -1171,11 +1263,9 @@ struct GlobalSearchView: View {
                         .padding(.top, history.isEmpty ? 0 : 16)
                 }
             }
-            #endif
         }
     }
 
-    #if !os(tvOS)
     /// Searches to run with a tap: the recent ones (removable), suggestions, the chart.
     private func queryList(_ items: [(text: String, symbol: String)], removable: Bool) -> some View {
         VStack(spacing: 0) {
@@ -1207,14 +1297,6 @@ struct GlobalSearchView: View {
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
     #endif
-
-    private var idleSpacing: CGFloat {
-        #if os(tvOS)
-        22
-        #else
-        8
-        #endif
-    }
 
     private func pauseNote(_ site: Site) -> String {
         guard let until = store.subscription.flatMap({ SourceHealth.shared.pausedUntil(site, origin: $0.origin) }) else {
@@ -1295,7 +1377,9 @@ struct GlobalSearchView: View {
         let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty else {
             suggested = []
+            #if !os(tvOS)
             if trending.isEmpty, !trendingOff { trending = await SearchSuggestions.trending() }
+            #endif
             return
         }
         try? await Task.sleep(for: .milliseconds(250))
@@ -1435,35 +1519,26 @@ private struct SearchActivityList: View {
 }
 
 #if os(tvOS)
-/// Puts `field` in the row of the collapsed sidebar's button, just after it. The system draws that button (the section's
-/// symbol and name) at the top left and gives no way to add to its row, so a hidden copy of the name, at the button's
-/// font and insets as tvOS 27 draws it, takes its width. tvOS 17 and 18 have the tab bar along the top instead
-/// (`RootView.tabView`): the field goes in the navigation bar under it.
+/// Puts the search field beside the collapsed sidebar on the Global Search tab.
 private struct BesideSidebarButton<Field: View>: ViewModifier {
-    let title: String
     let isTabRoot: Bool
     @ViewBuilder let field: Field
     func body(content: Content) -> some View {
         if !isTabRoot {
             content
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    field.pageContainer().focusSection()
+                    TVPageActionRow { field }.padding(.horizontal, Layout.gutter)
                 }
-                .screenTitle(title)
+                .screenTitle(AppSection.search.title)
         } else if #available(tvOS 26, *) {
             content.overlay(alignment: .topLeading) {
-                HStack(spacing: 32) {
-                    Text(title).font(.system(size: 31, weight: .medium)).lineLimit(1).fixedSize()
-                        .padding(.leading, 83).hidden().accessibilityHidden(true)
+                TVPageActionRow(spacing: 32) {
+                    TVSidebarLabelSpace(section: .search)
                     field.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(height: 58)
-                // Out to the right edge of the results, so pressing up from anywhere on the page reaches it (as a
-                // section, the whole row takes the move): a 560-point field left most of the results with nothing above.
-                // The page sits inside the 80-point side safe area, which this overlay ignores, so it ends where the results do.
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .focusSection()
-                .padding(.leading, 50).padding(.trailing, Layout.gutter + max(80, (1920 - Layout.maxWidth) / 2)).padding(.top, 51)
+                .padding(.leading, DiscoverLayout.gutter)
+                .padding(.trailing, Layout.gutter + max(80, (1920 - Layout.maxWidth) / 2))
+                .padding(.top, Layout.topControlInset)
                 .ignoresSafeArea()
             }
         } else {
@@ -1642,8 +1717,13 @@ struct RecommendationsView: View {
     @Environment(\.openRoute) private var openRoute
     let config: Subscription
     let showsRecommendations: Bool
-    /// A catalog grid's minimum poster width, for a page that offers its own size (Watch Now on Apple TV).
-    var posterMin: CGFloat? = nil
+    #if os(tvOS)
+    var posterSize: Binding<WatchNowTVSize>? = nil
+    var tvSections: Set<HomeSection>? = nil
+    private var posterMin: CGFloat? { posterSize?.wrappedValue.recommendationMin }
+    #else
+    private var posterMin: CGFloat? { nil }
+    #endif
     @AppStorage(RecommendationSourceChoice.defaultsKey) private var sourceKey = ""
     @State private var showsSourcePicker = false
     private typealias Tab = WatchNowState.Tab
@@ -1651,7 +1731,8 @@ struct RecommendationsView: View {
     @State private var showsFilters = false
     @State private var bilibiliCookie = BilibiliAccount.load().cookie
     #if os(tvOS)
-    @FocusState private var focusedTab: Tab?
+    @FocusState private var focusedControl: WatchNowTVControl?
+    @StoredSetting(AgentSettings.enabledKey) private var assistantEnabled = false
     #endif
     private var watchNow: WatchNowState { store.watchNow }
     @State private var covers = CoverShapes()
@@ -1741,6 +1822,12 @@ struct RecommendationsView: View {
         }
         #if os(tvOS)
         .glassPill()
+        .focused($focusedControl, equals: .source)
+        .onMoveCommand { direction in
+            if direction == .right, tvSections != nil {
+                focusedControl = assistantEnabled ? .assistant : .history
+            }
+        }
         #else
         .buttonStyle(.plain)
         .help(L10n.text("Recommendation Source"))
@@ -1775,7 +1862,9 @@ struct RecommendationsView: View {
     /// The source's picks in a grid, under its categories as chips.
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
-            if let site { sourceNameButton(site).tvFocusSection() }
+            #if !os(tvOS)
+            if let site { sourceNameButton(site) }
+            #endif
             if !categories.isEmpty || showsBilibiliRecommendations {
                 categoryChips.tvFocusSection()
             }
@@ -1786,13 +1875,44 @@ struct RecommendationsView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
             if site != nil, let error = model.error {
-                Text(error).foregroundStyle(.secondary)
-                Button(L10n.text("Retry")) { Task { await watchNow.refresh(model: model) } }
+                retryRow(error, returnsToSource: true) { Task { await watchNow.refresh(model: model) } }
             }
             sourceContent
         }
+    }
+
+    #if os(tvOS)
+    private var defaultFocusTarget: WatchNowTVControl? {
+        site == nil ? nil : .source
+    }
+    #endif
+
+    private func retryRow(_ error: String, returnsToSource: Bool = false, retry: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            #if os(tvOS)
+            if returnsToSource, TVBack.usesFloatingSidebar { TVSidebarLabelSpace(section: .home) }
+            #endif
+            VStack(alignment: .leading, spacing: 16) {
+                Text(error).foregroundStyle(.secondary)
+                #if os(tvOS)
+                if returnsToSource {
+                    Button(L10n.text("Retry"), action: retry)
+                        .focused($focusedControl, equals: .retry)
+                        .onMoveCommand { direction in
+                            if direction == .up { focusedControl = .source }
+                        }
+                } else {
+                    Button(L10n.text("Retry"), action: retry)
+                }
+                #else
+                Button(L10n.text("Retry"), action: retry)
+                #endif
+            }
+        }
         #if os(tvOS)
-        .defaultFocus($focusedTab, categories.first.map { .category($0.id) })
+        // A remote move from any column above or below should reach Retry.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .focusSection()
         #endif
     }
 
@@ -1848,7 +1968,29 @@ struct RecommendationsView: View {
         let categoryRequest = categoryRequest
         let site = site
 
-        return grid
+        return Group {
+            #if os(tvOS)
+            if let tvSections, let posterSize {
+                WatchNowTVPage(config: config, sections: tvSections, posterSize: posterSize,
+                               sourceAvailable: site != nil, controlFocus: $focusedControl) {
+                    if let site { sourceNameButton(site) }
+                } recommendations: {
+                    grid
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let site { sourceNameButton(site).focusSection() }
+                    grid
+                }
+            }
+            #else
+            grid
+            #endif
+        }
+        #if os(tvOS)
+        // When no catalog is available, moving into the page should land on the source selector.
+        .defaultFocus($focusedControl, defaultFocusTarget)
+        #endif
         .onAppear(perform: refreshBilibiliAccount)
         .onChange(of: category?.id) { _, _ in showsFilters = false }
         .onReceive(NotificationCenter.default.publisher(for: BilibiliAccount.changed).receive(on: RunLoop.main)) { _ in
@@ -2001,7 +2143,9 @@ struct RecommendationsView: View {
     @ViewBuilder private func tabChip(_ tab: Tab, title: String) -> some View {
         let chip = Chip(title: title, selected: tab == currentTab) { selectTab(tab) }
         #if os(tvOS)
-        chip.focused($focusedTab, equals: tab)
+        chip.onMoveCommand { direction in
+            if direction == .up { focusedControl = .source }
+        }
         #else
         chip
         #endif
@@ -2012,8 +2156,7 @@ struct RecommendationsView: View {
         let browser = watchNow.browser(for: categoryRequest)
         let isIndex = (loadedSite.raw["indexs"]?.int ?? 0) == 1
         if let error = browser?.error {
-            Text(error).foregroundStyle(.secondary)
-            Button(L10n.text("Retry")) { watchNow.loadCategory(categoryRequest, force: true) }
+            retryRow(error) { watchNow.loadCategory(categoryRequest, force: true) }
         } else if let browser, browser.loaded, browser.videos.isEmpty {
             EmptyResults(symbol: "film", title: L10n.text("No Videos"), message: L10n.text("Try selecting a category or searching."))
         } else if let browser, !browser.videos.isEmpty {

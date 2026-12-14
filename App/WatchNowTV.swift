@@ -3,15 +3,28 @@ import TVCore
 
 #if os(tvOS)
 /// How large Watch Now draws the covers in its rows. Medium follows the TV's shared poster width.
-enum WatchNowTVSize: String, CaseIterable, Identifiable {
+enum WatchNowTVSize: String {
     case small, medium, large
     static let key = "tv.watchNowPosterSize"
-    var id: String { rawValue }
     var title: String {
         switch self {
         case .small: L10n.text("Small")
         case .medium: L10n.text("Medium")
         case .large: L10n.text("Large")
+        }
+    }
+    var next: Self {
+        switch self {
+        case .small: .medium
+        case .medium: .large
+        case .large: .small
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .small: "square.grid.4x3.fill"
+        case .medium: "square.grid.3x3"
+        case .large: "square.grid.2x2"
         }
     }
     var posterWidth: CGFloat {
@@ -48,70 +61,118 @@ enum WatchNowTVSize: String, CaseIterable, Identifiable {
 }
 
 /// Watch Now on Apple TV.
-struct WatchNowTVPage: View {
+enum WatchNowTVControl: Hashable {
+    case source, assistant, history, posterSize, retry
+}
+
+struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
     @Environment(Store.self) private var store
     let config: Subscription
     let sections: Set<HomeSection>
-    @StoredSetting(WatchNowTVSize.key) private var posterSize = WatchNowTVSize.medium
+    @Binding var posterSize: WatchNowTVSize
+    let sourceAvailable: Bool
+    let controlFocus: FocusState<WatchNowTVControl?>.Binding
+    @ViewBuilder let sourceControl: () -> SourceControl
+    @ViewBuilder let recommendations: () -> Recommendations
 
     var body: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 30) {
-                    WatchNowTVSizeControl(size: $posterSize)
-                    rows
+        VStack(spacing: 0) {
+            WatchNowTVHeader(size: $posterSize, sourceAvailable: sourceAvailable, controlFocus: controlFocus,
+                             sourceControl: sourceControl)
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 30) { rows }
+                        .padding(.bottom, 60)
                 }
-                    // The first row starts below the sidebar's Watch Now pill.
-                    .padding(.top, 150)
-                    .padding(.bottom, 60)
+                .modifier(WatchNowRefresh(enabled: sections.contains(.recommendations)))
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+                #if DEBUG
+                // `-qaScroll recommendations` scrolls to the recommendations, for screenshots.
+                .task { if let target = QALaunch.scrollTarget { try? await Task.sleep(for: .seconds(8)); reader.scrollTo(target, anchor: .top) } }
+                #endif
             }
-            .modifier(WatchNowRefresh(enabled: sections.contains(.recommendations)))
-            .scrollIndicators(.hidden)
-            .scrollClipDisabled()
-            #if DEBUG
-            // `-qaScroll recommendations` scrolls to the recommendations, for screenshots.
-            .task { if let target = QALaunch.scrollTarget { try? await Task.sleep(for: .seconds(8)); reader.scrollTo(target, anchor: .top) } }
-            #endif
         }
         .screenBackdrop()
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .ignoresSafeArea()
+        .ignoresSafeArea(edges: TVBack.usesFloatingSidebar ? .all : [.horizontal, .bottom])
     }
 
     @ViewBuilder private var rows: some View {
         ForEach(store.watchNowRows(config, shown: sections)) { row in
             switch row {
             case .section:
-                RecommendationsView(config: config, showsRecommendations: true, posterMin: posterSize.recommendationMin)
+                recommendations()
                     .pageContainer().id("recommendations")
             case .source(let site):
                 WatchNowTVSourceRail(site: site, config: config, size: posterSize)
             }
         }
-        WatchNowEditButton().focusSection()
-            .pageContainer()
+        WatchNowEditButton().pageContainer()
     }
 }
 
-/// The three cover sizes, as the chips Discover uses for its filters: the choice applies as soon as it is made.
-private struct WatchNowTVSizeControl: View {
+struct WatchNowTVHeader<SourceControl: View>: View {
+    @Binding var size: WatchNowTVSize
+    var sourceAvailable = false
+    var controlFocus: FocusState<WatchNowTVControl?>.Binding? = nil
+    @ViewBuilder let sourceControl: () -> SourceControl
+    @StoredSetting(AgentSettings.enabledKey) private var assistantEnabled = false
+    @FocusState private var localFocus: WatchNowTVControl?
+
+    private var focus: FocusState<WatchNowTVControl?>.Binding { controlFocus ?? $localFocus }
+
+    var body: some View {
+        TVPageActionRow {
+            HStack(spacing: 16) {
+                if TVBack.usesFloatingSidebar { TVSidebarLabelSpace(section: .home) }
+                sourceControl()
+                Spacer(minLength: 0)
+            }
+            .focusSection()
+            HStack(spacing: 16) {
+                Spacer(minLength: 0)
+                AssistantTVButton()
+                    .focused(focus, equals: .assistant)
+                    .onMoveCommand { direction in
+                        if direction == .left, sourceAvailable { focus.wrappedValue = .source }
+                        if direction == .right { focus.wrappedValue = .history }
+                    }
+                WatchNowHistoryButton().glassPill()
+                    .focused(focus, equals: .history)
+                    .onMoveCommand { direction in
+                        if direction == .left, assistantEnabled || sourceAvailable {
+                            focus.wrappedValue = assistantEnabled ? .assistant : .source
+                        }
+                        if direction == .right { focus.wrappedValue = .posterSize }
+                    }
+                WatchNowTVSizeButton(size: $size)
+                    .focused(focus, equals: .posterSize)
+                    .onMoveCommand { direction in
+                        if direction == .left { focus.wrappedValue = .history }
+                    }
+            }
+            .focusSection()
+        }
+        .padding(.horizontal, DiscoverLayout.gutter)
+        .padding(.top, TVBack.usesFloatingSidebar ? Layout.topControlInset : 0)
+        .padding(.bottom, 8)
+    }
+}
+
+struct WatchNowTVSizeButton: View {
     @Binding var size: WatchNowTVSize
 
     var body: some View {
-        HStack(spacing: 14) {
-            Text(L10n.text("Poster Size"))
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
-            ForEach(WatchNowTVSize.allCases) { option in
-                Button { size = option } label: { Text(option.title) }
-                    .glassPill(selected: size == option)
-                    .accessibilityAddTraits(size == option ? .isSelected : [])
-                    .accessibilityIdentifier("home.posterSize.\(option.rawValue)")
-            }
+        Button { size = size.next } label: {
+            Image(systemName: size.symbol)
+                .frame(width: 34)
         }
-        .padding(.horizontal, DiscoverLayout.gutter)
-        .focusSection()
+        .glassPill()
+        .accessibilityLabel(L10n.text("Poster Size"))
+        .accessibilityValue(size.title)
+        .accessibilityIdentifier("home.posterSize")
     }
 }
 

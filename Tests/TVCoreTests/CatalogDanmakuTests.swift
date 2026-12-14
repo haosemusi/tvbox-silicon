@@ -39,6 +39,39 @@ import Testing
     #expect(CatalogDanmakuMatcher.episode(name: "1", in: [episodes[0], CatalogDanmakuEpisode(id: "3", title: "第1话 其他版本")]) == nil)
 }
 
+@Test func catalogDanmakuBuildsExactFileNamesForSeasonsAndMoviesButNotExtras() {
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "庆余年 第二季", year: "2024", episode: "第5集")
+        == "庆余年 第二季 (2024) S02E05")
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "进击的巨人", episode: "S02E01") == "进击的巨人 S02E01")
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "测试剧 第二季", episode: "第二季 第5集")
+        == "测试剧 第二季 S02E05")
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "沙丘", year: "2021", episode: "正片") == "沙丘 (2021)")
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "测试剧", episode: "第1集 预告") == nil)
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "测试剧", episode: "第1集(上)") == nil)
+    #expect(CatalogDanmakuMatcher.matchFileName(title: "测试剧", episode: "花絮") == nil)
+}
+
+@Test func catalogDanmakuFileMatchPostsTheNameAndReadsItsTimingShift() async throws {
+    let client = try CatalogDanmakuClient(address: "https://example.com/token", transport: .init { request in
+        #expect(request.url?.path == "/token/api/v2/match")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+        #expect(body?["fileName"] as? String == "庆余年 第二季 (2024) S02E05")
+        #expect(body?["matchMode"] as? String == "fileNameOnly")
+        return Data(#"""
+        {"errorCode":0,"success":true,"isMatched":true,"matches":[
+          {"episodeId":1038783,"animeId":2125916,"animeTitle":"庆余年第二季(2024)【电视剧】from tencent",
+           "episodeTitle":"【qq】 庆余年第二季 第5集","typeDescription":"电视剧","shift":2.5}
+        ]}
+        """#.utf8)
+    })
+    let match = try #require(try await client.match(fileName: "庆余年 第二季 (2024) S02E05"))
+    #expect(match.animeID == "2125916" && match.episodeID == "1038783")
+    #expect(match.animeTitle.contains("庆余年第二季") && match.episodeTitle.contains("第5集"))
+    #expect(match.shift == 2.5)
+}
+
 @Test func catalogDanmakuRejectsMalformedRowsAndDoesNotConfuseColorWithFontSize() throws {
     let data = Data(#"""
     {"comments":[

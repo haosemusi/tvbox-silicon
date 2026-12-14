@@ -179,6 +179,18 @@ public struct CatalogDanmakuEpisode: Identifiable, Sendable, Hashable {
     }
 }
 
+/// Dandanplay's exact file-to-episode association. Unlike a title search, it also carries the timing correction
+/// (`shift`) clients apply to every comment for the file being played.
+public struct CatalogDanmakuExactMatch: Sendable, Hashable {
+    public let animeID: String
+    public let episodeID: String
+    public let animeTitle: String
+    public let episodeTitle: String
+    public let type: String
+    /// Positive values delay comments; negative values show them earlier.
+    public let shift: Double
+}
+
 /// Prefer no track to a track from the wrong season or episode.
 public enum CatalogDanmakuMatcher {
     /// A movie's single episode carries one of these names (`episode(name:seriesTitle:in:)`, `DanmakuMapping.track`);
@@ -290,9 +302,12 @@ public enum CatalogDanmakuMatcher {
         if let expression = try? NSRegularExpression(pattern: #"^\s*[【\[]([^】\]]+)[】\]]"#),
            let match = expression.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
            let range = Range(match.range(at: 1), in: title) {
-            let tag = String(title[range]).replacingOccurrences(of: #"[0-9]+$"#, with: "", options: .regularExpression)
-            let provider = DanmakuProvider(source: tag)
-            if provider != .automatic { return provider.rawValue }
+            // Aggregators such as danmu_api combine several platforms in one tag: "【bilibili1&dandan】".
+            for tag in title[range].split(whereSeparator: { "&+/、,，".contains($0) }) {
+                let tag = String(tag).replacingOccurrences(of: #"[0-9]+$"#, with: "", options: .regularExpression)
+                let provider = DanmakuProvider(source: tag)
+                if provider != .automatic { return provider.rawValue }
+            }
         }
         let host = url?.host()?.lowercased() ?? ""
         for (domain, provider) in [("iqiyi.com", DanmakuProvider.iqiyi), ("qq.com", .tencent), ("bilibili.com", .bilibili),
@@ -300,6 +315,48 @@ public enum CatalogDanmakuMatcher {
             if host == domain || host.hasSuffix("." + domain) { return provider.rawValue }
         }
         return ""
+    }
+
+    /// The season a source title names, for services that match a file name rather than a title alone.
+    public static func seasonNumber(_ title: String) -> Int? {
+        let value = title.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? title
+        let patterns = [
+            #"第\s*([0-9]{1,2})\s*季"#,
+            #"第\s*([零〇一二两三四五六七八九十百]+)\s*季"#,
+            #"(?i)(?<![a-z0-9])s(?:eason)?\s*([0-9]{1,2})(?![0-9])"#,
+            #"(?i)([0-9]{1,2})(?:st|nd|rd|th)\s*season"#,
+        ]
+        for (index, pattern) in patterns.enumerated() {
+            guard let expression = try? NSRegularExpression(pattern: pattern),
+                  let match = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
+                  let range = Range(match.range(at: 1), in: value) else { continue }
+            let number = index == 1 ? chineseNumber(String(value[range])) : Int(value[range])
+            if let number, (0...99).contains(number) { return number }
+        }
+        return nil
+    }
+
+    /// A `S02E01` file name for services that match the playing file. A title search alone can select another season;
+    /// the service's file match also returns the timing correction needed by the episode.
+    public static func matchFileName(title: String, year: String? = nil, episode: String? = nil) -> String? {
+        let metadata = titleMetadata(title)
+        var base = metadata.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !base.isEmpty else { return nil }
+        let knownYear = metadata.year ?? year.flatMap(parseYear)
+        if let knownYear, !base.contains(knownYear) { base += " (\(knownYear))" }
+        guard let episode, !episode.isEmpty else { return base }
+        guard !isExtra(episode), episodeQualifier(episode).isEmpty else { return nil }
+        if movieTitles.contains(normalized(episode)) { return base }
+        if let expression = try? NSRegularExpression(pattern: #"(?i)(?<![a-z0-9])s([0-9]{1,2})[\s._-]*e([0-9]{1,4})(?![0-9])"#),
+           let match = expression.firstMatch(in: episode, range: NSRange(episode.startIndex..., in: episode)),
+           let seasonRange = Range(match.range(at: 1), in: episode),
+           let episodeRange = Range(match.range(at: 2), in: episode),
+           let season = Int(episode[seasonRange]), let number = Int(episode[episodeRange]), season <= 99, number <= 9999 {
+            return base + " " + String(format: "S%02dE%02d", season, number)
+        }
+        guard let number = explicitEpisodeNumber(episode), number <= 9999 else { return nil }
+        let season = seasonNumber(episode) ?? seasonNumber(base) ?? 1
+        return base + " " + String(format: "S%02dE%02d", season, number)
     }
 
     static func parseYear(_ value: String) -> String? {
@@ -373,9 +430,13 @@ public enum CatalogDanmakuMatcher {
         let expression = try! NSRegularExpression(pattern: #"^第([零〇一二两三四五六七八九十百]+)[集话話回]"#)
         guard let match = expression.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)),
               let range = Range(match.range(at: 1), in: value) else { return nil }
+        return chineseNumber(String(value[range]))
+    }
+
+    private static func chineseNumber(_ value: String) -> Int? {
         let digits: [Character: Int] = ["零":0,"〇":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9]
         var total = 0, digit = 0
-        for char in value[range] {
+        for char in value {
             if let number = digits[char] { digit = number }
             else { total += max(1, digit) * (char == "百" ? 100 : 10); digit = 0 }
         }
@@ -435,6 +496,11 @@ public struct CatalogDanmakuClient: Sendable {
         server = base.absoluteString == Self.legacyDefaultServer ? URL(string: Self.defaultServer)! : base
     }
 
+    /// The public relay predates `/match`; only ask it from a server that implements the endpoint.
+    public var supportsExactMatch: Bool {
+        !DandanplayCredentials.isOfficial(server) || credentials != nil
+    }
+
     public func search(_ keyword: String, source: DanmakuProvider = .automatic) async throws -> [CatalogDanmakuAnime] {
         let data = try await request("search/anime", query: [.init(name: "keyword", value: keyword)], timeout: 45)
         let root = try object(data)
@@ -470,6 +536,26 @@ public struct CatalogDanmakuClient: Sendable {
             .init(name: "withRelated", value: "true"), .init(name: "chConvert", value: "0"), .init(name: "format", value: "json")]))
     }
 
+    /// Match by file name, which lets compatible servers resolve the exact season and episode and return the
+    /// correction that aligns a particular release with the comment timeline.
+    public func match(fileName: String) async throws -> CatalogDanmakuExactMatch? {
+        let fileName = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !fileName.isEmpty else { return nil }
+        let payload: [String: Any] = ["fileName": fileName, "fileSize": 0, "videoDuration": 0, "matchMode": "fileNameOnly"]
+        let data = try await request("match", body: try JSONSerialization.data(withJSONObject: payload), timeout: 45)
+        let root = try object(data)
+        // The service ranks matches, so its first row is the episode it considers this file.
+        guard root["isMatched"] as? Bool == true,
+              let match = (root["matches"] as? [[String: Any]])?.first,
+              let animeID = Self.identifier(match["animeId"]),
+              let episodeID = Self.identifier(match["episodeId"]) else { return nil }
+        let rawShift = (match["shift"] as? NSNumber)?.doubleValue ?? Double(Self.text(match["shift"]) ?? "") ?? 0
+        let shift = rawShift.isFinite ? min(3_600, max(-3_600, rawShift)) : 0
+        return CatalogDanmakuExactMatch(animeID: animeID, episodeID: episodeID,
+            animeTitle: match["animeTitle"] as? String ?? "", episodeTitle: match["episodeTitle"] as? String ?? "",
+            type: match["typeDescription"] as? String ?? "", shift: abs(shift) < 0.05 ? 0 : shift)
+    }
+
     /// Comments for an official episode page, from a server that reads pages itself (danmu_api's `comment?url=`, #1408).
     /// Plain Dandanplay-compatible servers answer 404.
     public func comments(page: URL) async throws -> [CatalogDanmakuComment] {
@@ -491,7 +577,8 @@ public struct CatalogDanmakuClient: Sendable {
         return text
     }
 
-    private func request(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 25) async throws -> Data {
+    private func request(_ path: String, query: [URLQueryItem] = [], body: Data? = nil,
+                         timeout: TimeInterval = 25) async throws -> Data {
         var parts = URLComponents(url: server, resolvingAgainstBaseURL: false)!
         parts.percentEncodedPath += "/api/v2/" + path
         parts.queryItems = query.isEmpty ? nil : query
@@ -510,6 +597,11 @@ public struct CatalogDanmakuClient: Sendable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("Yingxia (danmaku; https://www.getmegaportal.com)", forHTTPHeaderField: "User-Agent")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         if signs { credentials?.sign(&request) }
         if let transport {
             let data: Data

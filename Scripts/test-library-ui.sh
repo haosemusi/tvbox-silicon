@@ -46,9 +46,13 @@ targets:
       - path: ../../App
       - path: ../../Config/iOS/Assets.xcassets
       - path: ../../Runtime/AppleRuntime/Native/ApplePython.c
+      - path: ../../Widgets/Shared
+      - path: ../../Widgets/Resources
       - path: RuntimeUnavailable.c
     dependencies:
       - package: TVCore
+      - package: TVCore
+        product: WidgetData
     settings:
       SWIFT_VERSION: '6.0'
       # Match the production app's SwiftUI actor-check setting (project.yml).

@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import TVCore
 
-private func customContext(_ episode: String = "第1集", year: String? = "2023") -> PlaybackHistoryContext {
+private func customContext(_ episode: String = "第1集", year: String? = "2023", video: String = "测试剧") -> PlaybackHistoryContext {
     var context = PlaybackHistoryContext(origin: URL(string: "https://example.com/subscription?token=private")!,
-        sourceKey: "source", sourceName: "Source", videoID: "series", videoName: "测试剧",
+        sourceKey: "source", sourceName: "Source", videoID: "series", videoName: video,
         episodeID: "https://example.com/video.m3u8?secret=playback", episodeName: episode, episodeFlag: "line")
     context.year = year
     context.officialPage = URL(string: "https://example.com/private-page")
@@ -27,7 +27,6 @@ private actor CustomDanmakuTransport {
         requests.append(request)
         let url = request.url!, path = url.path
         #expect(url.host == "example.com")
-        #expect(request.httpBody == nil)
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(request.value(forHTTPHeaderField: "Referer") == nil)
         #expect(request.value(forHTTPHeaderField: "X-AppId") == nil)
@@ -35,6 +34,15 @@ private actor CustomDanmakuTransport {
         #expect(!url.absoluteString.contains("subscription"))
         #expect(!url.absoluteString.contains("m3u8"))
         if fail { throw TVError.http(503) }
+        if path.hasSuffix("match") {
+            #expect(request.httpMethod == "POST")
+            #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            #expect(body?["matchMode"] as? String == "fileNameOnly")
+            #expect((body?["fileName"] as? String)?.contains("测试剧") == true)
+            return Data(#"{"errorCode":0,"success":true,"isMatched":false,"matches":[]}"#.utf8)
+        }
+        #expect(request.httpBody == nil)
         if path.hasSuffix("search/anime") {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             #expect(query == [URLQueryItem(name: "keyword", value: "测试剧")])
@@ -65,6 +73,35 @@ private actor CustomDanmakuTransport {
     func total() -> Int { requests.count }
 }
 
+/// Answers `/match` exactly as danmu_api does and never provides a title-search fallback.
+private actor ExactMatchTransport {
+    var requests: [URLRequest] = []
+    func send(_ request: URLRequest) throws -> Data {
+        requests.append(request)
+        let url = request.url!, path = url.path
+        #expect(url.host == "example.com")
+        if path.hasSuffix("match") {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            let fileName = body?["fileName"] as? String ?? ""
+            #expect(fileName.contains("测试剧 第二季 (2023) S02E"))
+            let number = fileName.hasSuffix("E06") ? 6 : 5
+            let root: [String: Any] = ["errorCode": 0, "success": true, "isMatched": true, "matches": [[
+                "episodeId": 10_000 + number, "animeId": "2125916",
+                "animeTitle": "测试剧 第二季(2023)【电视剧】from tencent",
+                "episodeTitle": "【qq】 测试剧 第二季 第\(number)集",
+                "typeDescription": "电视剧", "shift": number == 5 ? 2.5 : -1.5
+            ]]]
+            return try JSONSerialization.data(withJSONObject: root)
+        }
+        if path.hasSuffix("/comment/10005") || path.hasSuffix("/comment/10006") {
+            return Data(#"{"comments":[{"p":"10,1,16777215,user","m":"精确匹配弹幕"}]}"#.utf8)
+        }
+        Issue.record("Unexpected danmaku request: \(path)")
+        throw TVError.http(404)
+    }
+    func paths() -> [String] { requests.compactMap { $0.url?.path } }
+}
+
 @Test func customDanmakuClientRetainsNativeIdentifiersMetadataPrefixAndJSONFormat() async throws {
     let transport = CustomDanmakuTransport()
     let client = try CatalogDanmakuClient(address: "https://EXAMPLE.com:443/token%2Fpart%2Bsecret/api/v2/", transport: .init { try await transport.send($0) })
@@ -86,6 +123,32 @@ private actor CustomDanmakuTransport {
     #expect(comments.first?.color == 16718180)
     let paths = await transport.paths()
     #expect(paths.allSatisfy { $0.hasPrefix("/token/part+secret/api/v2/") })
+}
+
+@Test func customDanmakuUsesTheExactFileMatchShiftForEachEpisodeWithoutATitleSearch() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let transport = ExactMatchTransport()
+    let cache = MediaCache(root: root)
+    let resolver = DanmakuResolver(cache: cache, http: .init { try await transport.send($0) },
+        dandanServer: "https://example.com/exact", preferredSource: .tencent)
+    let context = customContext("第5集", video: "测试剧 第二季")
+
+    let first = try await resolver.resolve(context)
+    #expect(first.state == "loaded" && first.source == DanmakuProvider.tencent.title)
+    #expect(first.comments.first?.time == 10 && first.shift == 2.5)
+    #expect(first.track.contains("第二季") && first.track.contains("第5集"))
+    #expect(await transport.paths().allSatisfy { $0.hasSuffix("match") || $0.contains("/comment/") })
+
+    let cached = try await resolver.resolve(context)
+    #expect(cached.cached && cached.shift == 2.5)
+    #expect(await transport.requests.count == 2)
+
+    let next = try await resolver.resolve(customContext("第6集", video: "测试剧 第二季"))
+    #expect(next.state == "loaded" && next.shift == -1.5)
+    #expect(next.comments.first?.time == 10)
+    #expect(await transport.paths().filter { $0.hasSuffix("match") }.count == 2)
+    #expect(await !transport.paths().contains { $0.hasSuffix("search/anime") })
 }
 
 @Test func customDanmakuNativeIDFallbackIsPathSafeAndNeverRequestsReturnedPageURLs() async throws {
@@ -179,11 +242,11 @@ private actor CustomDanmakuTransport {
         #expect(result.source == provider.title)
         #expect(result.comments.count == 1)
         #expect(await transport.count("bangumi/\(provider == .tencent ? 101 : 102)") == 1)
-        #expect(await transport.total() == 3)
+        #expect(await transport.total() == 4)
         let next = try await resolver.resolve(customContext("第2集"))
         #expect(next.state == "loaded")
         #expect(await transport.count("search/anime") == 1)
-        #expect(await transport.total() == 4)
+        #expect(await transport.total() == 6)
         #expect(try await resolver.resolve(customContext("第39集")).state == "unmatched")
     }
 }
@@ -196,6 +259,9 @@ private actor CustomDanmakuTransport {
     #expect(try await resolver.resolve(customContext()).source == DanmakuProvider.iqiyi.title)
     let aggregatorHTTP = DanmakuHTTP { request in
         #expect(request.url?.host() == "example.com")
+        if request.url!.path.hasSuffix("match") {
+            return Data(#"{"errorCode":0,"success":true,"isMatched":false,"matches":[]}"#.utf8)
+        }
         if request.url!.path.hasSuffix("search/anime") {
             return Data(#"{"animes":[{"animeId":1,"animeTitle":"测试剧(2023)【电视剧】from 360","source":"360"}]}"#.utf8)
         }

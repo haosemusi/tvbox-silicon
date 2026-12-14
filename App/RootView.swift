@@ -46,7 +46,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
 #if os(tvOS)
 enum TVBack {
-    /// Settings › Back Stays in the App: Back on the sidebar never leaves the app.
+    /// Settings › Back Stays in the App: used with the classic tab bar.
     static let staysInAppKey = "tv.backStaysInApp"
     /// Settings › Press Back Twice to Stop: in the player, the first Back only says a second one stops (#1907, #2456).
     static let twiceToStopKey = "tv.backTwiceToStop"
@@ -351,30 +351,35 @@ struct RootView: View {
             #endif
     }
 
-    /// On Apple TV, Back on the sidebar leaves the app, which is easy to do by mistake (#499). From any other section it
-    /// goes to Watch Now first, and only Back on Watch Now's sidebar leaves. With Back Stays in the App on, Back on the
-    /// sidebar goes to the launch page and never leaves; the TV button still does.
-    /// `onExitCommand` on the tab view hears Back only while the sidebar has focus: pages, pushed pages, sheets and the
-    /// player handle their own, and Back from a page still moves to the sidebar (#404). An empty handler would keep the
-    /// press too, so on Watch Now there is none (`nil`) and Back leaves as usual. The modifier stays in place rather than
-    /// in an `if`: swapping views would rebuild the tab view and every section's state with it when moving to or from
-    /// Watch Now. The tab bar with More on tvOS 17 and 18 is left as it was.
+    /// The tab view receives Back when its sidebar has focus. Pages and presentations handle their own Back presses.
     @ViewBuilder private var rootTabs: some View {
         #if os(tvOS)
-        tabView.onExitCommand(perform: sidebarBack)
+        tabView
+            .overlay(alignment: .topLeading) {
+                if TVBack.usesFloatingSidebar, sectionPaths.path(for: store.section).pageHasFocus {
+                    TVCompactSidebarLabel(section: store.section)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onExitCommand(perform: sidebarBack)
         #else
         tabView
         #endif
     }
     #if os(tvOS)
     @StoredSetting(TVBack.staysInAppKey) private var backStaysInApp = false
-    /// What Back on the sidebar does; nil lets it leave the app. Over a page pushed on the section's stack, Back first
-    /// returns to the page under it: going to Watch Now instead left no way back to the section's own first page, since
-    /// choosing the section again shows the pushed page again (Discover's title page, 1.8.47). The stack is read when
-    /// Back comes, not here, so a push or pop doesn't redraw the root.
+
     private var sidebarBack: (() -> Void)? {
-        guard tvMore.isEmpty else { return nil }
         let paths = sectionPaths
+        // The system collapses the floating sidebar when focus moves back into the selected tab's content.
+        if TVBack.usesFloatingSidebar {
+            return { paths.path(for: store.section).sidebarDismissal += 1 }
+        }
+
+        // Keep the classic tab bar's Back behavior, with system handling when More is present.
+        guard tvMore.isEmpty else { return nil }
         if backStaysInApp {
             let launch = store.openingSection
             return {
@@ -985,18 +990,138 @@ private struct RouteStack<Root: View>: View {
         self.root = root()
     }
     var body: some View {
-        NavigationStack(path: $stack.path) { root.blendingTabBar().routeDestinations() }
+        NavigationStack(path: $stack.path) { stackRoot }
             .environment(\.openRoute, stack.opener)
             .onChange(of: reset) { stack.path = NavigationPath() }
             .agentPages(accepts: { [section] in $0 == section }) { stack.path.append($0) }
             // A search for a video shows its results, not a page left pushed on Search's stack (`Store.videoSearches`).
             .onChange(of: store.videoSearches) { if section == .search { stack.path = NavigationPath() } }
     }
+
+    @ViewBuilder private var stackRoot: some View {
+        #if os(tvOS)
+        if TVBack.usesFloatingSidebar {
+            root.blendingTabBar().modifier(TVSidebarPageFocus(stack: stack, isRoot: true))
+                .navigationDestination(for: Route.self) { route in
+                    route.build().environment(\.openRoute, stack.opener)
+                        .modifier(TVSidebarPageFocus(stack: stack, isRoot: false))
+                }
+        } else {
+            root.blendingTabBar().routeDestinations()
+        }
+        #else
+        root.blendingTabBar().routeDestinations()
+        #endif
+    }
 }
+
+#if os(tvOS)
+/// Redraw only the collapsed label. The TabView still owns the button, focus and expanded sidebar.
+private struct TVCompactSidebarLabel: View {
+    let section: AppSection
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var title: String { section.title }
+    private var usesVerticalCharacters: Bool {
+        title.unicodeScalars.contains {
+            let value = $0.value
+            return (0x3000...0x9FFF).contains(value) || (0xAC00...0xD7AF).contains(value)
+        }
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // The overlay shares the screen's backdrop and fades at the edge of the native pill.
+            TVSidebarLabelSpace(section: section)
+                .padding(.leading, DiscoverLayout.gutter)
+                .padding(.trailing, 16)
+                .frame(height: Layout.topControlHeight + 20)
+                .background {
+                    Backdrop()
+                        .environment(\.colorScheme, section == .home || section == .discover ? .dark : colorScheme)
+                        .clipped()
+                        .mask {
+                            LinearGradient(stops: [.init(color: .black, location: 0.92), .init(color: .clear, location: 1)],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .mask {
+                                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.13),
+                                                           .init(color: .black, location: 0.87), .init(color: .clear, location: 1)],
+                                                   startPoint: .top, endPoint: .bottom)
+                                }
+                        }
+                }
+            VStack(spacing: 5) {
+                Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
+                if usesVerticalCharacters {
+                    Text(title.map(String.init).joined(separator: "\n"))
+                        .font(.system(size: 21, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(-5)
+                } else {
+                    Text(title.replacingOccurrences(of: " ", with: "\n"))
+                        .font(.system(size: 19, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.leading, 27)
+            .padding(.top, 9)
+        }
+        .padding(.top, Layout.topControlInset - 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// Request focus from the visible page's own focus section, including pages pushed onto the tab's stack.
+private struct TVSidebarPageFocus: ViewModifier {
+    let stack: RoutePath
+    let isRoot: Bool
+    @FocusState private var focused: Bool
+    @FocusState private var proxyFocused: Bool
+    @State private var pageDepth: Int?
+    @State private var showsFocusProxy = false
+
+    func body(content: Content) -> some View {
+        content.focusSection().focused($focused)
+            .overlay(alignment: .trailing) {
+                if showsFocusProxy {
+                    // A pushed page needs an unobscured focus target while the sidebar is open.
+                    Color.clear.frame(width: 40, height: 40)
+                        .focusable().focused($proxyFocused)
+                        .accessibilityHidden(true)
+                        .task { proxyFocused = true }
+                }
+            }
+            .onAppear {
+                pageDepth = isRoot ? 0 : stack.path.count
+                if pageDepth == stack.path.count { stack.pageHasFocus = focused }
+            }
+            .onChange(of: focused) { _, hasFocus in
+                if pageDepth == stack.path.count { stack.pageHasFocus = hasFocus }
+            }
+            .onChange(of: stack.sidebarDismissal) {
+                // A page underneath the visible destination can still be mounted.
+                guard pageDepth == stack.path.count else { return }
+                if isRoot { focused = true } else { showsFocusProxy = true }
+            }
+            .onChange(of: proxyFocused) {
+                guard proxyFocused else { return }
+                // Once the sidebar starts closing, return focus to the destination's controls.
+                showsFocusProxy = false
+                focused = true
+            }
+    }
+}
+#endif
 
 /// A stack's path, and the one `openRoute` that pushes onto it for the stack's whole life.
 @MainActor @Observable fileprivate final class RoutePath {
     var path = NavigationPath()
+    #if os(tvOS)
+    var sidebarDismissal = 0
+    var pageHasFocus = false
+    #endif
     @ObservationIgnored private(set) lazy var opener = RouteOpener { [weak self] in self?.path.append($0) }
 }
 

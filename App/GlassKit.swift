@@ -774,7 +774,7 @@ enum Layout {
     #if os(tvOS)
     static let gutter: CGFloat = 64, posterMin: CGFloat = 300, cardMin: CGFloat = 480, tileMin: CGFloat = 420
     static let heroTitle: CGFloat = 68, detailPoster: CGFloat = 300, episodeMin: CGFloat = 200
-    static let topControlHeight: CGFloat = 58
+    static let topControlInset: CGFloat = 50, topControlHeight: CGFloat = 58
     #elseif os(macOS)
     static let gutter: CGFloat = 24, posterMin: CGFloat = 210, cardMin: CGFloat = 280, tileMin: CGFloat = 280
     static let heroTitle: CGFloat = 48, detailPoster: CGFloat = 210, episodeMin: CGFloat = 120
@@ -916,7 +916,7 @@ extension View {
 
     @ViewBuilder func pageContainer() -> some View {
         #if os(tvOS)
-        padding(.horizontal, Layout.gutter).padding(.vertical, 28)
+        padding(.horizontal, Layout.gutter).padding(.top, 16).padding(.bottom, 28)
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
         #else
         padding(Layout.gutter).frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
@@ -1022,6 +1022,18 @@ struct TVPageActionRow<Content: View>: View {
     }
 }
 
+/// Reserve the width of the system's collapsed tab label at the start of a top row.
+struct TVSidebarLabelSpace: View {
+    let section: AppSection
+
+    var body: some View {
+        Text(section.title)
+            .font(.system(size: 31, weight: .medium))
+            .lineLimit(1).fixedSize()
+            .padding(.leading, 83)
+            .hidden().accessibilityHidden(true)
+    }
+}
 #endif
 
 private struct InCardButtonKey: EnvironmentKey { static let defaultValue = false }

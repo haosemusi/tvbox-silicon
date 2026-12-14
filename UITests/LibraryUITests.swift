@@ -88,6 +88,29 @@ final class LibraryUITests: XCTestCase {
         wait(position, "value.doubleValue >= %@.doubleValue", "1")
         XCTAssertFalse(preparing.exists)
     }
+
+    @MainActor func testWatchPageFollowsAutomaticLineSwitch() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-line-fallback", extra: [
+            "-watchPage.autoPlay", "0", "-watchPage.startsFullScreen", "0", "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+
+        let primary = app.buttons["Primary Line"]
+        let backup = app.buttons["Backup Line"]
+        XCTAssertTrue(primary.waitForExistence(timeout: 10))
+        XCTAssertTrue(primary.isSelected)
+        app.buttons["watch.play"].tap()
+
+        wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "1")
+        XCTAssertTrue(backup.isSelected)
+        XCTAssertFalse(primary.isSelected)
+        XCTAssertTrue(app.buttons["Backup Two"].exists)
+        XCTAssertFalse(app.buttons["Primary Two"].exists)
+    }
     #endif
 
     @MainActor private func launch(_ section: String = "history", page: String? = "play-source:qa-standard", extra: [String] = []) -> XCUIApplication {

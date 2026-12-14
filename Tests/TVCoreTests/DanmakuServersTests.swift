@@ -29,6 +29,9 @@ private actor ServersTransport {
         #expect(!url.absoluteString.contains("m3u8") && !url.absoluteString.contains("subscription"))
         if refused.contains(host) { throw TVError.http(401) }
         if down.contains(host) { throw TVError.http(503) }
+        if path.hasSuffix("match") {
+            return Data(#"{"errorCode":0,"success":true,"isMatched":false,"matches":[]}"#.utf8)
+        }
         if path.hasSuffix("/api/v2/comment") {
             guard pages.contains(host) else { throw TVError.http(404) }
             return Data(#"{"errorCode":0,"success":true,"count":1,"comments":[{"cid":1,"p":"2.00,1,16777215,[qq]","m":"页面弹幕","t":2}]}"#.utf8)
@@ -202,7 +205,7 @@ private actor ServersTransport {
     let result = try await resolver.resolve(serversContext(page: "https://v.qq.com/x/cover/abc123/def456.html"))
     #expect(result.state == "loaded")
     #expect(result.comments.first?.text == "a.example")
-    #expect(await transport.log() == ["a.example/api/v2/comment", "a.example/api/v2/search/anime", "a.example/api/v2/bangumi/7", "a.example/api/v2/comment/75"])
+    #expect(await transport.log() == ["a.example/api/v2/comment", "a.example/api/v2/match", "a.example/api/v2/search/anime", "a.example/api/v2/bangumi/7", "a.example/api/v2/comment/75"])
 }
 
 @Test func danmakuServersAreAskedInOrderAndAHandPickGoesFirst() async throws {
@@ -215,7 +218,8 @@ private actor ServersTransport {
     let chain = DanmakuChain([a, b])
     let found = try await chain.resolve(serversContext())
     #expect(found.comments.first?.text == "b.example")
-    #expect(await transport.log() == ["a.example/api/v2/search/anime", "b.example/api/v2/search/anime", "b.example/api/v2/bangumi/7", "b.example/api/v2/comment/75"])
+    #expect(await transport.log() == ["a.example/api/v2/match", "a.example/api/v2/search/anime",
+        "b.example/api/v2/match", "b.example/api/v2/search/anime", "b.example/api/v2/bangumi/7", "b.example/api/v2/comment/75"])
     #expect(try await chain.resolve(serversContext("第9集")).state == "unmatched")
 
     // Picked by hand on the second server: its next episodes ask it first, and the first isn't asked.

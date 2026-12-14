@@ -561,14 +561,15 @@ struct ChannelListView: View {
     @State private var editingGuide = false
     private var waiting: Bool { channels.isEmpty && error == nil && (loading || !loaded) }
     private var groups: [String] { Array(Set(channels.map(\.group))).sorted() }
-    private var filtered: [Channel] {
-        channels.filter { (group == nil || $0.group == group) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
-    }
+    private var filtered: [Channel] { matchingChannels(channels, group: group, query: query) }
     /// Why the program guide shows nothing, once it's known (#3810).
     private var guideNote: String? { LiveGuide.unusableAddress(for: source, in: store) ?? guide?.problem }
     var body: some View {
         #if os(tvOS)
-        TVChannelGuide(source: source, channels: channels, query: $query, group: $group,
+        let visible = filtered
+        let channelsByID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        TVChannelGuide(source: source, channels: channels, filtered: visible, channelsByID: channelsByID,
+                       groups: groups, query: $query, group: $group,
                        loading: waiting, refreshing: loading, error: error, guideNote: guideNote,
                        reload: { Task { await load() } }, editGuide: { editingGuide = true })
             .environment(guide)
@@ -688,11 +689,18 @@ struct ChannelListView: View {
     }
 }
 
+private func matchingChannels(_ channels: [Channel], group: String?, query: String) -> [Channel] {
+    channels.filter { (group == nil || $0.group == group) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
+}
+
 #if os(tvOS)
 /// A living-room channel guide, with what's on now and next when the playlist has a program guide (#802).
 private struct TVChannelGuide: View {
     let source: LiveSource
     let channels: [Channel]
+    let filtered: [Channel]
+    let channelsByID: [String: Channel]
+    let groups: [String]
     @Binding var query: String
     @Binding var group: String?
     let loading: Bool
@@ -706,13 +714,10 @@ private struct TVChannelGuide: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedChannel: String?
     @FocusState private var searchFocused: Bool
-    @State private var lastFocusedChannel: String?
+    @State private var highlightedID: String?
+    @State private var previewID: String?
     @State private var showingSearch = false
-    private var groups: [String] { Array(Set(channels.map(\.group))).sorted() }
-    private var filtered: [Channel] {
-        channels.filter { (group == nil || $0.group == group) && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)) }
-    }
-    private var highlighted: Channel? { filtered.first { $0.id == (focusedChannel ?? lastFocusedChannel) } ?? filtered.first }
+    private var highlighted: Channel? { highlightedID.flatMap { channelsByID[$0] } ?? filtered.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
@@ -743,6 +748,7 @@ private struct TVChannelGuide: View {
                         Label(L10n.text("Live TV"), systemImage: "dot.radiowaves.left.and.right")
                             .font(.system(size: 21, weight: .semibold)).foregroundStyle(.secondary)
                         Text(channel.displayName).font(.system(size: 52, weight: .bold)).lineLimit(2)
+                            .accessibilityIdentifier("live.guide.highlight")
                         HStack(spacing: 18) {
                             Text(channel.displayGroup)
                             if store.isFavorite(channel) { Image(systemName: "heart.fill") }
@@ -754,10 +760,10 @@ private struct TVChannelGuide: View {
                     TVGuideLogo(channel: channel, size: 112)
                         .frame(width: 350, height: 198)
                         .background(TVStyle.surface, in: RoundedRectangle(cornerRadius: 10))
-                        // The channel's live picture once focus rests on it for a second (#3843), as in APTV.
+                        // Mount the AVPlayer and its layer once focus has settled.
                         .overlay {
-                            if focusedChannel != nil, LiveChannelPreview.previews(channel.url) {
-                                LiveChannelPreview(channel: channel, delay: .seconds(1)).id(channel.id)
+                            if previewID == channel.id {
+                                LiveChannelPreview(channel: channel).id(channel.id)
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -818,7 +824,18 @@ private struct TVChannelGuide: View {
         .padding(.horizontal, Layout.gutter).padding(.top, 24).padding(.bottom, 24)
         .screenBackdrop()
         .toolbar(.hidden, for: .navigationBar)
-        .onChange(of: focusedChannel) { _, channel in if let channel { lastFocusedChannel = channel } }
+        .task(id: focusedChannel) {
+            previewID = nil
+            guard let id = focusedChannel, let channel = channelsByID[id] else { return }
+            do {
+                // Avoid laying out the guide header or opening streams while the remote is passing through rows.
+                try await Task.sleep(for: .milliseconds(150))
+                highlightedID = id
+                guard LiveChannelPreview.previews(channel.url) else { return }
+                try await Task.sleep(for: .milliseconds(850))
+                previewID = id
+            } catch { }
+        }
         #if DEBUG
         // `-qaGuideFocus <index>` puts focus on that channel once the list shows, for the preview (#3843).
         .task(id: filtered.count) {
@@ -830,9 +847,10 @@ private struct TVChannelGuide: View {
         #endif
         .fullScreenCover(isPresented: $showingSearch) {
             NavigationStack {
+                let matches = matchingChannels(channels, group: group, query: query)
                 ScrollView {
                     LazyVStack(spacing: 12) {
-                        ForEach(filtered) { channel in
+                        ForEach(matches) { channel in
                             Button {
                                 showingSearch = false
                                 watch(channel)
@@ -845,7 +863,7 @@ private struct TVChannelGuide: View {
                                 }.padding(20)
                             }.buttonStyle(TVGuideRowStyle())
                         }
-                        if filtered.isEmpty { Text(L10n.text("No Matching Channels")) }
+                        if matches.isEmpty { Text(L10n.text("No Matching Channels")) }
                     }.padding(48)
                 }
                 .pageSearchable(text: $query, prompt: L10n.text("Search channels"))
@@ -857,7 +875,7 @@ private struct TVChannelGuide: View {
     private var groupPinScope: String { PinnedTabs.scope(kind: "live", owner: source.id) }
     @ViewBuilder private func category(_ title: String, value: String?) -> some View {
         let pinned = value.map { store.pinnedTabs.contains(scope: groupPinScope, id: $0) } ?? false
-        let button = Button { group = value; focusedChannel = nil; lastFocusedChannel = nil } label: {
+        let button = Button { selectGroup(value) } label: {
             HStack(spacing: 8) {
                 if pinned { Image(systemName: "pin.fill").font(.system(size: 16)) }
                 Text(title)
@@ -869,11 +887,18 @@ private struct TVChannelGuide: View {
         if let value {
             button.pinTabMenu(pinned: pinned) {
                 store.pinnedTabs.toggle(scope: groupPinScope, id: value)
-                if !pinned { group = value; focusedChannel = nil; lastFocusedChannel = nil }
+                if !pinned { selectGroup(value) }
             }
         } else {
             button
         }
+    }
+
+    private func selectGroup(_ value: String?) {
+        group = value
+        focusedChannel = nil
+        highlightedID = nil
+        previewID = nil
     }
 
     /// Plays a channel with the whole playlist to switch through in the player (#1010).
@@ -906,20 +931,29 @@ private struct TVChannelGuide: View {
 private struct TVGuideLogo: View {
     let channel: Channel
     let size: CGFloat
+    @State private var loaded: (url: URL, image: CGImage)?
+
+    private var image: CGImage? {
+        guard let url = channel.logo else { return nil }
+        if let loaded, loaded.url == url { return loaded.image }
+        return PosterPalette.cachedImage(url)
+    }
+
     var body: some View {
         ZStack {
             Text(String(channel.name.prefix(1))).font(.system(size: size * 0.55, weight: .bold))
                 .foregroundStyle(Color.white)
-            if let url = channel.logo {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFit().padding(5).background(TVStyle.raised)
-                    }
-                }
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit().padding(5).background(TVStyle.raised)
             }
         }.frame(width: size, height: size)
             .background(TVStyle.raised, in: RoundedRectangle(cornerRadius: 8))
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .task(id: channel.logo) {
+                guard let url = channel.logo, image == nil,
+                      let bitmap = await PosterPalette.image(url), !Task.isCancelled else { return }
+                loaded = (url, bitmap)
+            }
     }
 }
 

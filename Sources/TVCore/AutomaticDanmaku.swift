@@ -65,12 +65,15 @@ public struct AutomaticDanmakuResult: Codable, Sendable {
     public let comments: [CatalogDanmakuComment]
     public let track: String
     public let source: String
+    /// The service's timing correction for the file being played, separate from the viewer's manual offset.
+    public let shift: Double?
     public var cached = false
     public var state: String
     let manuallySelected: Bool?
-    public init(comments: [CatalogDanmakuComment], track: String, source: String, cached: Bool = false, state: String,
-                manuallySelected: Bool? = nil) {
+    public init(comments: [CatalogDanmakuComment], track: String, source: String, shift: Double? = nil,
+                cached: Bool = false, state: String, manuallySelected: Bool? = nil) {
         self.comments = comments; self.track = track; self.source = source; self.cached = cached; self.state = state
+        self.shift = shift
         self.manuallySelected = manuallySelected
     }
 }

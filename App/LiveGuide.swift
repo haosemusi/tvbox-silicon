@@ -357,8 +357,6 @@ struct LiveStatusBadge: View {
 /// repackage first).
 struct LiveChannelPreview: View {
     let channel: Channel
-    /// How long the channel has to stay chosen before its stream is opened: moving along a list opens nothing.
-    var delay: Duration = .zero
     @State private var playback = LiveChannelPreviewPlayback()
 
     /// Whether the channel's address can show a preview at all.
@@ -380,12 +378,7 @@ struct LiveChannelPreview: View {
             }
         }
         .accessibilityHidden(true)
-        .task(id: channel.url) {
-            playback.stop()
-            if delay > .zero { try? await Task.sleep(for: delay) }
-            guard !Task.isCancelled else { return }
-            await playback.play(channel)
-        }
+        .task(id: channel.url) { if !Task.isCancelled { await playback.play(channel) } }
         .onDisappear { playback.stop() }
     }
 }

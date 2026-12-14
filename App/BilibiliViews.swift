@@ -976,39 +976,6 @@ struct BilibiliVideoTile: View {
 
 // MARK: Any source
 
-/// The people a source credits, as TVBox shows them. A name the source links (`[a=cr:…]`) opens the source's
-/// listing of their works.
-struct SourceCreditsRow: View {
-    let credits: [VideoCredit]
-    let client: CatalogClient
-    var body: some View {
-        let groups: [(String, [VideoCredit])] = [(L10n.text("Cast"), credits.filter { $0.role == .actor }),
-                                                 (L10n.text("Director"), credits.filter { $0.role == .director })].filter { !$0.1.isEmpty }
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(groups, id: \.0) { title, people in
-                ChipRow {
-                    HStack(spacing: 8) {
-                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
-                        ForEach(people, id: \.self) { person in
-                            if let category = person.category {
-                                RouteLink {
-                                    SiteView(site: client.site, origin: client.origin, jarURL: client.jarURL,
-                                             folder: Video(id: category, name: person.name, category: "folder"))
-                                } label: { Label(ContentText.display(person.name), systemImage: "person.crop.circle").lineLimit(1) }
-                                .controlButton()
-                            } else {
-                                Text(ContentText.display(person.name)).font(.subheadline).lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .tvFocusSection()
-            }
-        }
-    }
-}
-
 // MARK: The source's home
 
 /// The Bilibili source's home as its own apps lay it out: rows of what the account follows, what is live, what it

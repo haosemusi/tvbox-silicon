@@ -11,6 +11,20 @@ search still asks it and says when the limit is reached. The old built-in public
 is migrated to the official service; other custom server URLs remain supported
 and never receive the app's authentication headers.
 
+## Exact episode matching and timing
+
+When the built-in service has credentials, and on danmu_api-compatible custom servers,
+the player asks `POST /api/v2/match` with the episode's title, year, season and number
+(for example `庆余年 第二季 (2024) S02E05`) before falling back to a title search.
+The service's first match is used only if its platform agrees with the viewer's preferred
+source. This avoids selecting another season or a remake, and its `shift` value is applied
+to every comment for that file (positive values show comments later, negative earlier).
+The viewer's manual offset stays separate. Results cached before this change are
+invalidated by the `danmaku-v3` cache key, so an old timeline is not reused.
+The public relay predates `/match`; it continues to use the title-search flow.
+Each newly cached episode uses one `/match` and one comment request; the saved mapping
+still avoids repeated title searches.
+
 ## Private build configuration
 
 On the release Mac, store a JSON object containing `appId` and `appSecret` in

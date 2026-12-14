@@ -30,7 +30,7 @@ public struct DanmakuResolver: Sendable {
     }
     /// MediaCache key for this server/platform and episode; pair it with `kind: .danmaku, scope: context.id`.
     public func cacheKey(_ context: PlaybackHistoryContext) -> String {
-        String(decoding: try! JSONEncoder().encode(["danmaku-v2", DanmakuService.cacheIdentity(server: dandanServer, preferredSource: preferredSource),
+        String(decoding: try! JSONEncoder().encode(["danmaku-v3", DanmakuService.cacheIdentity(server: dandanServer, preferredSource: preferredSource),
             CatalogDanmakuMatcher.normalized(context.videoName), context.year ?? "", Self.episodeKey(context)]), as: UTF8.self)
     }
     public func forget(_ context: PlaybackHistoryContext) { cache.remove(cacheKey(context), kind: .danmaku, scope: context.id) }
@@ -258,6 +258,23 @@ public struct DanmakuResolver: Sendable {
                     if Self.serverFailed(error) { throw error }
                 }
             }
+            // A danmu_api-compatible server matches the playing file exactly, including the season and episode,
+            // and returns the service's timing correction. It replaces the title search when it succeeds.
+            // A hand pick is authoritative. Otherwise also correct an automatic mapping saved before exact matching
+            // existed: its episode IDs are fine, but its timeline has no `shift`.
+            if !savedOnly, !hasPick(for: context) {
+                do {
+                    if let match = try await exactMatch(context, client: client, preference: preferredSource) {
+                        let source = Self.matchSource(match, fallback: L10n.text("Danmaku Service"))
+                        if let result = try await exactResult(match, client: client, source: source) {
+                            return keep(result, context: context, ticket: ticket)
+                        }
+                    }
+                } catch {
+                    // A server without `/match` answers 404: search by title as before.
+                    try Self.checkCandidateFailure(error)
+                }
+            }
             if mapping == nil {
                 if savedOnly { return AutomaticDanmakuResult(comments: [], track: "", source: "", state: "unmatched") }
                 let found = try await firstCustomMatch(context, client: client, preference: preferredSource) { candidate, track, id -> AutomaticDanmakuResult? in
@@ -313,6 +330,38 @@ public struct DanmakuResolver: Sendable {
             keep(mapping, in: &mappings, key: key, ticket: ticket)
             return customNegative(context, state: "unavailable", ticket: ticket)
         }
+    }
+
+    /// The service's exact file-to-episode match, when it implements `/match`. A platform preference still applies
+    /// to an aggregator's result; an untagged match is accepted because the service chose it from the file name.
+    private func exactMatch(_ context: PlaybackHistoryContext, client: CatalogDanmakuClient,
+                            preference: DanmakuProvider?) async throws -> CatalogDanmakuExactMatch? {
+        guard client.supportsExactMatch,
+              let fileName = CatalogDanmakuMatcher.matchFileName(title: context.videoName, year: context.year, episode: context.episodeName),
+              let match = try await client.match(fileName: fileName) else { return nil }
+        guard let preference, preference != .automatic else { return match }
+        let matched = Self.matchProvider(match)
+        return matched == .automatic || matched == preference ? match : nil
+    }
+
+    private func exactResult(_ match: CatalogDanmakuExactMatch, client: CatalogDanmakuClient,
+                             source: String) async throws -> AutomaticDanmakuResult? {
+        let comments = try await client.comments(CatalogDanmakuEpisode(id: match.episodeID, title: match.episodeTitle))
+        try Task.checkCancellation()
+        guard !comments.isEmpty else { return nil }
+        let title = match.animeTitle.isEmpty ? match.episodeTitle : match.animeTitle + " · " + match.episodeTitle
+        return AutomaticDanmakuResult(comments: comments, track: title, source: source, shift: match.shift, state: "loaded")
+    }
+
+    private static func matchSource(_ match: CatalogDanmakuExactMatch, fallback: String) -> String {
+        let platform = matchProvider(match)
+        return platform == .automatic ? fallback : platform.title
+    }
+
+    private static func matchProvider(_ match: CatalogDanmakuExactMatch) -> DanmakuProvider {
+        let fromEpisode = DanmakuProvider(source: CatalogDanmakuMatcher.episodeSource(title: match.episodeTitle, url: nil))
+        return fromEpisode != .automatic ? fromEpisode
+            : DanmakuProvider(source: CatalogDanmakuMatcher.titleMetadata(match.animeTitle).source ?? "")
     }
 
     /// The episode's official page from the source, when it is one of the platforms the viewer prefers.
@@ -573,6 +622,18 @@ public struct DanmakuResolver: Sendable {
         do {
             let client = try CatalogDanmakuClient(address: dandanServer, transport: http, credentials: dandanCredentials)
             var mapping = cached
+            // Prefer the endpoint that matches this file, not just its title. It also supplies the timing correction
+            // (`shift`) that title searches cannot; only the public relay, which predates `/match`, skips this.
+            if !hasPick(for: context) {
+                do {
+                    if let match = try await exactMatch(context, client: client, preference: nil),
+                       let result = try await exactResult(match, client: client, source: "Dandanplay") {
+                        return Outcome(result: result, responded: true)
+                    }
+                } catch {
+                    try Self.checkCandidateFailure(error)
+                }
+            }
             if mapping?.track(for: context) == nil {
                 guard let anime = CatalogDanmakuMatcher.anime(title: context.videoName, in: try await client.search(CatalogDanmakuMatcher.withoutReleaseNotes(context.videoName))) else {
                     return Outcome(responded: true, unlisted: true)

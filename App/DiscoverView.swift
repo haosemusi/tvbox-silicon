@@ -186,7 +186,7 @@ struct DiscoverView: View {
                     .padding(.bottom, 28)
                     #if os(tvOS)
                     // Without the hero the first shelf would sit under the search button.
-                    .padding(.top, heroShown ? 0 : 150)
+                    .padding(.top, heroShown ? 0 : Layout.topControlInset + Layout.topControlHeight + 12)
                     #endif
                     .modifier(DiscoverScrollReader(space: "discoverScroll"))
                 }
@@ -233,13 +233,13 @@ struct DiscoverView: View {
         #endif
         #if os(tvOS)
         .overlay(alignment: .topTrailing) {
-            HStack(spacing: 24) {
+            TVPageActionRow {
+                Spacer(minLength: 0)
                 // The assistant, once turned on in Settings (App/Agent).
                 AssistantTVButton()
                 Button { searchShown = true } label: {
-                    Image(systemName: "text.magnifyingglass").font(.system(size: 28))
-                        .frame(width: 76, height: 76).glassSurface(.regular, in: Circle())
-                }.tileButton()
+                    Image(systemName: "text.magnifyingglass").frame(width: 34)
+                }.glassPill()
                     .focused($tvFocus, equals: .search)
                     .onMoveCommand { direction in
                         if direction == .down, heroShown, !featured.isEmpty {
@@ -249,9 +249,8 @@ struct DiscoverView: View {
                     .accessibilityLabel(L10n.text("Search Catalog"))
                     .accessibilityIdentifier("discover.home.search")
             }
-                .padding(.trailing, 50)
-                .frame(maxWidth: .infinity, alignment: .trailing).focusSection()
-                .padding(.top, 50)
+            .padding(.horizontal, DiscoverLayout.gutter)
+            .padding(.top, Layout.topControlInset)
         }
         #else
         .toolbar {

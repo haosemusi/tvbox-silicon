@@ -8,6 +8,7 @@ struct HomeView: View {
     #endif
     #if os(tvOS)
     @FocusState private var primaryFocused: Bool
+    @StoredSetting(WatchNowTVSize.key) private var posterSize = WatchNowTVSize.medium
     #endif
     /// The first frame is only the section placeholders. The source row is built on the next turn, so the page can appear before that layout.
     private var settled: Bool { store.watchNow.settled }
@@ -15,7 +16,8 @@ struct HomeView: View {
     var body: some View {
         #if os(tvOS)
         if let config = store.subscription, settled {
-            WatchNowTVPage(config: config, sections: shownSections)
+            RecommendationsView(config: config, showsRecommendations: showsRecommendations,
+                                posterSize: $posterSize, tvSections: shownSections)
                 .historyDetailsDestination()
                 // The tab sidebar already names this page; a second heading just repeats it.
                 .toolbar(.hidden, for: .navigationBar)
@@ -89,6 +91,10 @@ struct HomeView: View {
         #if os(tvOS)
         // The tab sidebar already names this page; a second heading just repeats it.
         .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) {
+            WatchNowTVHeader(size: $posterSize) { EmptyView() }
+                .ignoresSafeArea(edges: TVBack.usesFloatingSidebar ? .top : [])
+        }
         #elseif os(macOS)
         // As Discover: no title and no toolbar band, so the toolbar's buttons float over the page.
         .navigationTitle("")
@@ -308,13 +314,24 @@ struct WatchNowRefresh: ViewModifier {
 
 struct ContinueWatchingGrid: View {
     let entries: [PlaybackHistoryEntry]
+    #if os(tvOS)
+    @StoredSetting(WatchNowTVSize.key) private var posterSize = WatchNowTVSize.medium
+    #endif
+
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: posterSize.recommendationMin), spacing: Layout.gridSpacing, alignment: .top)]
+        #else
+        Layout.posterColumns
+        #endif
+    }
 
     var body: some View {
         if entries.isEmpty {
             EmptyResults(symbol: AppSection.history.icon, title: L10n.text("No Playback History Yet"),
                          message: L10n.text("Videos you watch appear here, ready to pick up where you left off."))
         } else {
-            LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+            LazyVGrid(columns: columns, spacing: Layout.gridRowSpacing) {
                 ForEach(entries) { HistoryCard(entry: $0) }
             }
             .tvFocusSection()

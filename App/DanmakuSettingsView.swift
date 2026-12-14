@@ -313,6 +313,7 @@ private struct FormDanmakuSettingsPage: View {
 /// with a press, as rows in the TV's own Settings do.
 private struct TVDanmakuSettingsPage: View {
     private let settings = DanmakuSettings()
+    @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
     @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
@@ -333,6 +334,9 @@ private struct TVDanmakuSettingsPage: View {
             .frame(maxHeight: .infinity)
             ScrollView {
                 VStack(alignment: .leading, spacing: 48) {
+                    TVSettingsSection(footer: SettingsNote.danmaku) {
+                        TVSettingsToggle(title: L10n.text("Show Danmaku"), isOn: $showsDanmaku)
+                    }
                     TVSettingsSection(title: L10n.text("Display"), footer: DanmakuSettings.densityNote) {
                         TVSettingsAction(title: L10n.text("Danmaku Area"), value: settings.area.title) { settings.area = settings.area.next }
                         TVSettingsAction(title: L10n.text("Text Size"), value: DanmakuStyle.sizeTitle(settings.fontSize)) {

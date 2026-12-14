@@ -10,6 +10,7 @@ private actor FailoverTransport {
         let path = request.url!.path
         paths.append(path)
         if mode == "page-url-cancel", path.hasSuffix("/comment") { throw URLError(.cancelled) }
+        if path.hasSuffix("match") { return Data(#"{"isMatched":false,"matches":[]}"#.utf8) }
         if path.hasSuffix("search/anime") {
             if mode == "search-url-cancel" { throw URLError(.cancelled) }
             if mode == "cancel-empty-search" {
@@ -80,7 +81,7 @@ func automaticDanmakuContinuesAfterCandidateFailure(_ mode: String) async throws
     resolver.forget(failoverContext())
     #expect(try await resolver.resolve(failoverContext()).source == DanmakuProvider.tencent.title)
     let after = await transport.paths
-    #expect(after.count == before.count + 1 && after.last?.hasSuffix("comment/qq-1") == true)
+    #expect(after.count == before.count + 2 && after.last?.hasSuffix("comment/qq-1") == true)
 }
 
 @Test(arguments: ["list-auth", "feed-auth", "feed-limit", "all-fail", "ambiguous", "mixed", "all-empty", "aliases"])
@@ -94,7 +95,7 @@ func automaticDanmakuKeepsGlobalFailuresAndAmbiguityBounded(_ mode: String) asyn
     let paths = await transport.paths
     #expect(result.state == (["all-empty", "aliases"].contains(mode) ? "unmatched" : "unavailable"))
     if !["all-fail", "all-empty"].contains(mode) { #expect(!paths.contains { $0.hasSuffix("comment/qq-1") }) }
-    if mode == "aliases" { #expect(paths.count == 1) }
+    if mode == "aliases" { #expect(paths.count == 2) }
     if mode == "all-empty" { #expect(paths.filter { $0.contains("comment/") }.count == 2) }
     let count = paths.count
     _ = try await resolver.resolve(failoverContext())
@@ -116,7 +117,8 @@ func automaticDanmakuCancellationDoesNotFallThrough(_ mode: String) async throws
     let task = Task { [context] in try await resolver.resolve(context) }
     await #expect(throws: CancellationError.self) { _ = try await task.value }
     #expect(await !transport.paths.contains { $0.hasSuffix("comment/qq-1") })
-    if ["search-url-cancel", "page-url-cancel", "saved-url-cancel"].contains(mode) { #expect(await transport.paths.count == 1) }
+    if ["page-url-cancel", "saved-url-cancel"].contains(mode) { #expect(await transport.paths.count == 1) }
+    if mode == "search-url-cancel" { #expect(await transport.paths.count == 2) }
     #expect(resolver.cache.data(for: resolver.cacheKey(context), kind: .danmaku, scope: context.id) == nil)
 }
 
@@ -137,6 +139,7 @@ func automaticDanmakuCancellationDoesNotFallThrough(_ mode: String) async throws
         func send(_ request: URLRequest) throws -> Data {
             let url = try #require(request.url)
             let platforms = ["iqiyi", "tencent", "bilibili", "youku", "imgo", "migu", "dandan"]
+            if url.path.hasSuffix("match") { return Data(#"{"isMatched":false,"matches":[]}"#.utf8) }
             if url.path.hasSuffix("search/anime") {
                 let rows = ["desk", "box", "shelf"].map { ["animeId": $0, "animeTitle": "测试剧", "source": $0] }
                 return try JSONSerialization.data(withJSONObject: ["animes": rows])

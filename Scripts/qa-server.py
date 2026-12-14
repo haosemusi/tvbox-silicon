@@ -72,6 +72,17 @@ class Handler(BaseHTTPRequestHandler):
             if match[2].endswith('.ts'): time.sleep(1.8)
             return self.send(file.read_bytes(), mime='application/vnd.apple.mpegurl' if match[2].endswith('.m3u8') else 'video/mp2t')
         if path == '/empty-config.json': return self.send({'sites': [], 'lives': [{'name':'测试频道','url':base+'/live.m3u'}]})
+        if path == '/watch-now-failure.json':
+            return self.send({'sites': [{'key':'qa-watch-unavailable','name':'Unavailable Source','type':4,
+                                         'api':base+'/watch-now-failure/home'}]})
+        if path == '/watch-now-failure/home':
+            time.sleep(2)
+            return self.send('Service unavailable', 503, 'text/plain')
+        if path == '/watch-now-picker.json':
+            return self.send({'sites': [
+                {'key':f'qa-picker-{number}', 'name':f'Source {number:02d}', 'type':4, 'api':base+'/failure'}
+                for number in range(1, 40)
+            ]})
         if path == '/watch-now-cache.json':
             return self.send({'sites': [
                 {'key':f'qa-watch-{source}', 'name':f'Source {source}', 'type':1 if source == 'A' else 4,
@@ -115,7 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send('\n'.join(lines),mime='audio/x-mpegurl')
         if path == '/poster.png':
             return self.send((root/'Design/yingxia-icon.png').read_bytes(),mime='image/png')
-        if path in ['/clip.mp4','/slow.mp4','/portrait.mp4']:
+        # `/replay` is the same clip without a media extension, so an M3U catch-up line can use it as its live address.
+        if path in ['/clip.mp4','/slow.mp4','/portrait.mp4','/replay']:
             media = args.media.with_name('portrait.mp4') if path == '/portrait.mp4' else args.media
             if not media.exists(): return self.send('Generate clip with Scripts/test-player.sh first',404,'text/plain')
             size=media.stat().st_size
@@ -158,6 +170,7 @@ class Handler(BaseHTTPRequestHandler):
             categories=[{'type_id':'movies','type_name':'电影'},{'type_id':'series','type_name':'电视剧'},{'type_id':'empty','type_name':'空分类'}]
             # qa-stream-stall: episodes whose stream never answers, so the player opens with episode buttons and no picture.
             if 'play' in q:
+                if q['play'] == 'qa-line-unavailable': return self.send({'parse':0,'url':base+'/missing.mp4'})
                 if q['play'] == 'qa-autoplay':
                     time.sleep(6)
                     return self.send({'parse':0,'url':base+'/clip.mp4'})
@@ -172,9 +185,18 @@ class Handler(BaseHTTPRequestHandler):
             if q.get('ids', '').startswith('qa-cache-ui-'):
                 return self.send({'list':[{'vod_id':q['ids'],'vod_name':'Cached episode fixture',
                     'vod_play_from':'Main','vod_play_url':'Wide$episode-1#Portrait$qa-portrait#Third$episode-3#Fourth$episode-4'}]})
+            if q.get('ids') == 'qa-episode-grid':
+                names = ['A midnight broadcast follows the last train across the mountains to its final destination',
+                         'Part B', 'Part C', 'Part D', 'Part E', 'Part F']
+                return self.send({'list':[{'vod_id':q['ids'],'vod_name':'Episode grid fixture',
+                    'vod_play_from':'Main','vod_play_url':'#'.join(f'{name}$episode-{i}' for i, name in enumerate(names, 1))}]})
             if q.get('ids') == 'qa-autoplay':
                 return self.send({'list':[{'vod_id':'qa-autoplay','vod_name':'Autoplay fixture',
                     'vod_play_from':'Main','vod_play_url':'Movie$qa-autoplay'}]})
+            if q.get('ids') == 'qa-line-fallback':
+                return self.send({'list':[{'vod_id':'qa-line-fallback','vod_name':'Line fallback fixture',
+                    'vod_play_from':'Primary Line$$$Backup Line',
+                    'vod_play_url':'Part One$qa-line-unavailable#Primary Two$episode-2$$$Part One$episode-1#Backup Two$episode-2'}]})
             if q.get('ids')=='drive':
                 return self.send({'list':[{'vod_id':'drive','vod_name':'玩具总动员 5','vod_pic':base+'/poster.png','vod_remarks':'4K HDR',
                     'vod_content':'这是一段用于检查详情页布局的简介。 '*24,

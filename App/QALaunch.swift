@@ -1025,8 +1025,7 @@ private struct QADanmakuSettings: View {
     }
 }
 
-/// `-qaPage danmaku-panel`: the same view at the size of the TV player's Find Danmaku tab (full width, 480 pt high),
-/// where the focused row's plate was cut off at its sides (12-03).
+/// `-qaPage danmaku-panel`: a full-width, 480-point preview for checking the focused row's plate at the margins.
 private struct QADanmakuPanel: View {
     @State private var model = CatalogDanmakuModel()
     var body: some View {

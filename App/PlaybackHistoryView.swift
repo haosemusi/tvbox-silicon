@@ -67,7 +67,7 @@ struct PlaybackHistoryView: View {
                     StatusNotice(text: L10n.text("Unable to save playback history: %@", error))
                 }
                 header
-                LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+                LazyVGrid(columns: posterColumns, spacing: Layout.gridRowSpacing) {
                     ForEach(entries) { entry in
                         HistoryCard(entry: entry, selection: managing ? selected.contains(entry.id) : nil, details: true,
                                     action: managing ? { tap(entry) } : nil)
@@ -77,6 +77,14 @@ struct PlaybackHistoryView: View {
             }
             .pageContainer()
         }
+    }
+
+    private var posterColumns: [GridItem] {
+        #if os(tvOS)
+        [GridItem(.adaptive(minimum: 230), spacing: Layout.gridSpacing, alignment: .top)]
+        #else
+        Layout.posterColumns
+        #endif
     }
 
     /// On Apple TV the count shares a row with the current management actions.

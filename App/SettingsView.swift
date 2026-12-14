@@ -7,6 +7,64 @@ import UniformTypeIdentifiers
 // system's grouped form on iPhone, iPad and Mac, and on Apple TV a page like the TV's own Settings
 // subpages, with a symbol and title on the left and sections of rows on the right.
 
+private struct TMDBSettingsLink: View {
+    @AppStorage(TMDBMatch.key) private var enabled = TMDBMatch.defaultEnabled
+
+    var body: some View {
+        let value = L10n.text(enabled ? "On" : "Off")
+        #if os(tvOS)
+        TVSettingsLink(title: L10n.text("Look Up Titles on TMDB"), value: value) { TMDBSettingsView() }
+            .accessibilityIdentifier("settings.tmdbLookup")
+        #else
+        FormLink(symbol: "film.stack.fill", tint: .teal, title: L10n.text("Look Up Titles on TMDB"), value: value) {
+            TMDBSettingsView()
+        }
+        .accessibilityIdentifier("settings.tmdbLookup")
+        #endif
+    }
+}
+
+private struct TMDBSettingsView: View {
+    @AppStorage(TMDBMatch.key) private var enabled = TMDBMatch.defaultEnabled
+    @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
+    private var presentation = TMDBDisplaySettings()
+    private static let episodeItems: [TMDBDisplayItem] = [.episodeArtwork, .episodeTitles, .episodeSynopsis, .episodeRuntime]
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Look Up Titles on TMDB"), symbol: "film.stack.fill", glassCards: true) {
+            SettingsGroup(footer: SettingsNote.tmdb) {
+                setting(L10n.text("Look Up Titles on TMDB"), isOn: $enabled)
+                    .accessibilityIdentifier("settings.tmdbLookup.enabled")
+            }
+            SettingsGroup(title: L10n.text("Video Details")) {
+                ForEach(TMDBDisplayItem.allCases.filter { !Self.episodeItems.contains($0) }) { item in
+                    displaySetting(item)
+                    if item == .overview {
+                        setting(L10n.text("Keep the Source's Own Intro"), isOn: $keepsSourceIntro)
+                    }
+                }
+            }
+            SettingsGroup(title: L10n.text("Episodes")) {
+                ForEach(Self.episodeItems) { item in displaySetting(item) }
+            }
+        }
+    }
+
+    private func displaySetting(_ item: TMDBDisplayItem) -> some View {
+        setting(item.title, isOn: presentation.binding(for: item))
+            .accessibilityIdentifier("settings.tmdbLookup.display.\(item.rawValue)")
+    }
+
+    @ViewBuilder private func setting(_ title: String, isOn: Binding<Bool>) -> some View {
+        #if os(tvOS)
+        TVSettingsToggle(title: title, isOn: isOn)
+        #else
+        Toggle(isOn: isOn) { Text(title) }
+            .settingsSwitch()
+        #endif
+    }
+}
+
 /// A titled run of rows with an optional note under it.
 struct SettingsGroup<Content: View>: View {
     var title: String? = nil
@@ -1063,6 +1121,50 @@ enum SettingsNote {
     }
 }
 
+#if os(iOS) || os(tvOS)
+/// Settings for features that send information off the device.
+struct PrivacySettingsView: View {
+    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
+    @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
+    var body: some View {
+        SettingsPage(title: L10n.text("Privacy"), symbol: "hand.raised.fill", glassCards: true) {
+            AppLockSettingsSection()
+            SettingsGroup(footer: SettingsNote.errorReports) {
+                #if os(tvOS)
+                TVSettingsToggle(title: L10n.text("Send Error Reports"), isOn: $sendsErrorReports)
+                    .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
+                #else
+                Toggle(isOn: $sendsErrorReports) {
+                    FormLabel(symbol: "ladybug.fill", tint: .red, title: L10n.text("Send Error Reports"))
+                }
+                .settingsSwitch()
+                .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
+                #endif
+            }
+            SettingsGroup {
+                TMDBSettingsLink()
+                #if !os(tvOS)
+                    .settingsAnchor(.tmdbLookup)
+                #endif
+            }
+            SettingsGroup(footer: SettingsNote.metadataProxy) {
+                #if os(tvOS)
+                TVSettingsToggle(title: L10n.text("Load Pictures and Info Through Yingxia"), isOn: $proxiesMetadata)
+                    .accessibilityIdentifier("settings.metadataProxy")
+                #else
+                Toggle(isOn: $proxiesMetadata) {
+                    FormLabel(symbol: "network", tint: .indigo, title: L10n.text("Load Pictures and Info Through Yingxia"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.metadataProxy")
+                .settingsAnchor(.metadataProxy)
+                #endif
+            }
+        }
+    }
+}
+#endif
+
 #if !os(tvOS)
 struct FormSettingsView: View {
     @Environment(Store.self) private var store
@@ -1077,8 +1179,6 @@ struct FormSettingsView: View {
     @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
     @AppStorage(VideoEnhancement.hdrKey) private var convertsToHDR = false
     @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
-    @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
     @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
     // The Mac picks it here (the iOS picker lives on the Appearance & Tab Bar page now).
     @StoredSetting("app.appearance") private var appearance = "system"
@@ -1503,15 +1603,8 @@ struct FormSettingsView: View {
                 .settingsSwitch()
                 .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
                 .settingsAnchor(.errorReports)
-                Toggle(isOn: $looksUpTMDB) {
-                    FormLabel(symbol: "film.stack.fill", tint: .teal, title: L10n.text("Look Up Titles on TMDB"), subtitle: tmdbNote)
-                }
-                .settingsSwitch()
-                .settingsAnchor(.tmdbLookup)
-                Toggle(isOn: $keepsSourceIntro) {
-                    FormLabel(symbol: "text.alignleft", tint: .teal, title: L10n.text("Keep the Source's Own Intro"))
-                }
-                .settingsSwitch()
+                TMDBSettingsLink()
+                    .settingsAnchor(.tmdbLookup)
                 Toggle(isOn: $proxiesMetadata) {
                     FormLabel(symbol: "network", tint: .indigo, title: L10n.text("Load Pictures and Info Through Yingxia"), subtitle: metadataProxyNote)
                 }
@@ -1937,6 +2030,7 @@ private enum SettingsSubpage {
     case appearanceTabs
     case watchNow
     case assistant
+    case privacy
 
     @MainActor @ViewBuilder var page: some View {
         switch self {
@@ -1944,6 +2038,7 @@ private enum SettingsSubpage {
         case .appearanceTabs: AppearanceSettingsView()
         case .watchNow: WatchNowSettingsView()
         case .assistant: AssistantSettingsView()
+        case .privacy: PrivacySettingsView()
         }
     }
 }
@@ -1956,6 +2051,7 @@ private extension SettingsSearchTarget {
         case .appIcon, .colorTheme, .appearance, .iconStyle, .ratingSources, .language, .contentScript, .mediaBadges, .launchPage, .editTabBar, .tabBarLabels, .collapseTabBar: return .appearanceTabs
         case .followAlerts: return .watchNow
         case .subtitleTranslation: return .assistant
+        case .tmdbLookup: return .privacy
         default: return nil
         }
     }
@@ -2487,6 +2583,8 @@ private extension FormSettingsView {
         #if os(iOS)
         add(.privacy, title: L10n.text("Privacy"), section: secAdvanced,
             keywords: ["privacy", "error", "tmdb", "proxy", "cloudflare", "代理", "lock", "passcode", "face id", "touch id", "隐私", "报错", "刮削", "应用锁", "密码", "面容"])
+        add(.tmdbLookup, title: L10n.text("Look Up Titles on TMDB"), section: secAdvanced, subtitle: tmdbNote,
+            keywords: ["tmdb", "metadata", "poster", "cast", "刮削", "海报", "演员"])
         #else
         add(.errorReports, title: L10n.text("Send Error Reports"), section: secAdvanced, subtitle: errorReportsNote,
             keywords: ["error", "crash", "report", "privacy", "错误报告", "崩溃", "隐私"])
@@ -3088,44 +3186,6 @@ struct AppearanceSettingsView: View {
 }
 #endif
 
-
-/// The two switches that send something off the device, each with what it sends.
-struct PrivacySettingsView: View {
-    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
-    @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
-    @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
-    var body: some View {
-        SettingsPage(title: L10n.text("Privacy"), symbol: "hand.raised.fill", glassCards: true) {
-            AppLockSettingsSection()
-            SettingsGroup(footer: SettingsNote.errorReports) {
-                Toggle(isOn: $sendsErrorReports) {
-                    FormLabel(symbol: "ladybug.fill", tint: .red, title: L10n.text("Send Error Reports"))
-                }
-                .settingsSwitch()
-                .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
-            }
-            SettingsGroup(footer: SettingsNote.tmdb) {
-                Toggle(isOn: $looksUpTMDB) {
-                    FormLabel(symbol: "film.stack.fill", tint: .teal, title: L10n.text("Look Up Titles on TMDB"))
-                }
-                .settingsSwitch()
-                Toggle(isOn: $keepsSourceIntro) {
-                    FormLabel(symbol: "text.alignleft", tint: .teal, title: L10n.text("Keep the Source's Own Intro"))
-                }
-                .settingsSwitch()
-            }
-            SettingsGroup(footer: SettingsNote.metadataProxy) {
-                Toggle(isOn: $proxiesMetadata) {
-                    FormLabel(symbol: "network", tint: .indigo, title: L10n.text("Load Pictures and Info Through Yingxia"))
-                }
-                .settingsSwitch()
-                .accessibilityIdentifier("settings.metadataProxy")
-                .settingsAnchor(.metadataProxy)
-            }
-        }
-    }
-}
 
 /// Adding a subscription: the address, a shortcut to the default one, and Add in the toolbar.
 /// Closes itself once the import succeeds; a failure stays here under the field.
@@ -4042,84 +4102,76 @@ private struct DiagnosticDetail: View {
 struct TVSettingsView: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
-    private var openSection = SectionOpener()
-    @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
-    @AppStorage(VideoEnhancement.upscaleKey) private var upscalesVideo = false
-    @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
-    @AppStorage(VideoEnhancement.hdrKey) private var convertsToHDR = false
-    @AppStorage(BilibiliCastController.key) private var receivesCasts = true
-    @AppStorage(PlayOnController.key) private var receivesPlayOn = true
-    @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
-    @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
-    @StoredSetting(LiveStatusProbe.enabledKey) private var showsOnAirBadges = true
-    @AppStorage(DisplayModeRule.hdrOnlyKey) private var matchesHDROnly = false
-    @AppStorage(ErrorReports.key) private var sendsErrorReports = ErrorReports.defaultEnabled
-    @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
-    @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
-    @AppStorage(MetadataProxy.key) private var proxiesMetadata = true
-    @State private var skipsIntros = false
-    @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
     @StoredSetting(AgentSettings.enabledKey) private var assistantOn = false
-    @StoredSetting(TVBack.staysInAppKey) private var backStaysInApp = false
-    @StoredSetting(TVBack.twiceToStopKey) private var backTwiceToStop = false
-    @AppStorage(MediaBadgeSetting.key) private var showsMediaBadges = true
-    @StoredSetting(ContentText.key) private var showsContentInAppScript = false
-    @StoredSetting(QualityDefault.key) private var qualityDefault = QualityDefault.standard.rawValue
-    // Both already steer playback here (ad segments are cut, the controls can stay up) but had no row.
-    @StoredSetting(AdSkip.key) private var skipsAds = true
-    @StoredSetting(PlayerControlsVisibility.key) private var keepsControlsVisible = false
-    // The player's video tags are their own switch, apart from Media Badges (#6483).
-    @StoredSetting(PlaybackTags.key) private var showsTags = true
+    private var openSection = SectionOpener()
 
     var body: some View {
         TVSettingsLayout {
             TVSettingsHero()
         } list: {
-            if !updates.available.isEmpty { updateSection }
-            // Subscriptions, live plugins, cloud drives and platform sign-ins live on the Sources tab now.
-            TVSettingsSection(footer: L10n.text("Subscriptions, cloud drives, platform sign-ins and live plugins are added and managed on the Sources tab.")) {
+            if let title = updates.availableTitle {
+                TVSettingsSection { TVAvailableUpdateRow(title: title) }
+            }
+            TVSettingsSection {
                 Button { openSection(.sites) } label: {
-                    TVSettingsRowLabel(title: L10n.text("Sources & Accounts"), value: sourcesSummary, chevron: true)
+                    TVSettingsRowLabel(title: L10n.text("Sources & Accounts"),
+                                      value: store.subscriptions.isEmpty ? nil : store.subscriptions.count.formatted(), chevron: true)
                 }
                 .glassRow()
                 .accessibilityIdentifier("settings.sources")
+                TVSettingsLink(title: L10n.text("Library")) { TVLibrarySettingsView() }
+                TVSettingsLink(title: L10n.text("Playback")) { TVPlaybackSettingsView() }
+                    .accessibilityIdentifier("settings.playback")
+                TVSettingsLink(title: L10n.text("Appearance & Tab Bar")) { TVAppearanceSettingsView() }
+                TVSettingsLink(title: L10n.text("Assistant"), value: L10n.text(assistantOn ? "On" : "Off")) { AssistantSettingsView() }
+                TVSettingsLink(title: L10n.text("Privacy")) { PrivacySettingsView() }
+                    .accessibilityIdentifier("settings.privacy")
+                TVSettingsLink(title: L10n.text("Advanced")) { TVAdvancedSettingsView() }
+                TVSettingsLink(title: L10n.text("About")) { TVAboutSettingsView() }
             }
+        }
+        .tabTitle(L10n.text("Settings"))
+    }
+}
+
+private struct TVLibrarySettingsView: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let syncStatus = store.iCloudSyncStatus
+        SettingsPage(title: L10n.text("Library"), symbol: "books.vertical.fill") {
             TVSettingsSection {
                 TVSettingsLink(title: L10n.text("Profiles"), value: store.profile.title) { ProfilesView() }
-                // By WebDAV: Apple TV has no Files app (#3049, #3057).
+                // Apple TV backs up via WebDAV (#3049, #3057).
                 TVSettingsLink(title: L10n.text("Backup & Restore"), value: BackupCenter.shared.lastSuccess.map(BackupNote.when)) {
                     BackupSettingsView()
                 }
-            }
-            AppLockSettingsSection()
-            let syncStatus = store.iCloudSyncStatus
-            TVSettingsSection {
                 TVSettingsLink(title: L10n.text("iCloud Sync"), value: syncStatus.title, warning: syncStatus.warns) {
                     ICloudSyncSettingsView()
                 }
                 .accessibilityIdentifier("settings.iCloud")
-            }
-            // Only the main profile's library syncs (#1456).
-            if store.profile.isMain {
-                // What's watched, checked in on Trakt (#2957). Only in builds with a Trakt app ID.
-                if Trakt.isAvailable {
-                    TVSettingsSection { TVSettingsLink(title: L10n.text("Trakt")) { TraktAccountView() } }
+                if store.profile.isMain, Trakt.isAvailable {
+                    TVSettingsLink(title: L10n.text("Trakt")) { TraktAccountView() }
                 }
             }
+        }
+    }
+}
+
+private struct TVAppearanceSettingsView: View {
+    @Environment(Store.self) private var store
+    @StoredSetting(TVBack.staysInAppKey) private var backStaysInApp = false
+    @AppStorage(MediaBadgeSetting.key) private var showsMediaBadges = true
+    @StoredSetting(ContentText.key) private var showsContentInAppScript = false
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Appearance & Tab Bar"), symbol: "paintpalette.fill") {
             TVSettingsSection {
                 TVSettingsLink(title: L10n.text("Launch Page"), value: store.openingSection.title) { LaunchPageSettingsView() }
                     .accessibilityIdentifier("settings.launchPage")
                 TVSettingsLink(title: L10n.text("Watch Now")) { WatchNowSettingsView() }
-                TVSettingsLink(title: L10n.text("Assistant"), value: L10n.text(assistantOn ? "On" : "Off")) { AssistantSettingsView() }
                 TVSettingsLink(title: L10n.text("App Icon"), value: AppIcons.shared.title) { AppIconSettingsView() }
                 TVSettingsLink(title: L10n.text("Color Theme"), value: ColorThemes.shared.current.title) { ColorThemeSettingsView() }
-            }
-            // Back on the remote (#1907, #2456): staying in the app, and not stopping a video by accident.
-            TVSettingsSection(footer: L10n.text("Back on the sidebar goes to the launch page instead of leaving. Press the TV button to leave.") + " " + L10n.text("While a video plays, the first Back says a second one stops it.")) {
-                TVSettingsToggle(title: L10n.text("Back Stays in the App"), isOn: $backStaysInApp)
-                    .accessibilityIdentifier("settings.backStaysInApp")
-                TVSettingsToggle(title: L10n.text("Press Back Twice to Stop"), isOn: $backTwiceToStop)
-                    .accessibilityIdentifier("settings.backTwiceToStop")
             }
             TVSettingsSection(footer: MediaBadgeSetting.note) {
                 TVSettingsToggle(title: L10n.text("Media Badges"), isOn: $showsMediaBadges)
@@ -4130,34 +4182,47 @@ struct TVSettingsView: View {
                         .accessibilityIdentifier("settings.contentScript")
                 }
             }
-            TVSettingsSection(title: L10n.text("Playback"), footer: playbackFooter) {
-                if store.extrasUnlocked {
-                    TVSettingsToggle(title: L10n.text("Show Danmaku"), isOn: $showsDanmaku)
-                    TVSettingsLink(title: L10n.text("Danmaku Settings")) { DanmakuSettingsView() }
-                    TVSettingsToggle(title: L10n.text("Cast from the Bilibili App"), isOn: $receivesCasts)
-                        .onChange(of: receivesCasts) { _, on in
-                            if on { BilibiliCastController.shared.start(store) } else { BilibiliCastController.shared.stop() }
-                        }
+            if !TVBack.usesFloatingSidebar {
+                TVSettingsSection(footer: L10n.text("Back on the sidebar goes to the launch page instead of leaving. Press the TV button to leave.")) {
+                    TVSettingsToggle(title: L10n.text("Back Stays in the App"), isOn: $backStaysInApp)
+                        .accessibilityIdentifier("settings.backStaysInApp")
                 }
-                TVSettingsToggle(title: L10n.text("Play from Other Devices"), isOn: $receivesPlayOn)
-                    .onChange(of: receivesPlayOn) { _, on in
-                        if on { PlayOnController.shared.start(store) } else { PlayOnController.shared.stop() }
-                    }
-                TVSettingsToggle(title: L10n.text("Skip Ad Segments"), isOn: $skipsAds)
-                    .accessibilityIdentifier("settings.skipAds")
-                TVSettingsToggle(title: L10n.text("Keep Controls Visible"), isOn: $keepsControlsVisible)
-                    .accessibilityIdentifier("settings.keepControlsVisible")
-                TVSettingsLink(title: L10n.text("Loading Animation")) { LoadingAnimationSettingsView() }
+            }
+        }
+    }
+}
+
+private struct TVPlaybackSettingsView: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Playback"), symbol: "play.rectangle.fill") {
+            TVSettingsSection {
+                TVSettingsLink(title: L10n.text("General")) { TVPlaybackGeneralSettingsView() }
+                    .accessibilityIdentifier("settings.playback.general")
+                TVSettingsLink(title: L10n.text("Controls")) { TVPlaybackControlsSettingsView() }
+                TVSettingsLink(title: L10n.text("Subtitles")) { TVPlaybackSubtitleSettingsView() }
+                TVSettingsLink(title: L10n.text("Picture")) { TVPictureSettingsView() }
+                TVSettingsLink(title: L10n.text("Live TV")) { TVLivePlaybackSettingsView() }
+                if store.extrasUnlocked {
+                    TVSettingsLink(title: L10n.text("Danmaku Settings")) { DanmakuSettingsView() }
+                }
+                TVSettingsLink(title: L10n.text("Play from Other Devices")) { TVCastSettingsView() }
                 TVSettingsLink(title: L10n.text("Play a URL")) { TVPlayURLPage() }
             }
-            // Live TV opens on the channel watched last (#3985).
-            TVSettingsSection(footer: L10n.text("With Play Last Channel on, opening Live TV plays the channel you watched last, from the same playlist.") + " " + L10n.text("With On-Air Badges on, favorited live rooms show whether they are broadcasting.")) {
-                HStack(spacing: 12) {
-                    TVSettingsToggle(title: L10n.text("Play Last Channel"), isOn: $playsLastChannel)
-                    TVSettingsToggle(title: L10n.text("On-Air Badges"), isOn: $showsOnAirBadges)
-                }
-            }
-            // What plays when a source offers several qualities (#2609, #1708). Selecting the row moves to the next choice.
+        }
+    }
+}
+
+private struct TVPlaybackGeneralSettingsView: View {
+    @Environment(Store.self) private var store
+    @StoredSetting(QualityDefault.key) private var qualityDefault = QualityDefault.standard.rawValue
+    @StoredSetting(AdSkip.key) private var skipsAds = true
+    @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @State private var skipsIntros = false
+
+    var body: some View {
+        SettingsPage(title: L10n.text("General"), symbol: "slider.horizontal.3") {
             TVSettingsSection(footer: QualityDefault.note) {
                 let mode = QualityDefault(rawValue: qualityDefault) ?? .standard
                 TVSettingsAction(title: L10n.text("Default Quality"), value: mode.title) {
@@ -4166,36 +4231,87 @@ struct TVSettingsView: View {
                 }
                 .accessibilityIdentifier("settings.qualityDefault")
             }
-            // Where people look for it first (#1284): the switch, and where each title's times are set.
             TVSettingsSection(footer: L10n.text("Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends.")) {
+                TVSettingsToggle(title: L10n.text("Skip Ad Segments"), isOn: $skipsAds)
+                    .accessibilityIdentifier("settings.skipAds")
                 TVSettingsToggle(title: L10n.text("Automatically skip intro and outro"), isOn: $skipsIntros)
                     .onAppear { skipsIntros = EpisodeSkipSettings.isAutomatic(defaults: store.playbackDefaults) }
                     .onChange(of: skipsIntros) { _, on in EpisodeSkipSettings.setAutomatic(on, defaults: store.playbackDefaults) }
             }
-            // Off unless chosen: each lookup tells three outside services what plays (#2653).
             TVSettingsSection(footer: L10n.text("Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves.")) {
                 TVSettingsToggle(title: L10n.text("Look Up Intro and Outro Times Online"), isOn: $looksUpSkipTimes)
             }
-            TVSettingsSection(footer: L10n.text("Shows the video's format, resolution, frame rate and bitrate in a corner of the player.") + " " + L10n.text("Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.")) {
-                HStack(spacing: 12) {
-                    TVSettingsLink(title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
-                    TVSettingsLink(title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
-                }
-                HStack(spacing: 12) {
-                    TVSettingsToggle(title: L10n.text("Show Video Info"), isOn: $showsPlaybackInfo)
-                    TVSettingsToggle(title: L10n.text("Show Video Tags"), isOn: $showsTags)
-                        .accessibilityIdentifier("settings.videoTags")
-                }
+        }
+    }
+}
+
+private struct TVPlaybackControlsSettingsView: View {
+    @StoredSetting(TVBack.twiceToStopKey) private var backTwiceToStop = false
+    @StoredSetting(PlayerControlsVisibility.key) private var keepsControlsVisible = false
+    @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
+    @StoredSetting(PlaybackTags.key) private var showsTags = true
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Controls"), symbol: "appletvremote.gen4.fill") {
+            TVSettingsSection {
+                TVSettingsToggle(title: L10n.text("Keep Controls Visible"), isOn: $keepsControlsVisible)
+                    .accessibilityIdentifier("settings.keepControlsVisible")
+                TVSettingsLink(title: L10n.text("Loading Animation")) { LoadingAnimationSettingsView() }
+            }
+            TVSettingsSection(footer: L10n.text("While a video plays, the first Back says a second one stops it.")) {
+                TVSettingsToggle(title: L10n.text("Press Back Twice to Stop"), isOn: $backTwiceToStop)
+                    .accessibilityIdentifier("settings.backTwiceToStop")
+            }
+            TVSettingsSection(footer: SettingsNote.playbackInfo + " " + L10n.text("Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.")) {
+                TVSettingsToggle(title: L10n.text("Show Video Info"), isOn: $showsPlaybackInfo)
+                TVSettingsToggle(title: L10n.text("Show Video Tags"), isOn: $showsTags)
+                    .accessibilityIdentifier("settings.videoTags")
                 if showsTags {
                     TVSettingsLink(title: L10n.text("Video Tag Style")) { PlaybackTagStyleView() }
                 }
             }
-            // Off unless chosen (#3835): it ends the black screens of a TV kept in HDR, but drops SDR's frame-rate matching.
+        }
+    }
+}
+
+private struct TVPlaybackSubtitleSettingsView: View {
+    var body: some View {
+        SettingsPage(title: L10n.text("Subtitles"), symbol: "captions.bubble.fill") {
+            TVSettingsSection {
+                TVSettingsLink(title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
+                TVSettingsLink(title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
+            }
+        }
+    }
+}
+
+private struct TVLivePlaybackSettingsView: View {
+    @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
+    @StoredSetting(LiveStatusProbe.enabledKey) private var showsOnAirBadges = true
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Live TV"), symbol: "dot.radiowaves.left.and.right") {
+            TVSettingsSection(footer: L10n.text("With Play Last Channel on, opening Live TV plays the channel you watched last, from the same playlist.") + " " + L10n.text("With On-Air Badges on, favorited live rooms show whether they are broadcasting.")) {
+                TVSettingsToggle(title: L10n.text("Play Last Channel"), isOn: $playsLastChannel)
+                TVSettingsToggle(title: L10n.text("On-Air Badges"), isOn: $showsOnAirBadges)
+            }
+        }
+    }
+}
+
+private struct TVPictureSettingsView: View {
+    @AppStorage(DisplayModeRule.hdrOnlyKey) private var matchesHDROnly = false
+    @AppStorage(VideoEnhancement.upscaleKey) private var upscalesVideo = false
+    @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
+    @AppStorage(VideoEnhancement.hdrKey) private var convertsToHDR = false
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Picture"), symbol: "tv") {
             TVSettingsSection(footer: L10n.text("With Match Dynamic Range on in the Apple TV's settings: when this is on, SDR videos leave the TV's mode alone, so there is no black screen switching from HDR and back. SDR videos are then not matched for frame rate either.")) {
                 TVSettingsToggle(title: L10n.text("Match Dynamic Range for HDR Only"), isOn: $matchesHDROnly)
             }
             if VideoEnhancement.offered {
-                TVSettingsSection(title: L10n.text("Picture"), footer: VideoEnhancement.note) {
+                TVSettingsSection(footer: VideoEnhancement.note) {
                     if VideoEnhancement.canUpscale { TVSettingsToggle(title: L10n.text("Sharper Picture"), isOn: $upscalesVideo) }
                     if upscalesVideo && VideoEnhancement.canUpscale { TVUpscalerRows() }
                     if VideoEnhancement.canSmooth { TVSettingsToggle(title: L10n.text("Smooth Motion (60 fps)"), isOn: $smoothsVideo) }
@@ -4203,55 +4319,88 @@ struct TVSettingsView: View {
                     if VideoEnhancement.canConvertHDR && convertsToHDR { TVHDRStrengthRow() }
                 }
             }
-            TVSettingsSection(title: L10n.text("Advanced"),
-                              footer: L10n.text("Sends errors to the developer a few times a day so they can be fixed: the error text with web addresses cut to the server name, the app and system versions, and a random ID. Never your accounts, passwords or viewing history.")) {
+        }
+    }
+}
+
+private struct TVCastSettingsView: View {
+    @Environment(Store.self) private var store
+    @AppStorage(BilibiliCastController.key) private var receivesCasts = true
+    @AppStorage(PlayOnController.key) private var receivesPlayOn = true
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Play from Other Devices"), symbol: "play.tv.fill") {
+            TVSettingsSection(footer: L10n.text("With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player.")) {
+                TVSettingsToggle(title: L10n.text("Play from Other Devices"), isOn: $receivesPlayOn)
+                    .onChange(of: receivesPlayOn) { _, on in
+                        if on { PlayOnController.shared.start(store) } else { PlayOnController.shared.stop() }
+                    }
+            }
+            if store.extrasUnlocked {
+                TVSettingsSection(footer: L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("JustSee"))) {
+                    TVSettingsToggle(title: L10n.text("Cast from the Bilibili App"), isOn: $receivesCasts)
+                        .onChange(of: receivesCasts) { _, on in
+                            if on { BilibiliCastController.shared.start(store) } else { BilibiliCastController.shared.stop() }
+                        }
+                }
+            }
+        }
+    }
+}
+
+private struct TVAdvancedSettingsView: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        SettingsPage(title: L10n.text("Advanced"), symbol: "gearshape.2.fill") {
+            TVSettingsSection {
                 TVSettingsLink(title: L10n.text("Local Cache")) { CacheSettingsView() }
                 if store.extrasUnlocked { TVSettingsLink(title: L10n.text("JAR Runtime and Compatibility")) { RuntimeView() } }
                 TVSettingsLink(title: L10n.text("Diagnostic Logs")) { DiagnosticsView() }
-                TVSettingsToggle(title: L10n.text("Send Error Reports"), isOn: $sendsErrorReports)
-                    .onChange(of: sendsErrorReports) { _, on in if !on { ErrorReports.shared.discard() } }
-                TVSettingsToggle(title: L10n.text("Look Up Titles on TMDB"), isOn: $looksUpTMDB)
-                TVSettingsToggle(title: L10n.text("Keep the Source's Own Intro"), isOn: $keepsSourceIntro)
-                TVSettingsToggle(title: L10n.text("Load Pictures and Info Through Yingxia"), isOn: $proxiesMetadata)
             }
-            if updates.available.isEmpty, Updates.channel != .none { updateSection }
-            TVSettingsSection(title: L10n.text("About"),
-                              footer: store.extrasUnlocked ? L10n.text("Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source.") : nil) {
+        }
+    }
+}
+
+private struct TVAboutSettingsView: View {
+    @Environment(Store.self) private var store
+    @Environment(Updates.self) private var updates
+
+    var body: some View {
+        SettingsPage(title: L10n.text("About"), symbol: "info.circle.fill") {
+            if Updates.channel != .none {
+                TVSettingsSection(title: L10n.text("Software Update")) {
+                    if let title = updates.availableTitle {
+                        TVAvailableUpdateRow(title: title)
+                    } else {
+                        TVSettingsAction(title: L10n.text("Check Now"),
+                                         value: updates.checking ? L10n.text("Checking…") : updates.lastChecked.map { L10n.text("Last checked %@", $0.formatted(date: .abbreviated, time: .shortened)) },
+                                         busy: updates.checking) { Task { await updates.check(manual: true) } }
+                            .disabled(updates.checking)
+                    }
+                    if !updates.currentNotes.isEmpty {
+                        Button(action: updates.showCurrentNotes) {
+                            TVSettingsRowLabel(title: L10n.text("What's New in Version %@", updates.displayVersion), chevron: true)
+                        }.glassRow()
+                    }
+                }
+            }
+            TVSettingsSection(footer: store.extrasUnlocked ? SettingsNote.support : nil) {
                 TVSettingsLink(title: L10n.text("Open Source Licenses")) { LicensesView() }
             }
         }
-        .tabTitle(L10n.text("Settings"))
     }
+}
 
-    private var playbackFooter: String {
-        let phones = L10n.text("With JustSee open here, your other devices on the same network can send it what they play: tap Play On in their player.")
-        guard store.extrasUnlocked else { return phones }
-        return L10n.text("With your phone on the same network, tap the TV button in a Bilibili video and choose %@.", L10n.text("JustSee")) + "\n" + phones
-    }
+private struct TVAvailableUpdateRow: View {
+    @Environment(Updates.self) private var updates
+    let title: String
 
-    private var sourcesSummary: String {
-        let count = store.subscriptions.count
-        return count == 1 ? L10n.text("1 subscription") : L10n.text("%lld subscriptions", count)
-    }
-
-    private var updateSection: some View {
-        TVSettingsSection(title: L10n.text("Software Update")) {
-            if let title = updates.availableTitle {
-                Button(action: updates.show) {
-                    TVSettingsRowLabel(title: title, chevron: true) { NewBadge() }
-                }.glassRow()
-            } else {
-                TVSettingsAction(title: L10n.text("Check Now"),
-                                 value: updates.checking ? L10n.text("Checking…") : updates.lastChecked.map { L10n.text("Last checked %@", $0.formatted(date: .abbreviated, time: .shortened)) },
-                                 busy: updates.checking) { Task { await updates.check(manual: true) } }
-                    .disabled(updates.checking)
-            }
-            if !updates.currentNotes.isEmpty {
-                Button(action: updates.showCurrentNotes) {
-                    TVSettingsRowLabel(title: L10n.text("What's New in Version %@", updates.displayVersion), chevron: true)
-                }.glassRow()
-            }
+    var body: some View {
+        Button(action: updates.show) {
+            TVSettingsRowLabel(title: title, chevron: true) { NewBadge() }
         }
+        .glassRow()
     }
 }
 

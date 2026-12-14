@@ -1213,6 +1213,13 @@
 "TMDB" = "TMDB";
 "Search TMDB" = "TMDB 검색";
 "Look Up Titles on TMDB" = "TMDB에서 작품 찾기";
+"Title and Logo" = "제목 및 로고";
+"Background Artwork" = "배경 이미지";
+"Ratings" = "평점";
+"Episode Artwork" = "에피소드 이미지";
+"Episode Titles" = "에피소드 제목";
+"Episode Synopsis" = "에피소드 줄거리";
+"Episode Runtime" = "에피소드 재생 시간";
 "Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses." = "비디오 페이지에 TMDB의 출연진, 아트워크 및 회차 정보를 표시합니다. 비디오 제목, 소스에서 제공한 세부 정보 및 소스 이름을 Yingxia의 조회 서비스로 보내며, 계정이나 구독 주소는 절대 보내지 않습니다.";
 "You May Like" = "좋아할 만한 콘텐츠";
 

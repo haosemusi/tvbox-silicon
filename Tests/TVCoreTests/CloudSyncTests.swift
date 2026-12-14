@@ -57,6 +57,42 @@ import Testing
     #expect(mac.names == phone.names)
 }
 
+@Test @MainActor func retiredPreferenceStaysOnThisDevice() throws {
+    let cloud = MemoryCloud()
+    let device = Device(cloud)
+    defer { try? FileManager.default.removeItem(at: device.directory) }
+    let key = "catalogPreferences"
+    let cloudKey = "sync." + key
+    let now = Date()
+    var local = [TMDBMatch.key: "0", TMDBMatch.introKey: "1"]
+    var ledger = CloudSyncLedger<String>()
+    ledger.note(local, now: now)
+    try FileManager.default.createDirectory(at: device.directory, withIntermediateDirectories: true)
+    try JSONEncoder().encode(ledger).write(to: device.directory.appending(path: key + ".json"))
+    ledger.note([TMDBMatch.key: "1", TMDBMatch.introKey: "0"], now: now.addingTimeInterval(1))
+    let legacyCloudData = try #require(CloudSync.encode(ledger))
+    cloud.values[cloudKey] = legacyCloudData
+    device.sync.register(key, excluding: [TMDBMatch.key], current: { local }, apply: { items in
+        for item in items { local[item.id] = item.value }
+    })
+
+    device.sync.flush(now: now.addingTimeInterval(2))
+    #expect(local == [TMDBMatch.key: "0", TMDBMatch.introKey: "0"])
+    #expect(cloud.values[cloudKey] == legacyCloudData)
+
+    local[TMDBMatch.key] = "1"
+    local[TMDBMatch.introKey] = "1"
+    device.sync.flush(now: now.addingTimeInterval(3))
+    let stored = try #require(CloudSync.decode(CloudSyncLedger<String>.self, from: cloud.values[cloudKey] ?? Data()))
+    #expect(Set(stored.records.keys) == [TMDBMatch.introKey])
+    #expect(stored.values == [TMDBMatch.introKey: "1"])
+
+    local[TMDBMatch.key] = "0"
+    cloud.values[cloudKey] = legacyCloudData
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreAccountChange, keys: nil, now: now.addingTimeInterval(4))
+    #expect(local == [TMDBMatch.key: "0", TMDBMatch.introKey: "0"])
+}
+
 @Test @MainActor func musicPlaylistSyncCarriesEditsAndDeletions() {
     let cloud = MemoryCloud()
     let phone = Device(cloud), mac = Device(cloud)

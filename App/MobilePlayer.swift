@@ -1411,11 +1411,15 @@ struct MobilePlayerView: View {
                 if titleStatus { Spacer(minLength: 0); PlayerStatusBadge(grouped: false) }
             }
             .shadow(color: .black.opacity(0.6), radius: 4)
-            // Upright, the Picture Size and Picture Aspect Ratio shortcuts (#5305) show while the buttons still fit beside
-            // Back: computed from the known 44pt button width rather than `ViewThatFits`, which evaluated three copies
-            // of `toolbar` (including `AVRoutePickerView`, `Menu`, and glass effects) inside a custom `Layout` and
-            // froze the main thread when entering full screen on iOS 27 (#5636, #5787, #5857).
-            screenButtons(upright ? uprightShortcuts : .both)
+            // An iPhone's full-screen video leaves the picture shortcuts to Options (`phoneFullScreenVideo`). Other
+            // layouts compute the room from the known 44pt button width rather than `ViewThatFits`, which evaluated
+            // three copies of `toolbar` (including `AVRoutePickerView`, `Menu`, and glass effects) inside a custom
+            // `Layout` and froze the main thread when entering full screen on iOS 27 (#5636, #5787, #5857).
+            if phoneFullScreenVideo {
+                screenButtons(.none)
+            } else {
+                screenButtons(upright ? uprightShortcuts : .both)
+            }
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
@@ -1529,7 +1533,9 @@ struct MobilePlayerView: View {
             // Both menus stay available in Options too. Upright they give way when the row is full (`screenTopRow`).
             // A live player keeps them all in Options: Fill and aspect are available there, and rotation is beside
             // the middle of the picture. Repeating them on the crowded top row pushed its buttons off screen.
-            if !inline, !isLivePlayback, shortcuts != .none { AnyView(Group {
+            // An iPhone's full-screen video leaves them to Options: the row keeps its room for AirPlay,
+            // danmaku, subtitles and the options menu, where it was running out on smaller phones.
+            if !inline, !isLivePlayback, shortcuts != .none, !phoneFullScreenVideo { AnyView(Group {
                 if showsPictureSizeButton {
                     Button { videoFill = videoFill.nextSize } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").font(.playerGlyph).frame(width: 24, height: 24)
@@ -1581,23 +1587,15 @@ struct MobilePlayerView: View {
                 .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
             }) }
             if showsSubtitlesButton, showsSubtitlesControl { subtitlesButton }
-            // Turns the picture even with Portrait Orientation Lock on, the way the system's own rotation can't.
-            // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
-            if !inline, !isLivePlayback, showsRotateButton, PlayerOrientation.available, horizontalSizeClass == .compact || verticalSizeClass == .compact { AnyView(Group {
-                let landscape = verticalSizeClass == .compact
-                Button {
-                    decidedCacheOrientation = true
-                    PlayerOrientation.set(landscape: !landscape)
-                } label: {
-                    Image(systemName: landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate").font(.playerGlyph).frame(width: 24, height: 24)
-                }
-                .chromeButton()
-                .accessibilityLabel(L10n.text(landscape ? "Rotate to Portrait" : "Rotate to Landscape"))
-                .accessibilityIdentifier("player.rotate")
-            }) }
             // Qualities stay in Options with the live player's other stream settings. AirPlay, refresh and subtitles
             // already fill the top row, and a second quality menu there only repeated the one in Options.
         })
+    }
+
+    /// The iPhone's full-screen video player: Fill and the aspect ratio live in Options, the phone turns by
+    /// itself, and the top row's room goes to the rest.
+    private var phoneFullScreenVideo: Bool {
+        !inline && !isLivePlayback && PlayerOrientation.available
     }
 
     // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.

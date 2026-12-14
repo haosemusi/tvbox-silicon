@@ -112,6 +112,10 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
         records = records.filter { $0.value.value != nil || $0.value.stamp >= date }
     }
 
+    fileprivate mutating func exclude(_ ids: Set<String>) {
+        for id in ids { records.removeValue(forKey: id) }
+    }
+
     public var live: [CloudSyncItem<Value>] {
         records.compactMap { id, record in record.value.map { CloudSyncItem(id: id, value: $0, stamp: record.stamp) } }
     }
@@ -143,6 +147,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     let delay: Duration
     let modifiedAt: ((Value) -> Date)?
     let movedAt: ((Value) -> Date)?
+    let excludedIDs: Set<String>
     let current: @MainActor () -> [String: Value]
     let apply: @MainActor ([CloudSyncItem<Value>], Date) -> Void
     var ledger: CloudSyncLedger<Value>
@@ -152,11 +157,20 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// Set by `rejoin()`: the next flush restores cloud items absent locally instead of stamping them removed.
     var rejoining = false
 
-    init(key: String, file: URL, delay: Duration, modifiedAt: ((Value) -> Date)?, movedAt: ((Value) -> Date)?, current: @escaping @MainActor () -> [String: Value],
+    init(key: String, file: URL, delay: Duration, modifiedAt: ((Value) -> Date)?, movedAt: ((Value) -> Date)?,
+         excludedIDs: Set<String>, current: @escaping @MainActor () -> [String: Value],
          apply: @escaping @MainActor ([CloudSyncItem<Value>], Date) -> Void) {
         self.key = key; self.file = file; self.delay = delay; self.current = current; self.apply = apply
         self.modifiedAt = modifiedAt; self.movedAt = movedAt
+        self.excludedIDs = excludedIDs
         ledger = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CloudSyncLedger<Value>.self, from: $0) } ?? CloudSyncLedger()
+        ledger.exclude(excludedIDs)
+    }
+
+    private var localValues: [String: Value] {
+        var values = current()
+        for id in excludedIDs { values.removeValue(forKey: id) }
+        return values
     }
 
     func flush(_ cloud: any CloudValueStore, now: Date) -> CloudSync.ChannelIssue? {
@@ -172,7 +186,8 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
             guard let decoded = CloudSync.decode(CloudSyncLedger<Value>.self, from: data) else { return .invalidData }
             remote = decoded
         }
-        let local = current()
+        remote.exclude(excludedIDs)
+        let local = localValues
         let forgot = rejoining && ledger.forgetMissing(local)
         rejoining = false
         let restamped = ledger.useModificationDates(modifiedAt)
@@ -199,12 +214,13 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
             // emptying them.
             let hadRecords = !ledger.records.isEmpty
             ledger = CloudSyncLedger()
-            let noted = ledger.note(current(), now: now, modifiedAt: modifiedAt, movedAt: movedAt)
+            let noted = ledger.note(localValues, now: now, modifiedAt: modifiedAt, movedAt: movedAt)
             if hadRecords || noted { save() }
             adoptingAccount = false; rejoining = false
             return noted ? push(cloud) : nil
         }
         guard var remote = CloudSync.decode(CloudSyncLedger<Value>.self, from: data) else { return .invalidData }
+        remote.exclude(excludedIDs)
         remote.useModificationDates(modifiedAt)
         remote.prune(before: cutoff)
         ledger = remote
@@ -307,15 +323,17 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// `delay` batches changes before upload. `modifiedAt`, when supplied, orders values by their actual change
     /// date instead of upload time; it also reads that date from older versions' ledger records. `movedAt` orders a
     /// reading place by when it moved and its other edits by when they were noticed (see `CloudSyncLedger.note`).
+    /// `excluding` retires item IDs from an existing channel without turning their old ledger entries into removals.
     public func register<Value: Codable & Equatable & Sendable>(_ key: String, content: Content? = nil, delay: Duration = .seconds(3),
                                                                 modifiedAt: ((Value) -> Date)? = nil,
                                                                 movedAt: ((Value) -> Date)? = nil,
+                                                                excluding excludedIDs: Set<String> = [],
                                                                 current: @escaping @MainActor () -> [String: Value],
                                                                 apply: @escaping @MainActor ([CloudSyncItem<Value>]) -> Void) {
         let cloudKey = "sync." + key
         if channels[cloudKey] == nil { order.append(cloudKey) }
         channels[cloudKey] = SyncChannel(key: cloudKey, file: directory.appending(path: key + ".json"), delay: delay, modifiedAt: modifiedAt,
-                                         movedAt: movedAt, current: current) { [weak self] items, now in
+                                         movedAt: movedAt, excludedIDs: excludedIDs, current: current) { [weak self] items, now in
             apply(items)
             if let content { self?.lastMerge[content] = now }
         }

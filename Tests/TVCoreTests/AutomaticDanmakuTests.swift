@@ -53,6 +53,50 @@ private actor DanmakuTestTransport {
     func total() -> Int { counts.values.reduce(0, +) }
 }
 
+/// A Dandanplay-compatible service whose `/match` endpoint returns exact episodes and timing corrections.
+private actor ExactDandanTransport {
+    var paths: [String] = []
+    func send(_ request: URLRequest) throws -> Data {
+        let path = request.url!.path
+        paths.append(path)
+        if path.hasSuffix("match") {
+            let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            let fileName = body?["fileName"] as? String ?? ""
+            #expect(fileName.contains("测试剧 (2025) S01E"))
+            let number = fileName.hasSuffix("E02") ? 2 : 1
+            let root: [String: Any] = ["success": true, "isMatched": true, "matches": [[
+                "animeId": 55, "episodeId": 9000 + number,
+                "animeTitle": "测试剧(2025)【电视剧】from qq",
+                "episodeTitle": "【qq】 测试剧 第\(number)集",
+                "typeDescription": "电视剧", "shift": number == 1 ? 3.0 : 0.5
+            ]]]
+            return try JSONSerialization.data(withJSONObject: root)
+        }
+        if path.contains("/comment/9001") || path.contains("/comment/9002") {
+            return Data(#"{"comments":[{"p":"7,1,16777215,user","m":"Dandan 精确弹幕"}]}"#.utf8)
+        }
+        Issue.record("Unexpected Dandanplay path: \(path)")
+        throw TVError.http(404)
+    }
+    func pathList() -> [String] { paths }
+}
+
+@Test func dandanplayUsesExactFileMatchAndItsShiftForEachEpisode() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let transport = ExactDandanTransport()
+    let resolver = DanmakuResolver(cache: MediaCache(root: root), http: DanmakuHTTP { try await transport.send($0) },
+        dandanServer: "https://api.dandanplay.net", dmkuServer: URL(string: "https://dmku.test")!,
+        backupServer: nil, officialLookup: false, dandanCredentials: automaticCredentials)
+    let first = try await resolver.resolve(automaticContext())
+    #expect(first.source == "Dandanplay" && first.shift == 3)
+    #expect(first.comments.first?.time == 7)
+    let next = try await resolver.resolve(automaticContext(episode: "第2集"))
+    #expect(next.source == "Dandanplay" && next.shift == 0.5)
+    #expect(next.comments.first?.time == 7)
+    #expect(await !transport.pathList().contains { $0.hasSuffix("search/anime") })
+}
+
 @Test func multiSourceDanmakuUsesOfficialMetadataCachesPerSeriesAndReusesAddressesForNextEpisode() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -120,7 +164,9 @@ private actor DanmakuTestTransport {
         #expect(result.comments.isEmpty)
         #expect(result.state == "unmatched")
     }
-    #expect(await transport.count(host: "api.dandanplay.net") == 1)
+    // One exact-file match that found nothing, then the single title search remembered for the week.
+    #expect(await transport.count("api.dandanplay.net/api/v2/match") == 1)
+    #expect(await transport.count("api.dandanplay.net/api/v2/search/anime") == 1)
 }
 
 @Test func dandanplaysLimitIsNamedAndAutomaticMatchingStopsAskingForAWhile() async throws {
@@ -356,6 +402,7 @@ private actor DanmakuTestTransport {
     #expect(resolver.hasPick(for: automaticContext(episode: "第2集")))
     #expect(try await resolver.resolve(automaticContext(episode: "第2集"), savedOnly: true).source == "Dandanplay")
     #expect(await transport.count("api.dandanplay.net/api/v2/search/anime") == 0)
+    #expect(await transport.count("api.dandanplay.net/api/v2/match") == 0)
     #expect(await transport.count("dmku.test") == 0)
 }
 

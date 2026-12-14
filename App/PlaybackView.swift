@@ -1974,9 +1974,8 @@ import CoreAudio
     }
     #if DEBUG
     /// `-qaRateLog 1`: once a second, the speed AVPlayer plays at and how the picture keeps up with it.
-    private func logRate(_ item: AVPlayerItem) {
+    private func logRate(_ item: AVPlayerItem, event: AVPlayerItemAccessLogEvent?) {
         let video = item.tracks.first { $0.isEnabled && $0.assetTrack?.mediaType == .video }
-        let event = item.accessLog()?.events.last
         let status = player.timeControlStatus == .playing ? "playing" : player.timeControlStatus == .paused ? "paused" : "waiting(\(player.reasonForWaitingToPlay?.rawValue ?? "-"))"
         Diagnostics.shared.record(.info, "player.rate", String(format: "at=%.2f rate=%.2f default=%.2f %@ fps=%.1f dropped=%ld ahead=%@ ff=%@ pitch=%@",
             player.currentTime().seconds, player.rate, player.defaultRate, status, video?.currentVideoFrameRate ?? -1, event?.numberOfDroppedVideoFrames ?? -1,
@@ -3537,13 +3536,24 @@ import CoreAudio
             var history: [(date: Date, bytes: Int64)] = []
             var tick = 0
             while !Task.isCancelled {
-                guard self?.sample(&history, tick: tick, channel: channel, url: url, generation: activeGeneration) == true else { return }
+                guard await self?.sample(&history, tick: tick, channel: channel, url: url, generation: activeGeneration) == true else { return }
                 tick += 1
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
-    private func sample(_ history: inout [(date: Date, bytes: Int64)], tick: Int, channel: Channel, url: URL, generation activeGeneration: UUID) -> Bool {
+    private nonisolated static func playbackLogs(_ item: AVPlayerItem) async -> (access: AVPlayerItemAccessLog?, error: AVPlayerItemErrorLog?) {
+        if #available(macOS 27, iOS 27, tvOS 27, *) {
+            async let access = item.accessLog()
+            async let error = item.errorLog()
+            return await (access, error)
+        }
+        return await Task.detached(priority: .utility) {
+            (item.accessLog(), item.errorLog())
+        }.value
+    }
+
+    private func sample(_ history: inout [(date: Date, bytes: Int64)], tick: Int, channel: Channel, url: URL, generation activeGeneration: UUID) async -> Bool {
         guard generation == activeGeneration else { return false }
         let origin = channel.url.host()
         // Once the queue has moved on, `queueMoved` is about to take over the next episode.
@@ -3552,9 +3562,6 @@ import CoreAudio
         if pendingResume == nil, !restoringPosition { markClock() }
         updateSkipping(item)
         throttleBoost(item)
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "qaRateLog") { logRate(item) }
-        #endif
         if let replay = channel.replay {
             updateTimeline(item, replay: replay)
         } else {
@@ -3564,7 +3571,13 @@ import CoreAudio
         if let url = playing?.url { CENCStreams.updatePosition(for: url, seconds: pendingResume ?? player.currentTime().seconds) }
         if tick % 5 == 0 { saveHistory() }
         if player.timeControlStatus == .playing { reportToServer(.tick) }
-        let events = item.accessLog()?.events ?? []
+        let logs = await Self.playbackLogs(item)
+        guard !Task.isCancelled, generation == activeGeneration else { return false }
+        guard self.item === item, player.currentItem === item else { return true }
+        let events = logs.access?.events ?? []
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "qaRateLog") { logRate(item, event: events.last) }
+        #endif
         let now = Date()
         var next = Transfer(received: events.reduce(Int64(0)) { $0 + max(0, $1.numberOfBytesTransferred) })
         // A resource-loader stream's bytes never reach the access log.
@@ -3599,7 +3612,7 @@ import CoreAudio
             next.httpStatus = upstream.status.flatMap { (400..<600).contains($0) ? $0 : nil }
             next.failure = upstream.failure ?? next.httpStatus.map { "HTTP \($0)" }
         }
-        if next.failure == nil, let error = item.errorLog()?.events.last, let date = error.date, now.timeIntervalSince(date) < 30 {
+        if next.failure == nil, let error = logs.error?.events.last, let date = error.date, now.timeIntervalSince(date) < 30 {
             // The loopback server behind the episode stopped listening: AVPlayer would keep trying it for 30 s.
             if error.errorDomain == NSURLErrorDomain,
                recoverLoopback(error.errorStatusCode, channel: channel, url: url, generation: activeGeneration, fromFailure: false) { return false }

@@ -229,9 +229,10 @@ import TVCore
                          keywords: ["badges", "4k", "hdr", "dolby vision", "atmos", "徽章", "媒体徽章"]))
         #if os(tvOS)
         list.append(flag("back_stays_in_app", TVBack.staysInAppKey, "Back Stays in the App", page: general, standard: false,
-                         anchor: "backStaysInApp", keywords: ["back", "exit", "返回", "退出"]))
+                         anchor: "backStaysInApp", keywords: ["back", "exit", "返回", "退出"],
+                         available: { _ in !TVBack.usesFloatingSidebar }))
         list.append(flag("press_back_twice_to_stop", TVBack.twiceToStopKey, "Press Back Twice to Stop", page: general, standard: false,
-                         anchor: "backStaysInApp", keywords: ["back", "player", "stop", "返回", "误触"]))
+                         anchor: "backTwiceToStop", keywords: ["back", "player", "stop", "返回", "误触"]))
         #endif
         #if os(iOS)
         list.append(flag("tab_bar_labels", PhoneTabs.labelsKey, "Tab Bar Labels", page: general, standard: true,
