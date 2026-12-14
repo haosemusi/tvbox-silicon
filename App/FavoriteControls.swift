@@ -1,42 +1,6 @@
 import SwiftUI
 import TVCore
 
-struct FavoriteHeartButton: View {
-    @Environment(Store.self) private var store
-    @Environment(\.favoriteKugouTrack) private var favoriteKugouTrack
-    let item: FavoriteItem
-    let name: String
-    /// Draws a dark badge so the heart stays readable on poster artwork.
-    var onArtwork = false
-    /// An empty artwork heart stays hidden until this is true. A saved heart ignores it.
-    var revealed = true
-    var iconSize: CGFloat?
-    var account: MusicAccount?
-    var body: some View {
-        let destination = kugouFavoriteDestination(for: item, account: account)
-        let on = destination.map { store.musicAccounts.isKugouFavorite($0.track, account: $0.account) } ?? store.favorites.contains(item)
-        let saving = destination.map { store.musicAccounts.isSavingKugouFavorite($0.track, account: $0.account) } ?? false
-        let shown = on || !onArtwork || revealed
-        Button {
-            if let destination { favoriteKugouTrack?(destination.account, destination.track) }
-            else { store.favorites.toggle(item) }
-        } label: {
-            Image(systemName: on ? "heart.fill" : "heart")
-                .font(onArtwork ? .system(size: 14, weight: .semibold) : iconSize.map { .system(size: $0, weight: .semibold) } ?? .title3)
-                .foregroundStyle(on ? Brand.rose : (onArtwork ? Color.white : Color.secondary))
-                .contentTransition(.symbolEffect(.replace))
-                .artworkBadge(onArtwork)
-        }
-        .buttonStyle(.plain)
-        .disabled(destination != nil && (favoriteKugouTrack == nil || saving || on))
-        .opacity(shown ? 1 : 0)
-        .allowsHitTesting(shown)
-        .accessibilityHidden(!shown)
-        .accessibilityLabel(destination == nil && on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
-        .accessibilityValue(destination != nil && on ? L10n.text("Added.") : "")
-    }
-}
-
 extension View {
     /// The round badge of a control drawn on poster artwork (the heart, a card's details and remove buttons): one size
     /// and one dark plate for all of them, so a row of them reads as a set. Off, a 44-point plain hit area.
@@ -140,6 +104,7 @@ struct ArtworkBadgeButton: View {
 struct FavoriteHeartButton: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.favoriteKugouTrack) private var favoriteKugouTrack
     let item: FavoriteItem
     let name: String
     /// Draws a dark badge so the heart stays readable on poster artwork.
@@ -147,6 +112,7 @@ struct FavoriteHeartButton: View {
     /// An empty artwork heart stays hidden until this is true. A saved heart ignores it.
     var revealed = true
     var iconSize: CGFloat?
+    var account: MusicAccount?
     @State private var heartScale: CGFloat = 1
     @State private var particleProgress: CGFloat = 0
     @State private var isCelebrating = false
@@ -159,13 +125,19 @@ struct FavoriteHeartButton: View {
     private var heartSize: CGFloat { onArtwork ? 14 : (iconSize ?? 20) }
 
     var body: some View {
-        let on = store.favorites.contains(item)
+        let destination = kugouFavoriteDestination(for: item, account: account)
+        let on = destination.map { store.musicAccounts.isKugouFavorite($0.track, account: $0.account) } ?? store.favorites.contains(item)
+        let saving = destination.map { store.musicAccounts.isSavingKugouFavorite($0.track, account: $0.account) } ?? false
         let shown = on || !onArtwork || revealed
         Button {
             guard !isCelebrating else { return }
-            store.favorites.toggle(item)
-            if !on {
-                startCelebration()
+            if let destination {
+                favoriteKugouTrack?(destination.account, destination.track)
+            } else {
+                store.favorites.toggle(item)
+                if !on {
+                    startCelebration()
+                }
             }
         } label: {
             ZStack {
@@ -185,10 +157,12 @@ struct FavoriteHeartButton: View {
             .artworkBadge(onArtwork)
         }
         .buttonStyle(.plain)
+        .disabled(destination != nil && (favoriteKugouTrack == nil || saving || on))
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
-        .accessibilityLabel(on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
+        .accessibilityLabel(destination == nil && on ? L10n.text("Remove %@ from favorites", name) : L10n.text("Add %@ to favorites", name))
+        .accessibilityValue(destination != nil && on ? L10n.text("Added.") : "")
         .task(id: celebrationID) {
             await runCelebration(id: celebrationID)
         }
