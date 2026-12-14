@@ -432,7 +432,7 @@ struct LiveSourceGrid: View {
                             hideButton(source)
                             if let entry = store.playlistSubscription(source) {
                                 Button(role: .destructive) { removing = (source, entry) } label: {
-                                    Label(L10n.text("Remove Playlist"), systemImage: "trash")
+                                    Label(L10n.text("Remove Playlist"), menuIcon: "trash")
                                 }
                             }
                         }
@@ -443,7 +443,7 @@ struct LiveSourceGrid: View {
 
     private func hideButton(_ source: LiveSource) -> some View {
         Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([source], hidden: true) } } label: {
-            Label(L10n.text("Hide"), systemImage: "eye.slash")
+            Label(L10n.text("Hide"), menuIcon: "eye.slash")
         }
     }
 }
@@ -559,6 +559,8 @@ struct ChannelListView: View {
     @State private var playlistGuide: String?
     @State private var guide: LiveGuide?
     @State private var editingGuide = false
+    /// The channel the list opens on, when the channel playing now is in it (#6197).
+    @State private var scrollTarget: String?
     private var waiting: Bool { channels.isEmpty && error == nil && (loading || !loaded) }
     private var groups: [String] { Array(Set(channels.map(\.group))).sorted() }
     private var filtered: [Channel] { matchingChannels(channels, group: group, query: query) }
@@ -612,11 +614,15 @@ struct ChannelListView: View {
                 }
                 if !filtered.isEmpty {
                     LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
-                        ForEach(filtered) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch) }
+                        ForEach(filtered) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch).id($0.id) }
                     }
+                    .scrollTargetLayout()
                 }
             }.pageContainer()
         }
+        // A long list opens on the channel playing now (#6197): coming back to it, the channel being watched was a
+        // long scroll away, and the list is the only place to pick another.
+        .scrollPosition(id: $scrollTarget, anchor: .center)
         .screenBackdrop()
         .catalogSearchable(text: $query, prompt: L10n.text("Search channels")).screenTitle(source.name)
         #if os(iOS)
@@ -630,7 +636,20 @@ struct ChannelListView: View {
         .environment(guide)
         .modifier(GuideAddressAlert(isPresented: $editingGuide, source: source, automatic: source.guide ?? playlistGuide, saved: applyGuide))
         .task(id: source.id) { if !loaded { await load() } }
+        // `initial`: a list whose channels are already there when it opens takes the playing one as well.
+        .onChange(of: channels.count, initial: true) { _, _ in openOnPlaying() }
         #endif
+    }
+    /// Opens the list on the channel playing now, once the list holds it (#6197), or, with the player closed, on the
+    /// one last watched from this playlist (kept by `Store.rememberLiveChannel`, not in incognito): the report's
+    /// case is coming back to the list after watching. Nothing when the channel is from another playlist, or a filter
+    /// leaves it out: a list that scrolled somewhere it had nothing to show would jump nowhere.
+    private func openOnPlaying() {
+        guard scrollTarget == nil else { return }
+        let shown = filtered
+        let target = store.playing.flatMap { playing in shown.first { $0.id == playing.id } }
+            ?? LastLiveChannel.load(from: Profiles.shared.currentDefaults).flatMap { $0.source == source.id ? $0.match(in: shown) : nil }
+        if let target { scrollTarget = target.id }
     }
     private var groupPinScope: String { PinnedTabs.scope(kind: "live", owner: source.id) }
     private var filterBar: some View {
@@ -1636,7 +1655,7 @@ struct LiveSourcesEditor: View {
                         .accessibilityAddTraits(isShown ? [.isSelected] : [])
                         .contextMenu {
                             if let entry = store.playlistSubscription(source) {
-                                Button(role: .destructive) { removing = entry } label: { Label(L10n.text("Remove Playlist"), systemImage: "trash") }
+                                Button(role: .destructive) { removing = entry } label: { Label(L10n.text("Remove Playlist"), menuIcon: "trash") }
                             }
                         }
                     }
@@ -1761,7 +1780,7 @@ struct LiveSourcesEditor: View {
         }
         .contextMenu {
             if let entry {
-                Button(role: .destructive) { removing = entry } label: { Label(L10n.text("Remove Playlist"), systemImage: "trash") }
+                Button(role: .destructive) { removing = entry } label: { Label(L10n.text("Remove Playlist"), menuIcon: "trash") }
             }
         }
         #if os(iOS)

@@ -434,7 +434,7 @@ struct DiscoverDetailView: View {
                 .accessibilityIdentifier(doubanScore == nil ? "rating.\(item.key)" : "rating.douban.\(item.key)")
                 #if !os(tvOS)
                 .contextMenu {
-                    Button(L10n.text("Match Douban Title"), systemImage: "link") { editingDouban = true }
+                    Button(L10n.text("Match Douban Title"), menuIcon: "link") { editingDouban = true }
                 }
                 #endif
             // A match with too few ratings has no score (#2901): the page showed nothing different
@@ -579,7 +579,7 @@ struct DiscoverDetailView: View {
         Menu {
             ForEach(seasons, id: \.number) { value in
                 Button { seasonNumber = value.number } label: {
-                    if current == value.number { Label(value.name, systemImage: "checkmark") } else { Text(value.name) }
+                    if current == value.number { Label(value.name, menuIcon: "checkmark") } else { Text(value.name) }
                 }
             }
         } label: {
