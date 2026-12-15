@@ -5,12 +5,22 @@ import TVCore
 struct PlaybackHistoryView: View {
     @Environment(Store.self) private var store
     @Environment(\.openRoute) private var openRoute
+    /// All, only videos, or only music (#6933).
+    @State private var kind = HistoryKind.all
     @State private var managing = false
     @State private var selected = Set<String>()
     @State private var confirmsDelete = false
     @State private var deletionIDs = Set<String>()
     private var history: PlaybackHistory { store.playbackHistory }
-    private var entries: [PlaybackHistoryEntry] { store.visibleHistory }
+    private var visibleEntries: [PlaybackHistoryEntry] { store.visibleHistory }
+    private var entries: [PlaybackHistoryEntry] {
+        visibleEntries.filter { kind.keeps($0, store: store) }
+    }
+    /// Whether the history holds both music and videos, so splitting them helps (#6933).
+    private var showsKindFilter: Bool {
+        let music = visibleEntries.filter { HistoryKind.music.keeps($0, store: store) }.count
+        return music > 0 && music < visibleEntries.count
+    }
 
     var body: some View {
         Group {
@@ -42,7 +52,9 @@ struct PlaybackHistoryView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { if managing { selectionBar.transition(.move(edge: .bottom).combined(with: .opacity)) } }
         .animation(.smooth(duration: 0.25), value: managing)
         #endif
-        .onChange(of: entries.isEmpty) { _, empty in if empty { managing = false; selected.removeAll() } }
+        .onChange(of: visibleEntries.isEmpty) { _, empty in if empty { managing = false; selected.removeAll() } }
+        // Once only music or only videos is left, the chips go and everything shows again (#6933).
+        .onChange(of: showsKindFilter) { _, shown in if !shown { kind = .all } }
         #if DEBUG
         // `-qaManageHistory 1` opens the page already managing, with the first two titles selected.
         .onAppear {
@@ -66,6 +78,7 @@ struct PlaybackHistoryView: View {
                 if let error = history.persistenceError {
                     StatusNotice(text: L10n.text("Unable to save playback history: %@", error))
                 }
+                if showsKindFilter { kindFilter }
                 header
                 LazyVGrid(columns: posterColumns, spacing: Layout.gridRowSpacing) {
                     ForEach(entries) { entry in
@@ -77,6 +90,21 @@ struct PlaybackHistoryView: View {
             }
             .pageContainer()
         }
+    }
+
+    /// All, Videos and Music, so music played from a listening source doesn't bury the videos watched (#6933).
+    private var kindFilter: some View {
+        ChipRow {
+            GlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(HistoryKind.allCases) { choice in
+                        Chip(title: choice.title, selected: kind == choice) { kind = choice }
+                            .accessibilityIdentifier("history.kind." + choice.rawValue)
+                    }
+                }
+            }.padding(.vertical, 4)
+        }
+        .tvFocusSection()
     }
 
     private var posterColumns: [GridItem] {
@@ -110,6 +138,11 @@ struct PlaybackHistoryView: View {
             }
         } else {
             ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    recentClearButtons
+                    Button(L10n.text("Clear history"), role: .destructive) { deletionIDs = Set(visibleEntries.map(\.id)); confirmsDelete = true }
+                } label: { Image(systemName: "ellipsis") }
+                .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: deleteChosen)
                 Button(L10n.text("Manage history"), systemImage: "checklist") { managing = true }.accessibilityIdentifier("history.manage")
             }
         }
@@ -149,6 +182,10 @@ struct PlaybackHistoryView: View {
                 Button(L10n.text("Done")) { managing = false; selected.removeAll() }
                     .controlButton(prominent: true).accessibilityIdentifier("history.manage")
             } else {
+                Menu {
+                    recentClearButtons
+                    Button(L10n.text("Clear history"), role: .destructive) { deletionIDs = Set(visibleEntries.map(\.id)); confirmsDelete = true }
+                } label: { Label(L10n.text("More"), systemImage: "ellipsis") }
                 Button { managing = true } label: {
                     Label(L10n.text("Manage history"), systemImage: "checklist").lineLimit(1).fixedSize()
                 }
@@ -156,6 +193,24 @@ struct PlaybackHistoryView: View {
             }
     }
     #endif
+
+    /// Clear the titles watched in the last hour, three hours, half a day or a day (#5653), each only while
+    /// something was watched in it. They go through the same confirmation as Clear history.
+    @ViewBuilder private var recentClearButtons: some View {
+        ForEach(HistoryClearSpan.allCases) { span in
+            let ids = Set(recentEntries(within: span.seconds).map(\.id))
+            Button(role: .destructive) { deletionIDs = ids; confirmsDelete = true } label: {
+                Label(L10n.text(span.title), menuIcon: "clock.arrow.circlepath")
+            }
+            .disabled(ids.isEmpty)
+        }
+    }
+
+    /// The visible titles whose newest record is within the last given number of seconds.
+    private func recentEntries(within seconds: TimeInterval) -> [PlaybackHistoryEntry] {
+        let since = Date().addingTimeInterval(-seconds)
+        return visibleEntries.filter { $0.updatedAt >= since }
+    }
 
     /// Selects or deselects while managing; otherwise the card resumes the title itself.
     private func tap(_ entry: PlaybackHistoryEntry) {
@@ -506,3 +561,54 @@ struct HistoryProgressBadge: View {
     }
 }
 #endif
+
+/// The spans of history that can be cleared at once: what was watched in the last hour, three hours,
+/// half a day or a day (#5653).
+enum HistoryClearSpan: CaseIterable, Identifiable {
+    case hour, threeHours, halfDay, day
+    var id: Self { self }
+    var seconds: TimeInterval {
+        switch self {
+        case .hour: 3600
+        case .threeHours: 3 * 3600
+        case .halfDay: 12 * 3600
+        case .day: 24 * 3600
+        }
+    }
+    var title: String {
+        switch self {
+        case .hour: "Clear the Last Hour"
+        case .threeHours: "Clear the Last 3 Hours"
+        case .halfDay: "Clear the Last 12 Hours"
+        case .day: "Clear the Last Day"
+        }
+    }
+}
+
+/// Which playback history entries the page shows: all, videos, or music (#6933).
+private enum HistoryKind: String, CaseIterable, Identifiable {
+    case all, videos, music
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: L10n.text("All")
+        case .videos: L10n.text("Videos")
+        case .music: L10n.text("Music")
+        }
+    }
+
+    /// Music is what resumes in the music player, as the history card decides it (#3407). An entry whose source is
+    /// gone is judged by the source's name.
+    @MainActor func keeps(_ entry: PlaybackHistoryEntry, store: Store) -> Bool {
+        switch self {
+        case .all: return true
+        case .videos: return !Self.isMusic(entry, store: store)
+        case .music: return Self.isMusic(entry, store: store)
+        }
+    }
+
+    @MainActor private static func isMusic(_ entry: PlaybackHistoryEntry, store: Store) -> Bool {
+        if let client = store.historyClient(entry) { return store.resumesInMusicPlayer(entry, client: client) }
+        return AudioSources.isCandidate(name: entry.context.sourceName, api: "")
+    }
+}

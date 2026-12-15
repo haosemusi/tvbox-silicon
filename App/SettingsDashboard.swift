@@ -422,6 +422,11 @@ struct ICloudSyncSettingsView: View {
         SettingsPage(title: L10n.text("iCloud Sync"), symbol: "icloud.fill", glassCards: true) {
             SettingsGroup(footer: status.explanation) {
                 if store.profile.isMain { syncSwitch }
+                if showsActivity, let sync = store.cloudSync {
+                    Button(L10n.text("Sync Now")) { Task { await sync.syncNow() } }
+                        .disabled(sync.activity.syncing)
+                        .accessibilityIdentifier("settings.iCloudSyncNow")
+                }
                 readOnlyRow(L10n.text("Status"), value: status.title, warning: status.warns)
                     .accessibilityIdentifier("settings.iCloudStatus")
                 if showsActivity {

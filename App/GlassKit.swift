@@ -53,9 +53,19 @@ private struct IdleEndingSearch: ViewModifier {
             .searchable(text: $text, isPresented: $presented,
                         placement: .navigationBarDrawer(displayMode: .always), prompt: Text(prompt))
             .onScrollByHand { endIfIdle() }
+            // On iPad the keyboard starts to hide as soon as a finger lands on the page, before the tap has ended. Ending
+            // search mode there took Recent Searches away from under the finger, so tapping a past search did nothing
+            // (#6812). The end waits until a tap has had time to land: a past search tapped fills the field, and the
+            // search stays.
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                endIfIdle()
+                pendingEnd?.cancel()
+                pendingEnd = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    if !Task.isCancelled { endIfIdle() }
+                }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in pendingEnd?.cancel() }
+            .onDisappear { pendingEnd?.cancel() }
     }
 
     private func endIfIdle() {
@@ -1363,13 +1373,13 @@ extension View {
         contextMenu {
             PinTabButton(pinned: pinned, toggle: pin)
             if canMoveLeft {
-                Button { move(-1) } label: { Label(L10n.text("Move Left"), systemImage: "arrow.left") }
+                Button { move(-1) } label: { Label(L10n.text("Move Left"), menuIcon: "arrow.left") }
             }
             if canMoveRight {
-                Button { move(1) } label: { Label(L10n.text("Move Right"), systemImage: "arrow.right") }
+                Button { move(1) } label: { Label(L10n.text("Move Right"), menuIcon: "arrow.right") }
             }
             Button(role: .destructive, action: hide) {
-                Label(L10n.text("Hide"), systemImage: "eye.slash")
+                Label(L10n.text("Hide"), menuIcon: "eye.slash")
             }
         }
     }
@@ -1753,8 +1763,9 @@ private actor PosterLoader {
 struct PosterImage: View {
     let url: URL?
     var headers: [String: String] = [:]
-    /// Shown until the image loads, and when there is none.
-    var symbol = "film"
+    /// Shown until the image loads, and when there is none. Nil for none: a backdrop blurred over a whole page, where
+    /// the symbol came out as a flat grey square in the middle of the screen.
+    var symbol: String? = "film"
     /// Receives the loaded cover's own width over height (not the frame's when fitted to `shape`), for a frame that shows
     /// the whole cover and for a list working out its covers' shape.
     var aspect: Binding<CGFloat?>? = nil
@@ -1869,7 +1880,7 @@ struct PosterImage: View {
     private func artwork(_ image: CGImage?) -> some View {
         GeometryReader { proxy in
             Image(decorative: baked(Self.cover(image, proxy.size), proxy.size), scale: 1).resizable()
-                .overlay { if image == nil { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
+                .overlay { if image == nil, let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
                 .preference(key: CardCoverHeightKey.self, value: proxy.size.height)
         }
     }
@@ -1907,7 +1918,7 @@ struct PosterImage: View {
     private func artwork(_ image: CGImage?) -> some View {
         ZStack {
             Color(white: 0.20)
-            Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55))
+            if let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) }
             if let image { Color.clear.overlay { Image(decorative: image, scale: 1).resizable().scaledToFill() } }
         }
         // A filled cover is wider than its frame; clip its drawing and its hit area, or the overflow

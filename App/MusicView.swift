@@ -34,6 +34,9 @@ struct MusicView: View {
     /// something else clears it.
     @State private var autoPlayQuery: String?
     @State private var showsSettings = false
+    /// Whether the page is scrolled down far enough for the Back to Top button (#6937).
+    @State private var scrolled = false
+    private static let pageTop = "music.top"
     /// Several songs found at once (#4486): added to a playlist, queued or liked together. Not on Apple TV, whose
     /// results sit under the keyboard; a song's long press adds it there.
     @State private var picker = MusicSongPicker(.list)
@@ -76,8 +79,10 @@ struct MusicView: View {
 
     var body: some View {
         let search = store.musicSearch
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                Color.clear.frame(height: 0).id(Self.pageTop)
                 #if os(tvOS)
                 let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !typed.isEmpty, typed != search.query {
@@ -100,6 +105,7 @@ struct MusicView: View {
             .glassRowInsets()
             .pageContainer()
         }
+        .scrolledDown(past: 120, into: $scrolled)
         .screenBackdrop()
         #if os(tvOS)
         .tvCatalogSearchable(text: $query, prompt: L10n.text("Song, artist, album or playlist")) {
@@ -219,6 +225,26 @@ struct MusicView: View {
         .musicPlayerInset()
         // What a lock in the Player Style menu means, once a locked style is picked there (#5373).
         .modifier(MusicSkinRefusalToast(picks: true))
+        #if !os(tvOS)
+        // A floating Back to Top button on the search results once scrolled down, as a source's video list has
+        // (#3156, #6937): a long song list is then one tap from the search field again. Not on tvOS, where a button
+        // appearing in the corner would take the remote's focus while scrolling.
+        .overlay(alignment: .bottomTrailing) {
+            if scrolled, !search.query.isEmpty {
+                Button { withAnimation(.smooth) { proxy.scrollTo(Self.pageTop, anchor: .top) } } label: {
+                    Image(systemName: "arrow.up").font(.headline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(16)
+                .accessibilityLabel(L10n.text("Back to Top"))
+                .accessibilityIdentifier("music.search.backToTop")
+                .transition(.opacity)
+            }
+        }
+        #endif
+        }
         #if os(tvOS)
         .onPlayPauseCommand { store.music.toggle() }
         #endif
@@ -700,6 +726,7 @@ struct MusicTrackRow: View {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
                 .background { Surface() }
+                .environment(store)
         }
         #else
         .contextMenu {
@@ -967,7 +994,10 @@ struct MusicCollectionLikeButton: View {
 
 struct MusicCollectionRow: View {
     let collection: MusicCollection
-    /// In Recently Played: takes this album or playlist out of it, from the row's menu.
+    /// In Liked Albums & Playlists: moves it to the top, from the row's menu (#6938).
+    var moveToTop: (() -> Void)?
+    /// In Recently Played: takes this album or playlist out of it, from the row's menu. Last, so its callers can
+    /// pass it as a trailing closure.
     var removeFromHistory: (() -> Void)?
 
     var body: some View {
@@ -990,6 +1020,9 @@ struct MusicCollectionRow: View {
         // On Apple TV, a long press.
         .contextMenu {
             MusicCollectionLikeButton(collection: collection)
+            if let moveToTop {
+                Button(action: moveToTop) { Label(L10n.text("Move to Top"), menuIcon: "arrow.up.to.line") }
+            }
             if let removeFromHistory { MusicRemoveFromHistoryButton(action: removeFromHistory) }
         }
     }
@@ -1028,7 +1061,7 @@ struct MusicLikedCollectionsView: View {
     static var title: String { L10n.text("Liked Albums & Playlists") }
 
     var body: some View {
-        let collections = store.favorites.musicCollections
+        let collections = store.favorites.orderedMusicCollections
         ScrollView {
             LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
                 #if os(tvOS)
@@ -1041,7 +1074,11 @@ struct MusicLikedCollectionsView: View {
                     EmptyResults(symbol: "heart", title: L10n.text("No Liked Albums or Playlists"),
                                  message: L10n.text("Like an album or playlist on its page, and it waits here."))
                 }
-                ForEach(collections) { MusicCollectionRow(collection: $0) }
+                ForEach(collections) { collection in
+                    // The one at the top has nowhere to move.
+                    MusicCollectionRow(collection: collection,
+                                       moveToTop: collection.id == collections.first?.id ? nil : { withAnimation(.smooth) { store.favorites.moveMusicCollectionToTop(collection) } })
+                }
             }
             .glassRowInsets()
             .pageContainer()

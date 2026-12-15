@@ -233,7 +233,7 @@ struct PlaybackView: View {
                                                                    replayRemote: replayRemote).environment(store)),
                                  roomFavorite: roomFavoriteAction,
                                  onReadyForDisplay: { session.setDisplayReady($0) },
-                                 mpvLayer: session.mpv?.layer, mpvAudio: session.mpv?.audioTracks ?? [],
+                                 mpvLayer: session.mpv?.layer, mpvEngineView: session.mpv?.engineView, mpvAudio: session.mpv?.audioTracks ?? [],
                                  mpvSubtitles: session.mpv?.subtitleTracks ?? [],
                                  mpvSubtitle: session.externalSubtitles.selected == nil ? session.mpv?.selectedSubtitle : nil,
                                  chooseMPVAudio: { session.chooseMPVAudio($0) }, chooseMPVSubtitle: { session.chooseMPVSubtitle($0) },
@@ -1076,7 +1076,13 @@ extension PlaybackWaitContent {
         // Until the first frame, the wait runs from the episode's start, so a wait view made again (the Mac's player view is
         // remade as the video gets ready) carries on where it was rather than starting over.
         let since = starting && !session.showsPicture ? session.openedAt : nil
-        return PlaybackWaitContent(artwork: artwork, starting: starting, showsWords: session.error == nil, appearAfter: starting ? 0.6 : 1.5,
+        // A stall's words wait 1.5 s, while AVKit's wheel shows first on Apple TV. mpv and AetherEngine play under a
+        // stand-in item that never waits (`MPVStandInItem`), so no wheel comes: there, the words come sooner.
+        var stallAfter = 1.5
+        #if os(tvOS)
+        if session.mpv != nil { stallAfter = 0.8 }
+        #endif
+        return PlaybackWaitContent(artwork: artwork, starting: starting, showsWords: session.error == nil, appearAfter: starting ? 0.6 : stallAfter,
                                    since: since, linesInChannelList: channelLines) { [session] elapsed in
             var wait = session.wait(elapsed: elapsed, resume: resume, linesHint: hint)
             wait.linesInChannelList = channelLines
@@ -1678,6 +1684,8 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     /// While mpv plays the file (`PlaybackSession.mpv`): its picture, under AVKit's controls, and its subtitle and
     /// audio tracks for the bar's menus (the AVPlayer item is only a stand-in, with none of its own).
     var mpvLayer: AVSampleBufferDisplayLayer? = nil
+    /// AetherEngine's picture when it plays in mpv's place (`MPVPlayback.engineView`).
+    var mpvEngineView: UIView? = nil
     var mpvAudio: [MPVTrack] = []
     var mpvSubtitles: [MPVTrack] = []
     /// The subtitle playing; nil: Off, or a subtitle file.
@@ -2049,7 +2057,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             coordinator.mpvView?.removeFromSuperview()
             coordinator.mpvView = nil
             if let mpvLayer, let container = controller.contentOverlayView {
-                let view = MPVLayerView(layer: mpvLayer)
+                let view = MPVLayerView(layer: mpvLayer, engineView: mpvEngineView)
                 view.isUserInteractionEnabled = false
                 view.frame = container.bounds
                 view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -2330,7 +2338,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         if !live {
             let chooseEngine = chooseEngine, engine = PlayerEngine.current
             more.append(UIMenu(title: L10n.text("Player Engine") + " · " + engine.title, image: MenuIcon.uiImage("cpu"),
-                               children: PlayerEngine.allCases.map { option in
+                               children: PlayerEngine.offered.map { option in
                 UIAction(title: option.title, state: option == engine ? .on : .off) { _ in chooseEngine(option) }
             }))
         }

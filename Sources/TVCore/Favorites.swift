@@ -192,6 +192,10 @@ extension FavoriteItem {
     /// Kept apart from the channel favorites document so older versions can still read and sync it.
     public private(set) var liveAreas: [FavoriteLiveArea] = []
     private static let liveAreasKey = "favoriteLiveAreas"
+    /// The order the viewer gave Liked Albums & Playlists by moving some to the top (#6938), by id. Kept apart from
+    /// `musicCollections`, whose order is when each was liked: iCloud merges that list newest first.
+    private var collectionOrder: [String] = []
+    private static let collectionOrderKey = "favoriteMusicCollectionsOrder"
     /// Artists liked from their pages, newest first (#5389). Kept apart from `items` for the same reason as the albums.
     public private(set) var musicArtists: [MusicLikedArtist] = []
     private static let artistsKey = "favoriteMusicArtists"
@@ -231,6 +235,7 @@ extension FavoriteItem {
         if let data = defaults.data(forKey: Self.liveAreasKey), let saved = try? JSONDecoder().decode([FavoriteLiveArea].self, from: data) {
             liveAreas = saved
         }
+        collectionOrder = defaults.stringArray(forKey: Self.collectionOrderKey) ?? []
         if let data = defaults.data(forKey: Self.artistsKey), let saved = try? JSONDecoder().decode([MusicLikedArtist].self, from: data) {
             musicArtists = saved
         }
@@ -507,6 +512,25 @@ extension FavoriteItem {
     }
 
     public func contains(_ collection: MusicCollection) -> Bool { musicCollections.contains { $0.id == collection.id } }
+
+    /// Liked Albums & Playlists as the page shows them: the ones moved to the top in that order, then the rest
+    /// newest first (#6938). An album liked since goes to the top, as it always has.
+    public var orderedMusicCollections: [MusicCollection] {
+        let liked = Set(musicCollections.map(\.id))
+        let placed = collectionOrder.filter { liked.contains($0) }
+        let rank = Dictionary(placed.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+        let fresh = musicCollections.filter { rank[$0.id] == nil }
+        let moved = musicCollections.filter { rank[$0.id] != nil }.sorted { rank[$0.id]! < rank[$1.id]! }
+        return fresh + moved
+    }
+
+    /// Moves a liked album or playlist to the top of Liked Albums & Playlists (#6938).
+    public func moveMusicCollectionToTop(_ collection: MusicCollection) {
+        guard musicCollections.contains(where: { $0.id == collection.id }) else { return }
+        let ids = orderedMusicCollections.map(\.id).filter { $0 != collection.id }
+        collectionOrder = [collection.id] + ids
+        defaults.set(collectionOrder, forKey: Self.collectionOrderKey)
+    }
 
     /// Likes an album or playlist, to the top, or unlikes it.
     public func toggle(_ collection: MusicCollection) {

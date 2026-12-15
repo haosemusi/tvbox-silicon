@@ -19,6 +19,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.8.53",
+          "buildVersion": "92",
+          "date": "2026-12-16",
+          "localizedDescription": "• 新增 AetherEngine 播放内核\n• 积分排行榜\n• 所有版本都能通过 Apple 登录\n• 画中画保留字幕和弹幕\n• 发现、收藏和观看记录\n• 播放器、直播和搜索\n• 音乐和小说\n• 其他修复\n\n• AetherEngine Joins the Player Engines\n• Points Leaderboard\n• Sign in with Apple Everywhere\n• Picture in Picture Keeps Subtitles\n• Discover, Favorites and History\n• Player, Live TV and Search\n• Music and Novels\n• Other Fixes",
+          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.53/Yingxia-1.8.53-ios.ipa",
+          "size": 247477722,
+          "sha256": "fb5748097bbda1ee6dfa51d232e2500d953f15266b2247796f31b2cdea74a170",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.8.52",
           "buildVersion": "91",
           "date": "2026-12-15",

@@ -4940,6 +4940,17 @@ struct VideoDetailView: View {
         EpisodeLabels.displayLabel(episodeLabels[episode.id] ?? EpisodeRow.title(episode.name))
     }
 
+    /// The title for Apple TV's single-line middle-truncated rows (#6801). A date-led netdisk name with no parsed label
+    /// truncates to the same "2026…[1](1)" for every episode, hiding the only part that tells them apart. Fall back to
+    /// that part (第5期下, E12, the air date) via `pickerTitle`; other platforms keep their existing title.
+    private func episodeDistinguishableTitle(_ episode: Episode) -> String {
+        #if os(tvOS)
+        if let label = episodeLabels[episode.id] { return EpisodeLabels.displayLabel(label) }
+        if let key = EpisodeLabels.pickerTitle(episode.name, label: nil) { return key }
+        #endif
+        return episodeTitle(episode)
+    }
+
     /// The episodes in the order the lists show them. Only the lists: Play and the next episode still follow the source.
     private func shownOrder(_ items: [Episode]) -> [Episode] { reversesEpisodes ? items.reversed() : items }
 
@@ -4986,7 +4997,10 @@ struct VideoDetailView: View {
                         .overlay(alignment: .topTrailing) { if saved?.status == .completed { DownloadedBadge().padding(4) } }
                         .accessibilityLabel(episode.name)
                     } else if longNames {
-                        EpisodeRow(name: episode.name, label: episodeTitle(episode), file: episodeDetails[episode.id],
+                        // #6801: on Apple TV a date-led netdisk name has no short label, and middle truncation keeps
+                        // only the identical head/tail. Show the part that tells episodes apart (第5期下, E12, date).
+                        let rowTitle = episodeDistinguishableTitle(episode)
+                        EpisodeRow(name: episode.name, label: rowTitle, file: episodeDetails[episode.id],
                                    current: episode.id == currentID, loading: loadingEpisode == episode.id, download: saved) {
                             startRequest { await play(episode) }
                         }
@@ -6175,6 +6189,9 @@ extension VideoDetailView {
     #if os(tvOS)
     private func tvEmbeddedEpisodes(_ embed: DetailEmbed) -> some View {
         let items = activeEpisodes
+        // A movie has no season for `embeddedTMDB` to load, so no stills: its tiles take the work's own landscape
+        // backdrop, which the page already shows, instead of a bare plate.
+        let backdrops = tmdb.episodeBackdrops.isEmpty ? [embed.work.backdrop].compactMap { $0 } : tmdb.episodeBackdrops
         let metadata = showsTMDBEpisodes ? tmdb.episodes(items) : [:]
         let current = displayedPlaybackContext?.episode(in: items)?.id
         return VStack(alignment: .leading, spacing: 12) {
@@ -6221,7 +6238,7 @@ extension VideoDetailView {
                             Button { startRequest { await play(episode) } } label: {
                                 TMDBEpisodeTile(name: episodeTitle(episode), info: metadata[episode.id], detail: episodeDetails[episode.id],
                                                 current: episode.id == current, loading: episode.id == loadingEpisode, width: 360,
-                                                backdrops: tmdb.episodeBackdrops, showsOverview: true, display: tmdbDisplay)
+                                                backdrops: backdrops, showsOverview: true, display: tmdbDisplay)
                             }
                             .tmdbCardButton()
                             .accessibilityIdentifier("discover.sources.episode")

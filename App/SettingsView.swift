@@ -627,6 +627,11 @@ private enum FormMetrics {
 enum KubaiSymbols {
     static let settings: [String: String] = [
         // Rows that came in after the table was made (Start Muted, Play Series Automatically, Show Source Text, Note, music source pages).
+        // Rows that came in after that (Points Leaderboard, Picture Aspect Ratio, Check Sources' Stop, a novel source's Save).
+        "trophy.fill": "k-trophy-amber",
+        "aspectratio": "k-crop-indigo",
+        "stop.circle": "k-stop-red",
+        "checkmark": "k-circle-check-green",
         "speaker.slash.fill": "k-volume-off-orange",
         "play.rectangle.on.rectangle.fill": "k-skip-forward-red",
         "character.textbox": "k-file-code-blue",
@@ -2456,7 +2461,7 @@ private extension FormSettingsView {
         add(.playbackRow("backgroundSound"), title: L10n.text("Play Sound in Background"), section: secPlayback,
             keywords: ["background", "audio", "sound", "后台", "音频", "声音"])
         add(.playbackRow("buttonAirPlay"), title: L10n.text("Player Buttons"), section: secPlayback,
-            keywords: ["buttons", "airplay", "picture size", "rotate", "screenshot", "save frame", "按钮", "投屏", "画面尺寸", "旋转", "截图"])
+            keywords: ["buttons", "airplay", "picture size", "rotate", "screenshot", "save frame", "favorite", "heart", "按钮", "投屏", "画面尺寸", "旋转", "截图", "收藏"])
         add(.playbackRow("keepControls"), title: L10n.text("Keep Controls Visible"), section: secPlayback,
             keywords: ["controls", "visible", "控制", "常显"])
         add(.playbackRow("controlsHideDelay"), title: L10n.text("Controls Hide After"), section: secPlayback,
@@ -2711,10 +2716,12 @@ struct PlaybackSettingsView: View {
     @StoredSetting(PlayerStartMuted.key) private var startsMuted = false
     @StoredSetting(PlayerButtons.airPlayKey) private var showsAirPlayButton = true
     @StoredSetting(PlayerButtons.pictureSizeKey) private var showsPictureSizeButton = true
+    @StoredSetting(PlayerButtons.pictureAspectKey) private var showsPictureAspectButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
     @StoredSetting(PlayerButtons.subtitlesKey) private var showsSubtitlesButton = true
     @StoredSetting(PlayerButtons.rotateKey) private var showsRotateButton = true
     @StoredSetting(PlayerButtons.saveFrameKey) private var showsSaveFrameButton = false
+    @StoredSetting(PlayerButtons.favoriteKey) private var showsFavoriteButton = true
     @StoredSetting(LockButtonSide.key) private var lockSide = LockButtonSide.left.rawValue
     @StoredSetting(PlaybackTags.key) private var showsTags = true
     @StoredSetting(PictureInPicturePreference.key) private var allowsPictureInPicture = true
@@ -2984,6 +2991,12 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.button.pictureSize")
                 .settingsAnchor(.playbackRow("buttonPictureSize"))
+                Toggle(isOn: $showsPictureAspectButton) {
+                    FormLabel(symbol: "aspectratio", tint: .indigo, title: L10n.text("Picture Aspect Ratio"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.button.pictureAspect")
+                .settingsAnchor(.playbackRow("buttonPictureAspect"))
                 if store.extrasUnlocked {
                     Toggle(isOn: $showsDanmakuButton) {
                         FormLabel(symbol: "text.bubble.fill", tint: .teal, title: L10n.text("Danmaku"))
@@ -3013,6 +3026,13 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.button.saveFrame")
                 .settingsAnchor(.playbackRow("buttonSaveFrame"))
+                // The heart on a live channel's picture (#6587), on unless turned off (#6916).
+                Toggle(isOn: $showsFavoriteButton) {
+                    FormLabel(symbol: "heart.fill", tint: .pink, title: L10n.text("Favorite"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.button.favorite")
+                .settingsAnchor(.playbackRow("buttonFavorite"))
             }
             SettingsGroup(footer: SettingsNote.playbackInfo + " " + L10n.text("Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.")) {
                 FormLink(symbol: "captions.bubble.fill", tint: .orange, title: L10n.text("Subtitle Style")) { SubtitleStyleView() }
@@ -5381,3 +5401,101 @@ struct FollowAlertsSettingsGroup: View {
     }
 }
 #endif
+
+// MARK: iCloud Sync section
+
+/// The iCloud switch with Sync Now under it, alike on every platform: when this device last synced, a spinner while
+/// Sync Now runs, how much of iCloud's 1 MB the app uses, iCloud refusing, and imported files that don't go.
+struct ICloudSyncSection: View {
+    @Environment(Store.self) private var store
+    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
+    /// Whether the switch is Settings search's iCloud target here (not on iPhone, where the dashboard tile is).
+    var anchored = false
+    @State private var used: Int?
+    @State private var unsynced: [String] = []
+
+    var body: some View {
+        SettingsGroup(footer: footer) {
+            #if os(tvOS)
+            switchRow
+            #else
+            if anchored { switchRow.settingsAnchor(.iCloudSync) } else { switchRow }
+            #endif
+            if syncsWithICloud, let sync = store.cloudSync {
+                syncNowRow(sync.activity)
+            }
+        }
+        // Measured when shown, after each Sync Now and when the list changes, never on every redraw.
+        .task(id: "\(syncsWithICloud) \(store.cloudSync?.activity.syncing == true) \(store.subscriptions.count)") { measure() }
+    }
+
+    @ViewBuilder private var switchRow: some View {
+        #if os(tvOS)
+        TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
+            .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
+        #else
+        Toggle(isOn: $syncsWithICloud) {
+            FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
+        }
+        .settingsSwitch()
+        .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
+        .accessibilityIdentifier("settings.iCloudSwitch")
+        #endif
+    }
+
+    @ViewBuilder private func syncNowRow(_ status: CloudSyncStatus) -> some View {
+        #if os(tvOS)
+        TVSettingsAction(title: L10n.text("Sync Now"), value: value(status), busy: status.syncing) { syncNow() }
+            .disabled(status.syncing)
+            .accessibilityIdentifier("settings.iCloudSyncNow")
+        #else
+        Button { syncNow() } label: {
+            BackupActionLabel(symbol: "arrow.triangle.2.circlepath", tint: .blue, title: L10n.text("Sync Now"),
+                              value: value(status), busy: status.syncing)
+        }
+        .formRowButton().tint(.primary).disabled(status.syncing)
+        .accessibilityIdentifier("settings.iCloudSyncNow")
+        #endif
+    }
+
+    private func value(_ status: CloudSyncStatus) -> String? {
+        status.syncing ? L10n.text("Syncing…") : status.lastSync.map(BackupNote.when)
+    }
+
+    private func syncNow() {
+        Task { await store.cloudSync?.syncNow() }
+    }
+
+    private func measure() {
+        guard syncsWithICloud, let sync = store.cloudSync else { used = nil; unsynced = []; return }
+        used = sync.usedBytes
+        unsynced = ImportedFiles.unsyncedNames(for: store.subscriptions.map(\.address), budget: store.importedFilesSyncBudget)
+    }
+
+    private var footer: String {
+        #if os(tvOS)
+        var lines = [L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.")]
+        #else
+        var lines = [SettingsNote.iCloud]
+        #endif
+        if syncsWithICloud, let status = store.cloudSync?.activity {
+            if status.unavailable {
+                lines.append(L10n.text("iCloud isn't available on this device. Sign in to iCloud in the system settings, then try Sync Now again."))
+            } else if status.full {
+                lines.append(L10n.text("The app's room in iCloud is full, so some changes can't sync. Imported files now take less of it."))
+            }
+            if let used {
+                let formatter = ByteCountFormatter()
+                formatter.countStyle = .memory
+                formatter.allowsNonnumericFormatting = false  // "0 KB", not "Zero KB"
+                let size = { (bytes: Int) in formatter.string(fromByteCount: Int64(bytes)) }
+                lines.append(L10n.text("Using %@ of %@ in iCloud.", size(used), size(CloudSync.storeLimit)))
+            }
+            if !unsynced.isEmpty {
+                lines.append(L10n.text("Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead.",
+                                       unsynced.joined(separator: ", ")))
+            }
+        }
+        return lines.joined(separator: "\n\n")
+    }
+}

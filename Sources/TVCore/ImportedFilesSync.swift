@@ -3,10 +3,20 @@ import Foundation
 /// Files added as subscriptions, carried to the viewer's other devices with the subscription list (#1235). Apple TV has
 /// no Files app, so a playlist or spider added from a file on an iPhone is the only way such a file reaches it.
 /// iCloud key-value storage holds 1 MB for everything the app syncs, so only text files go, compressed, first come
-/// first served up to `syncBudget`; a larger one stays on its device and says so where it is missing.
+/// first served up to `syncBudget(room:)`; a larger one stays on its device and says so where it is missing.
 extension ImportedFiles {
-    /// The compressed bytes all synced files may take together, leaving room for favorites, history and the rest.
-    nonisolated static let syncBudget = 160 * 1024
+    /// The compressed bytes all synced files may take together at least, leaving room for favorites, history and the rest.
+    nonisolated public static let syncBudget = 160 * 1024
+    /// The most they may take, when the other kinds leave that much of iCloud's room.
+    nonisolated public static let largestSyncBudget = 512 * 1024
+
+    /// The files' budget when `room` bytes of iCloud are free for them (`CloudSync.room(for:)`), nil when that isn't
+    /// known. In 64 KB steps, so two devices that see the store a little differently still pick the same files.
+    nonisolated public static func syncBudget(room: Int?) -> Int {
+        guard let room else { return syncBudget }
+        let step = 64 * 1024
+        return min(max(room / step * step, syncBudget), largestSyncBudget)
+    }
 
     /// The files the given subscription addresses name, by file name, as text: the ones that fit, in list order.
     /// A config picked with its supporting scripts (#2902) names them beside itself (`./x.js`), but only the
@@ -14,12 +24,12 @@ extension ImportedFiles {
     /// what is left of the budget — otherwise the config arrives on another device without its script (#4651).
     /// Names in `excluding` are subscriptions the viewer kept on this device, so neither they nor scripts only
     /// they name go up.
-    @MainActor public static func syncedTexts(for addresses: [String], excluding excluded: Set<String> = []) -> [String: String] {
+    @MainActor public static func syncedTexts(for addresses: [String], excluding excluded: Set<String> = [], budget: Int = syncBudget) -> [String: String] {
         var texts: [String: String] = [:], used = 0
         for address in addresses {
             guard let url = URL(string: address), let file = file(for: url), texts[file.lastPathComponent] == nil,
                   !excluded.contains(file.lastPathComponent), let entry = syncEntry(file) else { continue }
-            guard used + entry.compressed <= syncBudget else { continue }
+            guard used + entry.compressed <= budget else { continue }
             used += entry.compressed
             texts[file.lastPathComponent] = entry.text
         }
@@ -30,11 +40,24 @@ extension ImportedFiles {
         for name in names() where texts[name] == nil && !excluded.contains(name) && isScript(URL(fileURLWithPath: name))
             && named.contains(where: { mentions($0, name) }) {
             guard let file = file(named: name), let entry = syncEntry(file),
-                  used + entry.compressed <= syncBudget else { continue }
+                  used + entry.compressed <= budget else { continue }
             used += entry.compressed
             texts[name] = entry.text
         }
         return texts
+    }
+
+    /// The files the given subscription addresses name that are on this device but don't go to iCloud: past what is left
+    /// of the budget, or not text. For Settings, so the viewer knows which ones to add by web address instead.
+    @MainActor public static func unsyncedNames(for addresses: [String], budget: Int = syncBudget) -> [String] {
+        let synced = syncedTexts(for: addresses, budget: budget)
+        var seen: Set<String> = []
+        return addresses.compactMap { address in
+            guard let url = URL(string: address), let file = file(for: url), FileManager.default.fileExists(atPath: file.path) else { return nil }
+            let name = file.lastPathComponent
+            guard synced[name] == nil, seen.insert(name).inserted else { return nil }
+            return name
+        }
     }
 
     /// Whether `text` holds the UTF-8 bytes of `name`.
@@ -75,8 +98,8 @@ extension ImportedFiles {
         let stamp = "\(size)|\(values.contentModificationDate?.timeIntervalSince1970 ?? 0)"
         if let cached = syncEntries[file.path], cached.stamp == stamp { return cached.entry }
         var entry: (text: String, compressed: Int)?
-        // A file far past the budget can't compress into it; don't read it at all.
-        if size <= syncBudget * 12, let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8),
+        // A file far past the largest budget can't compress into it; don't read it at all.
+        if size <= largestSyncBudget * 8, let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8),
            let packed = try? (data as NSData).compressed(using: .lzfse) {
             entry = (text, packed.length)
         }

@@ -7,6 +7,8 @@ import Observation
     func data(forKey key: String) -> Data?
     func set(_ data: Data?, forKey key: String)
     @discardableResult func synchronize() -> Bool
+    /// Every key and value in the store, to tell how much of iCloud's room it takes.
+    var dictionaryRepresentation: [String: Any] { get }
 }
 
 extension NSUbiquitousKeyValueStore: CloudValueStore {}
@@ -145,6 +147,8 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     let key: String
     let file: URL
     let delay: Duration
+    /// The most compressed bytes this kind's ledger may take in iCloud.
+    let limit: Int
     let modifiedAt: ((Value) -> Date)?
     let movedAt: ((Value) -> Date)?
     let excludedIDs: Set<String>
@@ -157,10 +161,10 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// Set by `rejoin()`: the next flush restores cloud items absent locally instead of stamping them removed.
     var rejoining = false
 
-    init(key: String, file: URL, delay: Duration, modifiedAt: ((Value) -> Date)?, movedAt: ((Value) -> Date)?,
+    init(key: String, file: URL, delay: Duration, limit: Int, modifiedAt: ((Value) -> Date)?, movedAt: ((Value) -> Date)?,
          excludedIDs: Set<String>, current: @escaping @MainActor () -> [String: Value],
          apply: @escaping @MainActor ([CloudSyncItem<Value>], Date) -> Void) {
-        self.key = key; self.file = file; self.delay = delay; self.current = current; self.apply = apply
+        self.limit = limit; self.key = key; self.file = file; self.delay = delay; self.current = current; self.apply = apply
         self.modifiedAt = modifiedAt; self.movedAt = movedAt
         self.excludedIDs = excludedIDs
         ledger = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(CloudSyncLedger<Value>.self, from: $0) } ?? CloudSyncLedger()
@@ -232,8 +236,8 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
 
     private func push(_ cloud: any CloudValueStore) -> CloudSync.ChannelIssue? {
         guard let data = CloudSync.encode(ledger) else { return .invalidData }
-        guard data.count <= CloudSync.valueLimit else {
-            Diagnostics.shared.record(.warning, "icloud", "\(key) is \(data.count) bytes, over the \(CloudSync.valueLimit) byte limit; not synced")
+        guard data.count <= limit else {
+            Diagnostics.shared.record(.warning, "icloud", "\(key) is \(data.count) bytes, over the \(limit) byte limit; not synced")
             return .valueLimit
         }
         cloud.set(data, forKey: key)
@@ -268,10 +272,16 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
 
     nonisolated public static let enabledKey = "iCloudSync.enabled"
     /// iCloud allows 1 MB per app; every kind together has to fit.
-    nonisolated static let valueLimit = 256 * 1024
+    nonisolated public static let valueLimit = 256 * 1024
+    /// iCloud key-value storage's whole room for the app, keys included.
+    nonisolated public static let storeLimit = 1024 * 1024
+    /// Kept free when one kind takes what the others leave (`room(for:)`), so they can grow between its writes.
+    nonisolated static let headroom = 128 * 1024
     nonisolated static let removalLifetime: TimeInterval = 90 * 24 * 3600
 
     private let cloud: any CloudValueStore
+    /// What Settings shows about syncing: when, whether it is running now, and what iCloud refused.
+    public let activity = CloudSyncStatus()
     private let directory: URL
     private let defaults: UserDefaults
     @ObservationIgnored private var channels: [String: any CloudSyncChannel] = [:]
@@ -281,7 +291,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// `start()` ran: the saved subscriptions are loaded and the notifications are heard.
     @ObservationIgnored private var started = false
     private var requestAccepted: Bool?
-    private var quotaWarning = false
+    private var quotaWarning = false { didSet { activity.full = quotaWarning } }
     private var channelIssues: [String: ChannelIssue] = [:]
 
     /// When this app session last processed an update delivered by the system's iCloud store.
@@ -324,7 +334,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// date instead of upload time; it also reads that date from older versions' ledger records. `movedAt` orders a
     /// reading place by when it moved and its other edits by when they were noticed (see `CloudSyncLedger.note`).
     /// `excluding` retires item IDs from an existing channel without turning their old ledger entries into removals.
-    public func register<Value: Codable & Equatable & Sendable>(_ key: String, content: Content? = nil, delay: Duration = .seconds(3),
+    public func register<Value: Codable & Equatable & Sendable>(_ key: String, content: Content? = nil, delay: Duration = .seconds(3), limit: Int = CloudSync.valueLimit,
                                                                 modifiedAt: ((Value) -> Date)? = nil,
                                                                 movedAt: ((Value) -> Date)? = nil,
                                                                 excluding excludedIDs: Set<String> = [],
@@ -332,7 +342,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
                                                                 apply: @escaping @MainActor ([CloudSyncItem<Value>]) -> Void) {
         let cloudKey = "sync." + key
         if channels[cloudKey] == nil { order.append(cloudKey) }
-        channels[cloudKey] = SyncChannel(key: cloudKey, file: directory.appending(path: key + ".json"), delay: delay, modifiedAt: modifiedAt,
+        channels[cloudKey] = SyncChannel(key: cloudKey, file: directory.appending(path: key + ".json"), delay: delay, limit: limit, modifiedAt: modifiedAt,
                                          movedAt: movedAt, excludedIDs: excludedIDs, current: current) { [weak self] items, now in
             apply(items)
             if let content { self?.lastMerge[content] = now }
@@ -355,6 +365,46 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
         flush()
     }
 
+    /// Sync Now in Settings: sends what is waiting, asks iCloud for what changed on other devices and merges every kind.
+    /// iCloud trades in the background and what it brings arrives as a notification that `receive` merges, so the
+    /// spinner stays a moment for that answer before iCloud is asked again.
+    public func syncNow(answerWait: Duration = .seconds(1)) async {
+        guard started, isEnabled, !isSuspended, !activity.syncing else { return }
+        activity.syncing = true
+        defer { activity.syncing = false }
+        quotaWarning = false
+        cancelPending()
+        refresh()
+        flush()
+        try? await Task.sleep(for: answerWait)
+        guard isEnabled, !isSuspended else { return }
+        refresh()
+        activity.lastSync = Date()
+    }
+
+    /// The bytes iCloud holds for the app now, keys included.
+    public var usedBytes: Int {
+        cloud.dictionaryRepresentation.reduce(0) { $0 + Self.size(key: $1.key, value: $1.value) }
+    }
+
+    /// What iCloud's room leaves for `key` once every other value is in, less headroom for them to grow; nil once iCloud
+    /// said the store is full, so the kind takes only its fixed share until Sync Now.
+    public func room(for key: String) -> Int? {
+        guard !activity.full else { return nil }
+        let key = "sync." + key
+        let others = cloud.dictionaryRepresentation.reduce(0) { $1.key == key ? $0 : $0 + Self.size(key: $1.key, value: $1.value) }
+        return Self.storeLimit - Self.headroom - others
+    }
+
+    nonisolated private static func size(key: String, value: Any) -> Int {
+        let bytes = switch value {
+        case let data as Data: data.count
+        case let text as String: text.utf8.count
+        default: 16
+        }
+        return key.utf8.count + bytes
+    }
+
     /// The app is back in front: asks iCloud for what changed while it was away, as Apple advises. What that
     /// brings arrives as a notification that `receive` merges, an account change included — a viewer switch on
     /// an Apple TV, whose sessions run for days (#584) — so nothing is merged here, and coming back costs no
@@ -363,6 +413,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     public func refresh() {
         guard started, isEnabled, !isSuspended else { return }
         requestAccepted = cloud.synchronize()
+        activity.unavailable = !requestAccepted
     }
 
     /// Something changed on this device; it goes up after its kind's pause.
@@ -432,6 +483,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
             if flush(reason == NSUbiquitousKeyValueStoreInitialSyncChange ? nil : keys.map(Set.init), now: now) {
                 requestAccepted = true
                 lastCloudUpdate = now
+                activity.lastSync = now
             }
         default:
             flush(keys.map(Set.init), now: now)
@@ -457,4 +509,17 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
         guard let json = try? (data as NSData).decompressed(using: .lzfse) as Data else { return nil }
         return try? JSONDecoder().decode(type, from: json)
     }
+}
+
+/// What Settings shows about iCloud sync. Kept apart from `CloudSync` so only its few values are observed.
+@MainActor @Observable public final class CloudSyncStatus {
+    /// When this device last traded changes with iCloud; nil until it has this launch.
+    public internal(set) var lastSync: Date?
+    /// Sync Now is running.
+    public internal(set) var syncing = false
+    /// iCloud refused to sync: no iCloud account on the device, or a build without iCloud.
+    public internal(set) var unavailable = false
+    /// iCloud said the app's 1 MB is full.
+    public internal(set) var full = false
+    nonisolated init() {}
 }
