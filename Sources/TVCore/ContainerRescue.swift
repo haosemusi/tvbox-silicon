@@ -111,6 +111,8 @@ public enum ContainerRescue {
         case live(URL)
         /// An HTML page: the source handed out a video site's page, not its video.
         case webPage
+        /// The server refused the first bytes. Preserve its status when AVPlayer only reports an unknown format.
+        case httpFailure(Int)
         /// Nothing more to try; why, for the report.
         case nothing(String)
     }
@@ -165,7 +167,7 @@ public enum ContainerRescue {
                 return .nothing("head \(Diagnostics.describe(error))")
             }
         }
-        guard (200..<300).contains(head.status) else { return .nothing("status=\(head.status)") }
+        guard (200..<300).contains(head.status) else { return .httpFailure(head.status) }
         let kind = MediaSniff.kind(head.bytes)
         Diagnostics.shared.record(.info, "player", "unopened link sniffed kind=\(kind.label) host=\(url.host() ?? "-") type=\(head.contentType ?? "-") ranges=\(head.ranged) hinted=\(hinted)")
         switch kind {

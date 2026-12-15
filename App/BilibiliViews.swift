@@ -864,6 +864,16 @@ struct BilibiliRelatedRow: View {
     let client: CatalogClient
     @State private var videos: [Video] = []
     var body: some View {
+        SourceRelatedRow(videos: videos, client: client)
+            .task(id: bvid) { videos = (try? await BilibiliAPI.related(bvid: bvid)) ?? [] }
+    }
+}
+
+/// A source's suggestions, with their artwork, at the foot of a video page.
+struct SourceRelatedRow: View {
+    let videos: [Video]
+    let client: CatalogClient
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !videos.isEmpty {
                 Text(L10n.text("Related Videos")).font(.headline)
@@ -884,7 +894,6 @@ struct BilibiliRelatedRow: View {
                 #endif
             }
         }
-        .task(id: bvid) { videos = (try? await BilibiliAPI.related(bvid: bvid)) ?? [] }
     }
 
     private var tiles: some View {
@@ -892,6 +901,7 @@ struct BilibiliRelatedRow: View {
             ForEach(videos) { video in
                 RouteLink { CatalogDestination(video: video, client: client) } label: { BilibiliVideoTile(video: video) }
                     .cardButton()
+                    .accessibilityIdentifier("source.related." + video.id)
             }
         }
         .padding(.vertical, 12)

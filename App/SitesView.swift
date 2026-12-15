@@ -2533,7 +2533,7 @@ struct SiteView: View {
                                 startRequest { await browser.load(.list(category: id, query: "", page: 1), client: client) }
                             }
                         }
-                        if !browser.query.isEmpty {
+                        if !browser.query.isEmpty, !site.hidesGlobalSearch {
                             Button { expandSearch(browser.query) } label: {
                                 Label(L10n.text("Global Search"), systemImage: "magnifyingglass")
                             }
@@ -2632,7 +2632,7 @@ struct SiteView: View {
         .toolbar {
             // Handed the store: UIKit can size a bar item before SwiftUI gives it the page's environment, and these
             // buttons read Store first thing (a TestFlight crash on iPhone).
-            if !showsBilibiliTVSpace {
+            if !showsBilibiliTVSpace, !site.hidesSourceActions {
                 Group {
                     PinSourceButton(site: site, origin: origin)
                     HideSourceButton(site: site, origin: origin)
@@ -3867,7 +3867,7 @@ struct VideoDetailView: View {
             // Play would, once per visit to the page (#1168); a series too, with Play Series Automatically (#6535).
             if WatchPage.autoPlaysOnPad, !watchLayout, autoPlays, !autoPlayed, store.resumingHistoryID == nil, store.playing == nil,
                activeEpisodes.count <= 1 || autoPlaysSeries, let detail,
-               let first = watchHistory?.continuation(in: detail.episodes) ?? activeEpisodes.first ?? detail.episodes.first {
+               let first = youtubeStart ?? watchHistory?.continuation(in: detail.episodes) ?? activeEpisodes.first ?? detail.episodes.first {
                 autoPlayed = true
                 startRequest { await play(first) }
             }
@@ -3962,8 +3962,8 @@ struct VideoDetailView: View {
                 if detail != nil {
                     bilibiliSourceActions
                     episodePanel
-                    sourceRelated
                     tmdbExtras
+                    sourceRelated
                 } else if let error {
                     errorCard(error).padding(.top, 12)
                 } else {
@@ -4137,7 +4137,14 @@ struct VideoDetailView: View {
                         // offer the same episode on the next one, by the same rules automatic line
                         // fallback uses (#2560) — exact name, else episode number, else a single-episode
                         // film. Not for sign-in failures: another line of the same drive needs the same sign-in.
-                        if issue.signIn == nil, issue.ownSignIn == nil, let next = nextLineEpisode(after: issue.episode) {
+                        if let url = youtubeWatchURL(for: issue.episode) {
+                            #if os(iOS)
+                            Link(destination: url) {
+                                Label("YouTube", systemImage: "arrow.up.right.square")
+                            }
+                            .accessibilityIdentifier("playbackIssue.youtube")
+                            #endif
+                        } else if issue.signIn == nil, issue.ownSignIn == nil, let next = nextLineEpisode(after: issue.episode) {
                             Button(L10n.text("Try Another Line")) {
                                 selectedFlag = next.flag
                                 startRequest { await play(next) }
@@ -4338,9 +4345,16 @@ struct VideoDetailView: View {
             }
         }
     }
-    /// Bilibili's related videos, after the episodes.
+    /// Related videos open their own detail pages, separately from the current video's lines.
     @ViewBuilder private var sourceRelated: some View {
-        if client.site.isBilibili, let detail, BilibiliAPI.isVideo(detail.id) { BilibiliRelatedRow(bvid: detail.id, client: client) }
+        if client.site.isBilibili, let detail, BilibiliAPI.isVideo(detail.id) {
+            BilibiliRelatedRow(bvid: detail.id, client: client)
+        } else if let related = detail?.related, !related.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                if client.site.sourceKey.lowercased() == "youtube" { Divider() }
+                SourceRelatedRow(videos: related.map(\.video), client: client)
+            }
+        }
     }
     /// The lookup's progress or its question, then TMDB's cast, facts and notice, under the page's own content.
     @ViewBuilder private var tmdbStatus: some View {
@@ -4348,7 +4362,7 @@ struct VideoDetailView: View {
     }
     /// Douban rates films and series, not the short dramas, uploads and music TMDB's lookup skips.
     private func doubanApplies(_ detail: Video) -> Bool {
-        guard !TMDBMatch.skipsSource(key: client.site.key, api: client.site.api) else { return false }
+        guard !TMDBMatch.skipsSource(client.site) else { return false }
         let request = TMDBMatch.Request(video: detail, listVideo: video,
                                         source: TMDBMatch.SourceRef(key: client.site.key, name: client.site.name))
         return !TMDBMatch.labeledNotOnTMDB(request)
@@ -4564,7 +4578,7 @@ struct VideoDetailView: View {
         if let detail {
             // The episode watched last, or the next one once it is finished, so Play continues the video instead of
             // starting the line again (#593).
-            let continuation = watchHistory?.continuation(in: detail.episodes)
+            let continuation = continuationEpisode(in: detail)
             if let first = continuation ?? activeEpisodes.first ?? detail.episodes.first {
                 let continues = first.id == continuation?.id
                 // Beside the poster on a phone there is no room for both labels: Download drops to its icon.
@@ -5232,10 +5246,31 @@ struct VideoDetailView: View {
         let video = currentVideo()
         return store.playbackHistory.crossSourcePosition(for: episode, among: video.episodes, title: video.name, year: video.year)
     }
+    private func continuationEpisode(in video: Video) -> Episode? {
+        guard let saved = watchHistory?.continuation(in: video.episodes) else { return nil }
+        return youtubeStart == nil ? saved : activeEpisodes.first ?? saved
+    }
+
+    private func youtubeWatchURL(for episode: Episode) -> URL? {
+        #if os(iOS)
+        guard client.site.sourceKey.lowercased() == "youtube",
+              episode.address.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil else { return nil }
+        return URL(string: "https://www.youtube.com/watch?v=\(episode.address)")
+        #else
+        return nil
+        #endif
+    }
+
+    private var youtubeStart: Episode? {
+        guard let detail else { return nil }
+        return EpisodePlaylist(detail.episodes).youtubeStart(for: client.site.sourceKey, videoID: detail.id)
+    }
+
     /// The line of the episode playing, else of the one watched last, while the details still have it: the page opens
     /// on that line so the episode shows in its list, not on the first line (#362).
     private var watchedFlag: String? {
         guard let episodes = detail?.episodes else { return nil }
+        if playingContext == nil, let youtubeStart { return youtubeStart.flag }
         return displayedPlaybackContext?.episode(in: episodes)?.flag
     }
     /// The line naming the season this title names, when the lines are seasons (第1季…第4季 under a
@@ -5257,26 +5292,24 @@ struct VideoDetailView: View {
         let playerWidth = containerWidth > 0 ? containerWidth : 390
         let picture = playerSession?.subtitles.pictureSize ?? .zero
         let playerHeight = PictureShape.height(forWidth: playerWidth, picture: picture)
-        ZStack(alignment: .top) {
-            if !fullScreen {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: playerHeight)
-                    ScrollView { watchDetails.padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 24) }
-                        .scrollIndicators(.never)
-                        #if DEBUG
-                        .modifier(QAScrollToFoot())
-                        #endif
-                }
-            }
+        // Place the player and the scroll viewport in one layout. In particular an
+        // inline failure's controls must not draw over the first line of the title.
+        VStack(spacing: 0) {
             watchPlayer
                 .frame(height: fullScreen ? nil : playerHeight)
                 .frame(maxWidth: .infinity, maxHeight: fullScreen ? .infinity : nil, alignment: .top)
+                .clipped()
+            if !fullScreen {
+                ScrollView { watchDetails.padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 24) }
+                    .scrollIndicators(.never)
+                    #if DEBUG
+                    .modifier(QAScrollToFoot())
+                    #endif
+            }
         }
-        // The status bar's strip above the player is the player's black.
-        .background(alignment: .top) { Color.black.frame(height: playerHeight).ignoresSafeArea(edges: .top) }
         .background { if fullScreen { Color.black.ignoresSafeArea() } }
-        // The clock and battery stay above the player, light on its black as iOS picks in either appearance (#514);
-        // in Full Screen the player shows them with its controls (#901).
+        // The clock and battery stay above the player, over the page's own canvas, so the strip matches the details
+        // below it; in Full Screen the player shows them with its controls (#901).
         .toolbar(.hidden, for: .navigationBar)
         .background { EdgeSwipeBack(enabled: !fullScreen, pictureHeight: playerHeight, goBack: { dismiss() }) }
         .toolbar(.hidden, for: .tabBar)
@@ -5390,6 +5423,9 @@ struct VideoDetailView: View {
     /// The cover's Play: where the viewer stopped (the next episode once that one is finished), else the line's
     /// first episode.
     private func playWatchCover() {
+        if youtubeStart != nil, let chosen = activeEpisodes.first {
+            startRequest { await play(chosen) }; return
+        }
         if let watchHistory, watchHistory.completed, let next = detail.flatMap({ watchHistory.continuation(in: $0.episodes) }) {
             startRequest { await play(next) }; return
         }
@@ -5449,34 +5485,46 @@ struct VideoDetailView: View {
                     watchEpisodes
                 }
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    compactDetailTitle
-                    VideoSourceFacts(facts: heroFacts, source: sourceName)
-                        .font(.footnote).foregroundStyle(.secondary)
-                    DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 14).transition(.opacity)
-                    mediaBadgeRow()
-                }
-                bilibiliSourceActions
-                // Once the details are in, even with no episodes: the heart and Change Source need none (#5490).
-                if detail != nil { watchPlates }
-                playbackBanner
-                tmdbStatus
-                if let detail { watchSynopsis(detail) }
-                if detail != nil {
-                    watchEpisodes
-                    tmdbExtras.padding(.top, 6)
-                } else if let error {
-                    errorCard(error)
-                } else {
-                    DetailSkeleton()
-                }
+                watchTitleBlock
+                watchActionsBlock
+                watchEpisodeBlock
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Its buttons are Liquid Glass, like the player's above them (#293).
         .environment(\.glassControls, true)
         .animation(.smooth(duration: 0.45), value: tmdb.details)
         .animation(.smooth(duration: 0.3), value: tmdb.phase)
+    }
+
+    private var watchTitleBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            compactDetailTitle
+            VideoSourceFacts(facts: heroFacts, source: sourceName)
+                .font(.footnote).foregroundStyle(.secondary)
+            DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 14).transition(.opacity)
+            mediaBadgeRow()
+        }
+    }
+
+    @ViewBuilder private var watchActionsBlock: some View {
+        bilibiliSourceActions
+        // The heart and Change Source need no episodes (#5490).
+        if detail != nil { watchPlates }
+        playbackBanner
+        tmdbStatus
+        if let detail { watchSynopsis(detail) }
+    }
+
+    @ViewBuilder private var watchEpisodeBlock: some View {
+        if detail != nil {
+            watchEpisodes
+            tmdbExtras.padding(.top, 6)
+            sourceRelated.padding(.top, 6)
+        } else if let error {
+            errorCard(error)
+        } else {
+            DetailSkeleton()
+        }
     }
 
     #if DEBUG
@@ -6777,8 +6825,8 @@ extension VideoDetailView {
                     VStack(alignment: .leading, spacing: 44) {
                         bilibiliSourceActions
                         episodePanel.id("episodes")
-                        sourceRelated
                         tmdbExtras
+                        sourceRelated
                     }
                     .padding(.horizontal, TVDetailMetrics.gutter)
                 }
@@ -6914,7 +6962,7 @@ extension VideoDetailView {
 
     /// Play, or Continue the part watched last, as wide as the actions under it.
     @ViewBuilder private var bilibiliTVPlay: some View {
-        let continuation = detail.flatMap { watchHistory?.continuation(in: $0.episodes) }
+        let continuation = detail.flatMap { continuationEpisode(in: $0) }
         if let detail, let first = continuation ?? activeEpisodes.first ?? detail.episodes.first {
             Button { startRequest { await play(first) } } label: {
                 HStack(spacing: 12) {
@@ -7244,8 +7292,8 @@ extension VideoDetailView {
                         if detail != nil {
                             bilibiliSourceActions
                             episodePanel
-                            sourceRelated
                             tmdbExtras
+                            sourceRelated
                         } else if let error {
                             errorCard(error)
                         }
@@ -7306,7 +7354,7 @@ extension VideoDetailView {
 
     /// Play, or Continue the episode watched last, as wide as the plates under it; Retry when the details failed.
     @ViewBuilder private var macPlay: some View {
-        let continuation = detail.flatMap { watchHistory?.continuation(in: $0.episodes) }
+        let continuation = detail.flatMap { continuationEpisode(in: $0) }
         if let detail, let first = continuation ?? activeEpisodes.first ?? detail.episodes.first {
             Button { startRequest { await play(first) } } label: {
                 HStack(spacing: 8) {

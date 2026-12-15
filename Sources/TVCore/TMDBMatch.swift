@@ -88,10 +88,15 @@ public enum TMDBMatch {
         return namesAWork ? core : name
     }
 
-    /// Sources whose videos aren't on TMDB: the recommended sources that say so (`yingxia.tmdb` false: short dramas,
-    /// uploads), and music, audiobook and radio sources. Each subscription picks its own keys, so such a source is known by
-    /// its spider (csp_MusicGuard, csp_Tingshu275Guard); never by its name, which would skip video sources that happen to
+    /// Sources whose videos aren't on TMDB: sources that say so in their own entry (`yingxia.tmdb` false, such as a
+    /// YouTube or upload source), and music, audiobook and radio sources. A source can opt out from any subscription,
+    /// not only Yingxia's recommended list. Each subscription picks its own keys, so a music source is known by its
+    /// spider (csp_MusicGuard, csp_Tingshu275Guard); never by its name, which would skip video sources that happen to
     /// use such a word. An audiobook's novel was matched to a same-named anime or drama (#1240).
+    public static func skipsSource(_ site: Site) -> Bool {
+        skipsSource(recommended: site, api: site.api)
+    }
+
     public static func skipsSource(key: String, api: String) -> Bool {
         skipsSource(recommended: CloudSources.site(where: { $0.key == key }), api: api)
     }

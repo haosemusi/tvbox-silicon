@@ -290,7 +290,7 @@ final class FlakyServer: URLProtocol, @unchecked Sendable {
         guard case .mimeType = await ContainerRescue.plan(for: FlakyServer.gateway("plain", failures: 2), headers: [:], hinted: false, renewal: nil, session: FlakyServer.session) else {
             Issue.record("a passing 502 is tried again"); return
         }
-        guard case .nothing = await ContainerRescue.plan(for: FlakyServer.link("plain", budget: 0), headers: [:], hinted: false, renewal: nil, session: FlakyServer.session) else {
+        guard case .httpFailure(403) = await ContainerRescue.plan(for: FlakyServer.link("plain", budget: 0), headers: [:], hinted: false, renewal: nil, session: FlakyServer.session) else {
             Issue.record("a refused link is left to the player's own handling"); return
         }
     }

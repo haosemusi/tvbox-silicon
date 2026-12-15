@@ -493,7 +493,7 @@ struct TMDBDisplaySettings: DynamicProperty {
 
     /// Not for sources whose videos aren't on TMDB: short dramas, uploads, music, audiobooks and radio (#1240).
     static func applies(to site: Site) -> Bool {
-        TMDBMatch.enabled && !TMDBMatch.skipsSource(key: site.key, api: site.api)
+        TMDBMatch.enabled && !TMDBMatch.skipsSource(site)
     }
 
     /// What this device knows for the video: the viewer's pick, else a recent answer. False when the Worker must be asked.

@@ -10,6 +10,14 @@ public struct EpisodePlaylist: Sendable {
         return episodes.map(\.flag).filter { seen.insert($0).inserted }
     }
     public func episodes(for flag: String) -> [Episode] { episodes.filter { $0.flag == flag } }
+    /// YouTube exposes picture heights as lines. Resume the same clip at 1080p
+    /// even when its last session ended on a manually selected or fallback VP9 line.
+    public func youtubeStart(for sourceKey: String, videoID: String) -> Episode? {
+        guard sourceKey.lowercased() == "youtube", videoID.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil,
+              episodes.allSatisfy({ $0.address == videoID }) else { return nil }
+        return episodes.first { $0.flag == "1080p" } ?? episodes.first { $0.flag == "自动" }
+    }
+
     /// The line is the one the episode is on now: a drive aggregator's line may have been renumbered since (#2994).
     public func next(after context: PlaybackHistoryContext) -> Episode? {
         guard let current = context.episode(in: episodes) else { return nil }

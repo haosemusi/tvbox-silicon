@@ -288,3 +288,15 @@ private func document(_ origin: String, sites: [(key: String, api: String)]) thr
     #expect(!site(.object(["type": .string("oval"), "ratio": .number(1.5)])).landscapeCovers)
     #expect(!site(.object(["type": .string("list")])).landscapeCovers)
 }
+
+/// A source's config can hide the app's own controls on its page without affecting other sources.
+@Test func sourceConfigCanHideItsPageControls() {
+    func site(_ raw: [String: JSONValue]) -> Site {
+        Site(key: "a", name: "a", type: 3, api: "./a.py", raw: raw)
+    }
+    #expect(!site([:]).hidesSourceActions)
+    #expect(site(["hideSourceActions": .number(1)]).hidesSourceActions)
+    #expect(!site(["hideSourceActions": .number(0)]).hidesSourceActions)
+    #expect(!site([:]).hidesGlobalSearch)
+    #expect(site(["hideGlobalSearch": .number(1)]).hidesGlobalSearch)
+}

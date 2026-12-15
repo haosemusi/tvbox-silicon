@@ -37,11 +37,19 @@ extension Subscription {
         else if Site.isJavaScriptSpider(data) || PrivateScript.header(of: data)?.runtime == .javascript { runtime = .javascript }
         else { return nil }
         let file = origin.deletingPathExtension().lastPathComponent
-        let key = file.isEmpty || file == "/" ? "spider" : file
-        let name = (runtime == .python ? Site.pythonSpiderName(data) : nil) ?? key
+        // Match the local YouTube.json defaults only for a standalone YouTube script.
+        // An explicit subscription owns its settings, even when its script has the same name.
+        let youtube = origin.host == ImportedFiles.host && file.lowercased() == "youtube" && ImportedFiles.isScript(origin)
+        let key = youtube ? "youtube" : file.isEmpty || file == "/" ? "spider" : file
+        let name = youtube ? "YouTube" : (runtime == .python ? Site.pythonSpiderName(data) : nil) ?? key
         let api = origin.absoluteString
-        let raw: [String: JSONValue] = ["key": .string(key), "name": .string(name), "type": .number(3), "api": .string(api),
+        var raw: [String: JSONValue] = ["key": .string(key), "name": .string(name), "type": .number(3), "api": .string(api),
                                         "searchable": .number(1), "quickSearch": .number(1), "filterable": .number(1)]
+        if youtube {
+            raw["hideSourceActions"] = .number(1)
+            raw["hideGlobalSearch"] = .number(1)
+            raw["yingxia"] = .object(["tmdb": .bool(false)])
+        }
         var site = Site(key: key, name: name, type: 3, api: api, raw: raw)
         // An address that names no `.py` or `.js` file runs as what its content showed.
         if site.runtime != runtime { site.detectedRuntime = runtime }
@@ -61,10 +69,23 @@ public enum ImportedFiles {
 
     /// Which of several picked files are added as subscriptions. With a subscription among them (a JSON, a playlist),
     /// only the first one is: scripts picked alongside it are its supporting files, which a bare `api` like `视频.js`
-    /// needs beside it (#2902). Picked on their own, every script is a spider of its own (#4408).
-    public static func subscriptions(among files: [URL]) -> [URL] {
+    /// needs beside it (#2902). Each new standalone script creates its own subscription (#4408).
+    public static func subscriptions(among files: [URL], existing: [Subscription] = []) -> [URL] {
         if let subscription = files.first(where: { !isScript($0) }) { return [subscription] }
-        return files
+        // Replacing a supporting file refreshes its local subscription. Keep the original
+        // origin and site key so account state and source settings still belong to it.
+        let local = existing.filter { $0.origin.host == host }
+        var seen = Set<URL>()
+        return files.compactMap { file in
+            let owner = local.first { config in
+                !config.isSingleSpider && config.sites.contains { site in
+                    (site.runtime == .python || site.runtime == .javascript) &&
+                        (try? site.scriptURL(origin: config.origin).absoluteURL) == file
+                }
+            }
+            let target = local.contains { $0.origin == file } ? file : owner?.origin ?? file
+            return seen.insert(target).inserted ? target : nil
+        }
     }
 
     static func isScript(_ file: URL) -> Bool { ["js", "py", "yxjs", "yxpy"].contains(file.pathExtension.lowercased()) }

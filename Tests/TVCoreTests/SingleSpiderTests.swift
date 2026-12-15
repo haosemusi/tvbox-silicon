@@ -158,3 +158,42 @@ import Testing
     #expect(ImportedFiles.isScript(URL(fileURLWithPath: "/tmp/a.yxjs")) && ImportedFiles.isScript(URL(fileURLWithPath: "/tmp/a.yxpy")))
     #expect(ImportedFiles.subscriptions(among: [URL(fileURLWithPath: "/tmp/a.yxjs"), URL(fileURLWithPath: "/tmp/b.yxpy")]).count == 2)
 }
+
+@Test func localYouTubeScriptsUseStandaloneDefaults() throws {
+    for (file, script) in [("YouTube.py", "class Spider:\n    def getName(self): return 'Other'"),
+                           ("youtube.js", "export default { home, category, detail }")] {
+        let config = try Subscription.parse(Data(script.utf8), origin: ImportedFiles.address(file))
+        let site = try #require(config.sites.first)
+        #expect(config.isSingleSpider && site.key == "youtube" && site.name == "YouTube")
+        #expect(site.hidesSourceActions && site.hidesGlobalSearch && site.searchable)
+        #expect(site.yingxia["tmdb"] == .bool(false))
+        #expect(config.raw["sites"]?.array?.first?.object == site.raw)
+        let remote = try Subscription.parse(Data(script.utf8), origin: URL(string: "https://example.com/" + file)!)
+        #expect(remote.sites.first?.hidesSourceActions == false)
+    }
+}
+
+@Test func replacingLocalScriptsKeepsTheirSubscription() throws {
+    let json = #"{"sites":[{"key":"custom","name":"Custom","type":3,"api":"./YouTube.py"},{"key":"b","name":"B","type":3,"api":"./b.js"}]}"#
+    let config = try Subscription.parse(Data(json.utf8), origin: ImportedFiles.address("tvbox.json"))
+    let script = ImportedFiles.address("YouTube.py")
+    let single = try Subscription.parse(Data("class Spider: pass".utf8), origin: script)
+    let other = ImportedFiles.address("other.js")
+    #expect(config.sites.first?.key == "custom" && config.sites.first?.hidesGlobalSearch == false)
+    #expect(ImportedFiles.subscriptions(among: [script, ImportedFiles.address("b.js"), other], existing: [config]) == [config.origin, other])
+    #expect(ImportedFiles.subscriptions(among: [script], existing: [config, single]) == [script])
+    #expect(ImportedFiles.subscriptions(among: [script, config.origin], existing: [single]) == [config.origin])
+}
+
+@Test func youtubeStartsAt1080BeforeHigherLines() {
+    let id = "abcdefghijk"
+    let lines = ["自动", "2160p VP9", "1440p VP9", "1080p", "720p"].map {
+        Episode(id: $0, name: "Current", address: id, flag: $0)
+    }
+    let playlist = EpisodePlaylist(lines)
+    #expect(playlist.youtubeStart(for: "YouTube", videoID: id)?.flag == "1080p")
+    #expect(playlist.youtubeStart(for: "other", videoID: id) == nil)
+    #expect(playlist.youtubeStart(for: "youtube", videoID: "pl:" + id) == nil)
+    let limited = EpisodePlaylist(lines.filter { $0.flag != "1080p" })
+    #expect(limited.youtubeStart(for: "youtube", videoID: id)?.flag == "自动")
+}

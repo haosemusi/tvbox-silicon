@@ -1739,6 +1739,9 @@ import CoreAudio
                 self.errorDetails = details
                 self.error = L10n.text("This link opens a web page, not a video: the source didn't turn it into a playable address. Try another line.")
                 return
+            case .httpFailure(let status):
+                self.transfer.httpStatus = status
+                Diagnostics.shared.record(.info, "player", "unopened link not rescued: status=\(status)")
             case .nothing(let reason): Diagnostics.shared.record(.info, "player", "unopened link not rescued: \(reason)")
             }
             guard let next else { return rest() }

@@ -133,6 +133,9 @@ struct TMDBMatchTests {
         func site(_ yingxia: [String: JSONValue]) -> Site { Site(key: "k", name: "n", type: 3, api: "https://example.com/a.js", raw: ["yingxia": .object(yingxia)]) }
         #expect(TMDBMatch.skipsSource(recommended: site(["tmdb": .bool(false)]), api: ""))
         #expect(!TMDBMatch.skipsSource(recommended: site([:]), api: ""))
+        // A source in any subscription can opt out, not only one from Yingxia's recommended list.
+        #expect(TMDBMatch.skipsSource(site(["tmdb": .bool(false)])))
+        #expect(!TMDBMatch.skipsSource(site(["tmdb": .bool(true)])))
         #expect(TMDBMatch.skipsSource(key: "MTV1", api: "csp_MusicGuard"))
         #expect(TMDBMatch.skipsSource(key: "q", api: "https://x/music.js"))
         #expect(!TMDBMatch.skipsSource(key: "Bili", api: "csp_BiliGuard"))

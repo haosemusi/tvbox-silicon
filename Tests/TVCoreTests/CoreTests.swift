@@ -257,6 +257,24 @@ private func fixture(_ name: String, _ ext: String) throws -> Data {
     #expect(video.episodes[2].address == "opaque-id")
     #expect(video.synopsis == "Hello")
 }
+@Test func relatedVideosCarryArtworkAndStayWithTheVideo() throws {
+    let json = try JSONDecoder().decode([String: JSONValue].self, from: Data(#"""
+        {"vod_id":"main","vod_name":"Main","vod_related":[
+          {"vod_id":"r1","vod_name":"Suggested","vod_pic":"https://i.ytimg.com/vi/r1/hq720.jpg","vod_remarks":"Channel · 1:23"},
+          {"vod_name":"No ID"}
+        ]}
+        """#.utf8))
+    let video = try #require(Video(json: json, origin: base))
+    let related = try #require(video.related?.first)
+    #expect(video.related?.count == 1)
+    #expect(related.id == "r1")
+    #expect(related.name == "Suggested")
+    #expect(related.poster == URL(string: "https://i.ytimg.com/vi/r1/hq720.jpg"))
+    #expect(related.remarks == "Channel · 1:23")
+    #expect(related.video.name == "Suggested")
+    #expect(video.keepingPoster(URL(string: "https://e.com/main.jpg")).related == video.related)
+    #expect(video.opened(as: "opened").related == video.related)
+}
 @Test func driveFoldersOpenAsListings() throws {
     // csp_AList (小雅 drives) lists folders and files with vod_tag "folder" / "file".
     let folder = try #require(Video(json: ["vod_id": .string("小雅/电影/2024"), "vod_name": .string("2024"), "vod_tag": .string("folder")], origin: base))
@@ -323,4 +341,29 @@ private func fixture(_ name: String, _ ext: String) throws -> Data {
     #expect(result.nativeLibraries == 1)
     #expect(result.status == 1001)
     #expect(result.instructions == 0)
+}
+
+@Test func youtubeRecommendationsStayOutsideQualityLines() throws {
+    let line = "Current$abcdefghijk#Next$12345678901#Another$12345678902"
+    let fields: [String: JSONValue] = [
+        "vod_id": .string("abcdefghijk"), "vod_name": .string("Current"),
+        "vod_play_from": .string("自动$$$1080p"), "vod_play_url": .string(line + "$$$" + line),
+        "vod_related": .array([.object(["vod_id": .string("abcdefghijk")]),
+                               .object(["vod_id": .string("12345678901"), "vod_name": .string("Full title")])])
+    ]
+    let original = try #require(Video(json: fields, origin: base))
+    let cached = try JSONDecoder().decode(Video.self, from: JSONEncoder().encode(original))
+    let video = cached.separatingRecommendations(sourceKey: "YouTube")
+    #expect(video.episodes.map(\.flag) == ["自动", "1080p"])
+    #expect(video.episodes.allSatisfy { $0.address == video.id })
+    #expect(video.related?.map(\.name) == ["Full title", "Another"])
+    #expect(video.related?.last?.video.id == "12345678902")
+    #expect(video.separatingRecommendations(sourceKey: "youtube") == video)
+    #expect(original.separatingRecommendations(sourceKey: "other") == original)
+    for id in ["pl:abcdefghijk", "ch:abcdefghijk"] {
+        let collection = original.opened(as: id)
+        #expect(collection.separatingRecommendations(sourceKey: "youtube") == collection)
+    }
+    let legacy = try #require(Video(json: fields.filter { $0.key != "vod_related" }, origin: base))
+    #expect(legacy.separatingRecommendations(sourceKey: "youtube").related?.map(\.name) == ["Next", "Another"])
 }

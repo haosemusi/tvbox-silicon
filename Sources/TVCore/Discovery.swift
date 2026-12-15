@@ -4,6 +4,10 @@ extension Site {
     public var searchable: Bool { (raw["searchable"]?.int ?? 1) == 1 }
     /// TVBox's `hide: 1` keeps a search-only source out of the source lists.
     public var hidden: Bool { raw["hide"]?.int == 1 }
+    /// A source's page hides the app's own Pin and Hide toolbar buttons when its config asks for it.
+    public var hidesSourceActions: Bool { raw["hideSourceActions"]?.int == 1 }
+    /// A source's page hides the Global Search button under its categories when its config asks for it.
+    public var hidesGlobalSearch: Bool { raw["hideGlobalSearch"]?.int == 1 }
     /// TVBox's `style`, `{"type": "rect", "ratio": 1.597}`: the shape the source asks its covers to have, width over
     /// height. Most sources send none, and their covers stay 2:3 posters.
     public var coverRatio: Double? { CoverShape.ratio(style: raw["style"]) }

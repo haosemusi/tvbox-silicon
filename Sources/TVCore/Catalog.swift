@@ -137,6 +137,36 @@ public struct VideoCredit: Hashable, Sendable, Codable {
     }
 }
 
+/// Another title a source suggests beside this one (`vod_related`), with just enough to show its artwork and open it.
+public struct RelatedVideo: Identifiable, Hashable, Sendable, Codable {
+    public let id: String
+    public let name: String
+    public let poster: URL?
+    public let posterHeaders: [String: String]
+    public let remarks: String
+
+    public init(id: String, name: String, poster: URL? = nil, posterHeaders: [String: String] = [:], remarks: String = "") {
+        self.id = id
+        self.name = name
+        self.poster = poster
+        self.posterHeaders = posterHeaders
+        self.remarks = remarks
+    }
+
+    public init?(json: [String: JSONValue], origin: URL) {
+        guard let id = json["vod_id"]?.string, !id.isEmpty else { return nil }
+        self.id = id
+        name = json["vod_name"]?.string.map(HTMLText.name).flatMap { $0.isEmpty ? nil : $0 } ?? id
+        let artwork = json["vod_pic"]?.string.flatMap { PosterResource(address: $0, origin: origin) }
+        poster = artwork?.url
+        posterHeaders = artwork?.headers ?? [:]
+        remarks = HTMLText.plain(json["vod_remarks"]?.string ?? "")
+    }
+
+    /// The card opens the same video page a list tile does, which asks the source for its full details.
+    public var video: Video { Video(id: id, name: name, poster: poster, posterHeaders: posterHeaders, remarks: remarks) }
+}
+
 public struct Video: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public let name: String
@@ -158,12 +188,15 @@ public struct Video: Identifiable, Hashable, Sendable, Codable {
     /// The source's tag → category-id map (`vod_tag_ids: "羞耻:12,OL:35"`): a detail page's capsule for such a tag
     /// opens the source's own category, which lists the tag's titles in full, instead of a global search (#3645).
     public let tagIDs: [String: String]?
+    /// Other titles the source suggests for this page, shown with their artwork at its foot (`vod_related`).
+    public let related: [RelatedVideo]?
     public init(id: String, name: String, poster: URL? = nil, posterHeaders: [String: String] = [:], year: String? = nil,
                 remarks: String = "", synopsis: String = "", episodes: [Episode] = [], category: String? = nil, action: String? = nil,
-                credits: [VideoCredit]? = nil, doubanID: String? = nil, tagIDs: [String: String]? = nil) {
+                credits: [VideoCredit]? = nil, doubanID: String? = nil, tagIDs: [String: String]? = nil,
+                related: [RelatedVideo]? = nil) {
         self.id = id; self.name = name; self.poster = poster; self.posterHeaders = posterHeaders
         self.year = year; self.remarks = remarks; self.synopsis = synopsis; self.episodes = episodes; self.category = category
-        self.action = action; self.credits = credits; self.doubanID = doubanID; self.tagIDs = tagIDs
+        self.action = action; self.credits = credits; self.doubanID = doubanID; self.tagIDs = tagIDs; self.related = related
     }
     /// A folder of a drive source (AList, 小雅 and other cloud-drive spiders tag it `vod_tag: "folder"`). As in
     /// TVBox it opens as a listing of its own (the category request with the folder's id), not as details.
@@ -188,13 +221,36 @@ public struct Video: Identifiable, Hashable, Sendable, Codable {
         }
         return ids.isEmpty ? nil : ids
     }
+    /// Older YouTube scripts appended watch-next videos to each quality line. The same
+    /// layout can survive a script update in the detail cache. Playlists and channels
+    /// use pl: and ch: IDs and keep their full episode lists.
+    func separatingRecommendations(sourceKey: String) -> Video {
+        guard sourceKey.lowercased() == "youtube", id.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil else { return self }
+        var seen: Set<String> = [id]
+        var suggestions = (related ?? []).filter { seen.insert($0.id).inserted }
+        var current = episodes
+        if episodes.first?.address == id, episodes.contains(where: { $0.address != id }),
+           episodes.allSatisfy({ $0.address.wholeMatch(of: #/[A-Za-z0-9_-]{11}/#) != nil }),
+           Dictionary(grouping: episodes, by: \.flag).values.allSatisfy({ $0.first?.address == id }) {
+            current = episodes.filter { $0.address == id }
+            for episode in episodes where seen.insert(episode.address).inserted {
+                let poster = URL(string: "https://i.ytimg.com/vi/\(episode.address)/hqdefault.jpg")
+                suggestions.append(RelatedVideo(id: episode.address, name: episode.name, poster: poster))
+            }
+        }
+        guard current.count != episodes.count || suggestions.count != (related?.count ?? 0) else { return self }
+        return Video(id: id, name: name, poster: poster, posterHeaders: posterHeaders, year: year, remarks: remarks,
+                     synopsis: synopsis, episodes: current, category: category, action: action, credits: credits,
+                     doubanID: doubanID, tagIDs: tagIDs, related: suggestions.isEmpty ? nil : suggestions)
+    }
+
     /// This video with `poster` when it has none of its own. Many sources leave `vod_pic` out of the detail
     /// answer although their list or search answer had it, and history, favorites and Now Playing keep what plays.
     public func keepingPoster(_ poster: URL?, headers: [String: String]? = nil) -> Video {
         guard self.poster == nil, let poster else { return self }
         return Video(id: id, name: name, poster: poster, posterHeaders: headers ?? [:], year: year,
                      remarks: remarks, synopsis: synopsis, episodes: episodes, category: category, action: action,
-                     credits: credits, doubanID: doubanID, tagIDs: tagIDs)
+                     credits: credits, doubanID: doubanID, tagIDs: tagIDs, related: related)
     }
     /// This video under the ID its page was opened with. A plugin that lists a title as folders (a drive aggregator's
     /// movie, its drives, its shares) answers a share's details with the movie's own `vod_id`, and asking for that ID
@@ -204,7 +260,7 @@ public struct Video: Identifiable, Hashable, Sendable, Codable {
         guard openedID != id, !openedID.isEmpty else { return self }
         return Video(id: openedID, name: name, poster: poster, posterHeaders: posterHeaders, year: year, remarks: remarks,
                      synopsis: synopsis, episodes: episodes, category: category, action: action, credits: credits,
-                     doubanID: doubanID, tagIDs: tagIDs)
+                     doubanID: doubanID, tagIDs: tagIDs, related: related)
     }
     public init?(json: [String: JSONValue], origin: URL) {
         guard let id = json["vod_id"]?.string, !id.isEmpty else { return nil }
@@ -225,6 +281,10 @@ public struct Video: Identifiable, Hashable, Sendable, Codable {
         doubanID = ["vod_douban_id", "douban_id", "vod_douban_url", "douban_url"].lazy
             .compactMap { json[$0]?.string.flatMap(DoubanRating.subjectID) }.first
         tagIDs = Self.tagIDs(json["vod_tag_ids"]?.string ?? "")
+        let foundRelated = (json["vod_related"]?.array ?? []).compactMap { value in
+            value.object.flatMap { RelatedVideo(json: $0, origin: origin) }
+        }
+        related = foundRelated.isEmpty ? nil : foundRelated
         let flags = (json["vod_play_from"]?.string ?? "").components(separatedBy: "$$$")
         var groups: [[Episode]] = []
         for (groupIndex, group) in (json["vod_play_url"]?.string ?? "").components(separatedBy: "$$$").enumerated() {
@@ -708,7 +768,9 @@ public struct CatalogClient: Sendable {
     public func detail(_ id: String, cached: Bool = false) async throws -> Video {
         let scope = EpisodeSkipSettings.scope(origin: origin, source: site.sourceKey, video: id)
         if cached, let data = MediaCache.shared.data(for: "detail", kind: .catalog, scope: scope),
-           let video = try? JSONDecoder().decode(Video.self, from: data), video.id == id { return video }
+           let video = try? JSONDecoder().decode(Video.self, from: data), video.id == id {
+            return video.separatingRecommendations(sourceKey: site.sourceKey)
+        }
         var json = try await request(["ac": "detail", "ids": id])
         if let list = json["list"]?.array {
             json["list"] = .array(list.map { item in
@@ -719,7 +781,7 @@ public struct CatalogClient: Sendable {
         }
         let result = CatalogPage(json: json, origin: origin)
         guard let video = result.videos.first else { throw TVError.unsupported(L10n.text("The API did not return video details.")) }
-        return video
+        return video.separatingRecommendations(sourceKey: site.sourceKey)
     }
     /// Runs a listed plugin setting (`Video.action`) with the source's JAR spider, as TVBox does with
     /// `Spider.action`: what the plugin then shows (its own window, its toasts, the pages it opens).

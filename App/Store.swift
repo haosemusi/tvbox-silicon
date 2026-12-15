@@ -940,7 +940,7 @@ import TVCore
     /// references a sibling script (a bare `api` like `视频1.js`) only works when that script sits next to it in
     /// `ImportedFiles`, and the old single-file picker never copied it. The first picked file that is not a script
     /// is imported as the subscription; scripts picked alongside one are supporting files, not spiders of their own.
-    /// Scripts picked on their own each import as a spider, one after another (#4408: only the first one was added);
+    /// A script updates its existing local subscription or imports as a standalone spider (#4408);
     /// one that fails names its file and the rest still go in. Files that add nothing leave no copy behind.
     func importSubscriptionFiles(_ files: [URL]) async {
         guard !files.isEmpty else { return }
@@ -959,7 +959,8 @@ import TVCore
             }
             copied.append(url)
         }
-        let targets = ImportedFiles.subscriptions(among: copied)
+        let existing = subscriptions.compactMap { documents[$0.address] }
+        let targets = ImportedFiles.subscriptions(among: copied, existing: existing)
         var failure: String?
         var added = 0
         for imported in targets {
@@ -2175,6 +2176,14 @@ import TVCore
         return lineFallback.nextManual(for: context, candidates: alternateLines(for: channel))
     }
 
+    /// A cached YouTube detail may list 4K immediately after Auto. Higher resolutions
+    /// remain available manually, but a failed 1080p start should try a lower rendition.
+    private static func allowsAutomaticLine(_ episode: Episode, for context: PlaybackHistoryContext) -> Bool {
+        guard context.sourceKey.lowercased() == "youtube" else { return true }
+        let height = Int(episode.flag.prefix(while: { $0.isNumber }))
+        return height.map { $0 <= 1080 } ?? true
+    }
+
     /// Automatically tries the next safe untried line for the same episode when the current line fails (at most
     /// `PlaybackLineFallback.limit` switches per episode). If resolving that line fails, tries the next safe candidate
     /// within the same budget before reporting the failure back to `session`.
@@ -2183,7 +2192,7 @@ import TVCore
         let accounts = (try? CloudDriveAccounts.load()) ?? CloudDriveAccounts()
         let candidates = alternateLines(for: channel)
         guard let next = lineFallback.nextAutomatic(for: context, candidates: candidates,
-                                                    allowed: { CloudDrive.canAutoPlay($0.flag, accounts: accounts) }) else { return nil }
+                                                    allowed: { Self.allowsAutomaticLine($0, for: context) && CloudDrive.canAutoPlay($0.flag, accounts: accounts) }) else { return nil }
         let label = next.flag.isEmpty ? L10n.text("another line") : next.flag
         selectEpisode(next, from: channel) { [weak self, weak session] message in
             guard let self, let session else { return }
@@ -2485,13 +2494,17 @@ import TVCore
             // their detail first so an expiring media address never becomes a resume shortcut.
             let useCache = site.type == 3 || site.type == 4
             var video = try await client.detail(entry.context.videoID, cached: useCache)
-            var matched = entry.context.episode(in: video.episodes)
+            func resumeEpisode(_ video: Video) -> Episode? {
+                EpisodePlaylist(video.episodes).youtubeStart(for: site.sourceKey, videoID: video.id)
+                    ?? entry.context.episode(in: video.episodes)
+            }
+            var matched = resumeEpisode(video)
             if matched == nil, useCache {
                 // A six-hour detail snapshot can hold an episode list the source has since changed.
                 // A fresh search finds it, so ask the source again before giving up.
                 try Task.checkCancellation()
                 video = try await client.detail(entry.context.videoID)
-                matched = entry.context.episode(in: video.episodes)
+                matched = resumeEpisode(video)
             }
             guard var episode = matched else {
                 missing = entry.context.missingEpisodeReason(in: video.episodes)
@@ -2504,7 +2517,7 @@ import TVCore
             catch {
                 try Task.checkCancellation()
                 video = try await client.detail(entry.context.videoID)
-                guard let refreshed = entry.context.episode(in: video.episodes) else { throw error }
+                guard let refreshed = resumeEpisode(video) else { throw error }
                 episode = refreshed
                 let firstError = error
                 do {
@@ -2515,7 +2528,7 @@ import TVCore
                     // saved line's error when none of them plays.
                     let context = PlaybackHistoryContext(origin: client.origin, site: client.site, video: video, episode: episode)
                     var resolved: Channel?
-                    for alternate in EpisodePlaylist(video.episodes).alternates(for: context) {
+                    for alternate in EpisodePlaylist(video.episodes).alternates(for: context) where Self.allowsAutomaticLine(alternate, for: context) {
                         try Task.checkCancellation()
                         if let next = try? await client.playback(alternate) { resolved = next; episode = alternate; break }
                     }
@@ -2529,7 +2542,7 @@ import TVCore
             // the details name the port it has now.
             if useCache, await PlaybackFailure.loopbackPortRefuses(channel.url) {
                 try Task.checkCancellation()
-                if let fresh = try? await client.detail(entry.context.videoID), let refreshed = entry.context.episode(in: fresh.episodes),
+                if let fresh = try? await client.detail(entry.context.videoID), let refreshed = resumeEpisode(fresh),
                    let renewed = try? await client.playback(refreshed) {
                     Diagnostics.shared.record(.info, "catalog", "resume source=\(entry.context.sourceKey) saved details named a dead loopback port; read again")
                     video = fresh; episode = refreshed; channel = renewed
