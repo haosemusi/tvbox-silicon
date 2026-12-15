@@ -44,6 +44,7 @@ extension View {
 
 #if os(iOS)
 private struct IdleEndingSearch: ViewModifier {
+    @State private var pendingEnd: Task<Void, Never>?
     @Binding var text: String
     let prompt: String
     @State private var presented = false

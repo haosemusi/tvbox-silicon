@@ -450,6 +450,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
             if channelIssues[key] != issue { channelIssues[key] = issue }
             if issue == nil { processed = true }
         }
+        if processed { activity.lastSync = now }
         return processed
     }
 
