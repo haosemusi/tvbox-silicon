@@ -9,34 +9,22 @@ import UIKit
 #endif
 
 // MARK: App icons
-// Settings › App Icon. iPhone and iPad switch to an alternate icon that ships in the app
-// (Config/iOS/Assets.xcassets/AppIcon-<name>), Apple TV to its wide version (Config/tvOS/Assets.xcassets, from
-// Design/make-tvos-icon.swift); the Mac has no alternate icons, so it draws the chosen one, or a
-// picture of the viewer's own, as its Dock icon while it runs, and sets it on the app itself for when it's closed. The artwork of each icon, for the picker and the Dock,
-// is AppIconArt-<name> in Config/AppIcons.xcassets. All of them come from Design/make-app-icons.swift.
+// Settings › App Icon. The app ships its default icon; the Mac also draws a picture of the viewer's own as its Dock
+// icon while it runs, and sets it on the app itself for when it's closed. The default artwork, for the picker and the
+// Dock, is AppIconArt-MediaPocketPurple in Config/AppIcons.xcassets, from Design/make-app-icons.swift.
 
-/// The four built-in icons. Keep the alternates in step with project.yml and Design/make-app-icons.swift.
+/// The app's icon. Keep its artwork in step with Design/make-app-icons.swift.
 enum AppIconChoice: String, CaseIterable, Identifiable {
     case pocket = "MediaPocketPurple"
-    case seal = "SealMusic"
-    case shiba = "ShibaManga"
-    case cat = "CatCinema"
 
     static let standard: AppIconChoice = .pocket
     var id: String { rawValue }
 
-    var title: String {
-        switch self {
-        case .pocket: L10n.text("Default")
-        case .seal: L10n.text("Seal")
-        case .shiba: L10n.text("Shiba")
-        case .cat: L10n.text("Cat")
-        }
-    }
+    var title: String { L10n.text("Default") }
     /// The artwork's image set.
     var art: String { "AppIconArt-\(rawValue)" }
-    /// The alternate icon's name on iPhone, iPad and Apple TV; nil for the app's own.
-    var alternateName: String? { self == .standard ? nil : "AppIcon-\(rawValue)" }
+    /// The app's icon is the bundle's own; nil also clears an alternate left by an earlier version.
+    var alternateName: String? { nil }
 }
 
 /// The icon in use and the way to change it.
@@ -65,8 +53,8 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     private var changingIcon = false
 
     private init() {
-        let name = UIApplication.shared.alternateIconName
-        current = AppIconChoice.allCases.first { $0.alternateName == name } ?? .standard
+        // An icon picked in an earlier version no longer ships. Tapping Default clears it.
+        current = .standard
     }
 
     /// Switches the Home Screen icon; the system tells the viewer in an alert of its own.

@@ -63,10 +63,15 @@ Each platform uses a separate bundle identifier. Generated app property lists ar
 
 ```sh
 xcodebuild -project TVBox.xcodeproj -scheme TVBox-macOS \
-  -destination 'platform=macOS' -derivedDataPath build/DerivedData-mac \
+  -destination 'platform=macOS' -derivedDataPath build/DerivedData/debug-mac \
   CODE_SIGNING_ALLOWED=NO build
-open build/DerivedData-mac/Build/Products/Debug/TVBox-macOS.app
+open build/DerivedData/debug-mac/Build/Products/Debug/TVBox-macOS.app
 ```
+
+Repository build scripts share one DerivedData cache per configuration and platform under
+`build/DerivedData/`: `debug-{mac,ios,tvos}` for Debug and QA builds, and
+`release-{mac,ios,tvos}` for Release and TestFlight builds. Builds that use the same cache are serialized by
+`Scripts/derived-data.sh`; `Scripts/verify.sh` still builds the three platforms concurrently.
 
 Recommended service sources are ordinary opt-in subscriptions. The app bundles no default sources
 address, never fetches a recommended subscription automatically, and ignores the former
@@ -255,7 +260,7 @@ Keyboard shortcuts apply in the player window: Space plays/pauses, Left/Right se
 
 The player uses Apple's AVKit inside SwiftUI. KSPlayer (https://github.com/kingslay/KSPlayer) and IINA (https://github.com/iina/iina) were evaluated as references; no code or dependencies were imported from them. This upgrade does not extend AVFoundation's supported codecs or add external subtitle files.
 
-After building the macOS target into `build/Verify-mac`, `bash Scripts/test-player.sh` generates a local test clip with FFmpeg and runs a native window/playback smoke check. It requires Apple silicon, Xcode, FFmpeg, and a logged-in desktop session.
+After building the macOS target into `build/DerivedData/debug-mac`, `bash Scripts/test-player.sh` generates a local test clip with FFmpeg and runs a native window/playback smoke check. It requires Apple silicon, Xcode, FFmpeg, and a logged-in desktop session.
 
 Host regression checks: `Scripts/test-java-host.sh` and `python3 Scripts/test-script-host.py`. Run these after preparing the corresponding runtimes.
 

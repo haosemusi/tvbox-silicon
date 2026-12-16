@@ -91,6 +91,6 @@ schemes:
       targets: [LibraryUITests]
 YAML
 xcodegen generate --spec "$OUT/project.yml"
-xcodebuild -project "$OUT/LibraryUI.xcodeproj" -scheme LibraryAcceptance \
+Scripts/derived-data.sh xcodebuild debug ios -project "$OUT/LibraryUI.xcodeproj" -scheme LibraryAcceptance \
   -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-  -derivedDataPath "$OUT/DerivedData" CODE_SIGNING_ALLOWED=NO -collect-test-diagnostics never test "$@"
+  CODE_SIGNING_ALLOWED=NO -collect-test-diagnostics never test "$@"

@@ -260,6 +260,75 @@ import Testing
     #expect(Set(ledger.records.keys) == ["new", "kept"])
 }
 
+@Test @MainActor func cloudSyncContentChoicesAreLocalAndBlockBothDirections() {
+    let cloud = MemoryCloud()
+    let phone = Device(cloud, names: ["a": "Alpha"]), tv = Device(cloud)
+    phone.sync.start()
+    tv.sync.start()
+    #expect(CloudSync.Content.allCases.allSatisfy { phone.sync.isEnabled(for: $0) })
+    let before = cloud.values
+    phone.names["local"] = "Local"
+    phone.sync.changed("names")
+    phone.sync.setEnabled(false, for: .favorites)
+    phone.sync.flushPending()
+    #expect(cloud.values == before)
+    #expect(tv.sync.isEnabled(for: .favorites))
+
+    tv.names["remote"] = "Remote"
+    tv.sync.flush()
+    phone.others["shared"] = "Shared"
+    phone.sync.changed("others")
+    phone.sync.flushPending()
+    phone.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["sync.names"])
+    phone.sync.receive(reason: NSUbiquitousKeyValueStoreInitialSyncChange, keys: nil)
+    tv.sync.flush()
+    #expect(phone.names["remote"] == nil)
+    #expect(tv.names["local"] == nil)
+    #expect(tv.others == phone.others)
+    #expect(Set(cloud.values.keys) == ["sync.names", "sync.others"])
+}
+
+@Test @MainActor func cloudSyncContentRejoinsAfterRestartWithoutDeletingCloudItems() {
+    let cloud = MemoryCloud()
+    let first = Device(cloud, names: ["a": "Alpha"])
+    first.sync.start()
+    first.sync.setEnabled(false, for: .favorites)
+    let reopened = Device(cloud, names: ["b": "Beta"], directory: first.directory, defaults: first.defaults)
+    reopened.sync.start()
+    reopened.sync.setEnabled(false)
+    reopened.sync.setEnabled(true)
+    #expect(!reopened.sync.isEnabled(for: .favorites))
+    #expect(reopened.names == ["b": "Beta"])
+    reopened.others["pending"] = "Wait"
+    reopened.sync.changed("others")
+    reopened.sync.setEnabled(true, for: .favorites)
+    #expect(reopened.names == ["a": "Alpha", "b": "Beta"])
+    #expect(cloud.values["sync.others"] == nil)
+    reopened.sync.flushPending()
+    #expect(cloud.values["sync.others"] != nil)
+}
+
+@Test @MainActor func cloudSyncContentDefersAccountChangeForEveryDisabledChannel() {
+    let cloud = MemoryCloud(), device = Device(cloud, names: ["old": "Old account"])
+    var extra = ["first": "Local"]
+    device.sync.register("extra", content: .favorites, current: { extra },
+                         apply: { extra = Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0.value) }) })
+    device.sync.start()
+    device.sync.setEnabled(false, for: .favorites)
+    cloud.values.removeAll()
+    let other = Device(cloud, names: ["new": "New account"])
+    other.sync.register("extra", content: .favorites, current: { ["second": "Remote"] }, apply: { _ in })
+    other.sync.flush()
+    let saved = cloud.values
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreAccountChange, keys: nil)
+    #expect(device.names == ["old": "Old account"])
+    #expect(extra == ["first": "Local"])
+    device.sync.setEnabled(true, for: .favorites)
+    #expect(device.names == ["new": "New account"])
+    #expect(extra == ["second": "Remote"])
+    #expect(cloud.values == saved)
+}
+
 @Test @MainActor func turnedOffNothingIsSentOrTaken() {
     let cloud = MemoryCloud()
     let phone = Device(cloud, names: ["a": "Alpha"])

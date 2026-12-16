@@ -112,12 +112,13 @@ for platform in ${TF_PLATFORMS:-iOS tvOS Beta Pro}; do
   # Keep the app, its embedded extension, and their App Group on the same bundle ID.
   settings=(YINGXIA_APP_ID="$bundle" ${ICLOUD_SETTING:+"$ICLOUD_SETTING"} "$APPLE_SIGN_IN_SETTING" "${TRAKT_SETTINGS[@]}")
   destination=$([ "$platform" = tvOS ] && echo tvOS || echo iOS)
+  cache_platform=$([ "$platform" = tvOS ] && echo tvos || echo ios)
   archive=$OUT/TVBox-$platform.xcarchive
 
   echo "== $platform: archive $TESTFLIGHT_VERSION ($BUILD)"
   rm -rf "$archive"
-  if ! xcodebuild archive -scheme "$scheme" -destination "generic/platform=$destination" \
-      -derivedDataPath "build/testflight/DerivedData-$destination" -archivePath "$archive" \
+  if ! Scripts/derived-data.sh xcodebuild release "$cache_platform" archive \
+      -scheme "$scheme" -destination "generic/platform=$destination" -archivePath "$archive" \
       -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER" \
       DEVELOPMENT_TEAM=$TEAM MARKETING_VERSION="$TESTFLIGHT_VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
       "${settings[@]}" \

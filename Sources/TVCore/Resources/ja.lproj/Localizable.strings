@@ -8,6 +8,7 @@
 "Live TV" = "ライブ TV";
 "Sources" = "配信ソース";
 "Favorites" = "お気に入り";
+"Film Favorites" = "お気に入りの作品";
 "Settings" = "設定";
 "Unable to Complete" = "操作を完了できません";
 "OK" = "OK";
@@ -52,9 +53,11 @@
 "Open Source Licenses" = "オープンソースライセンス";
 "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source." = "TVBox JSON 配信設定、M3U / TXT ライブ再生リスト、type 1 / type 4 の標準 JSON API に対応しています。メディア形式はデバイスによって異なります。Mac のローカル JavaScript と Python プラグイン、およびすべてのプラットフォームの JAR プラグインは試験対応で、互換性は配信元によって異なります。";
 "No Favorites Yet" = "お気に入りはまだありません";
+"No Film Favorites Yet" = "お気に入りの作品はまだありません";
 "Tap the heart next to a live channel to save it on this device." = "ライブチャンネルの横にあるハートを押すと、このデバイスに保存できます。";
 "Films" = "作品";
 "Saved Episodes" = "エピソード";
+"Films and episodes you save appear here." = "お気に入りに追加した作品やエピソードがここに表示されます。";
 "Save a live channel, a video, an episode, a song, or a cloud file with the heart." = "ライブ、作品の詳細、エピソード、再生履歴、曲、クラウドのファイルでハートを押せます。";
 "Unable to save favorites: %@" = "お気に入りを保存できません：%@";
 "Tap the heart on a show's page or next to a live channel to save it on this device." = "作品の詳細ページやライブチャンネルの横にあるハートを押すと、このデバイスに保存できます。";
@@ -1490,6 +1493,8 @@
 "Playback & Metadata" = "再生とメタデータ";
 "Episode skip times, music quality and TMDB preferences" = "スキップ時間、音質、TMDB の設定";
 "Last iCloud Update" = "iCloud の最終更新";
+"These switches apply only to this device. Turning off a category stops uploads and downloads without deleting existing data." = "これらの設定はこのデバイスにのみ適用されます。項目をオフにすると、既存のデータを残したまま送受信を停止します。";
+"The last iCloud sync request failed. Check your iCloud sign-in and connection, then retry." = "前回の iCloud 同期リクエストに失敗しました。iCloud のサインイン状況とネットワーク接続を確認し、再試行してください。";
 "What Syncs" = "同期する内容";
 "Accounts, passwords and downloads stay on each device." = "アカウント、パスワード、ダウンロードは各デバイスに保存されます。";
 "Content dates show when this device applied iCloud data. A dash means no activity here this session." = "各項目の日付は、このデバイスに iCloud のデータを適用した日時です。横線は今回の起動中に該当する更新がなかったことを示します。";
@@ -1997,7 +2002,8 @@
 "All Comments" = "すべてのコメント";
 "Start Over" = "最初から";
 "Hide Sources That Aren't Working (%lld)" = "動作していないソースを隠す（%lld）";
-"Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "ソースは配信設定から読み込まれるため、1つずつ削除はできず、非表示にします。配信設定ごと削除するには「設定」で開いてください。";
+"To delete a source, open its context menu in the subscription. Hidden sources can be shown again here." = "購読内のソースのメニューから削除できます。非表示のソースはここで再表示できます。";
+"This source will stay deleted for this profile on this device after refresh. The original subscription is unchanged." = "この端末の現在のプロフィールでのみ削除され、更新しても戻りません。元の購読は変更されません。";
 "This Source Is Hidden" = "このソースは非表示です";
 "It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "「今すぐ観る」と検索に表示されません。非表示のソースは「配信ソース」ページの最後に並びます。";
 
@@ -4355,3 +4361,6 @@
 "Using %@ of %@ in iCloud." = "iCloud の使用量：%@ / %@。";
 "Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead." = "次のファイルは iCloud で同期されません（残りの容量を超えているか、テキストファイルではありません）：%@。ほかのデバイスでは Web アドレスで追加してください。";
 "Turn Off Sources That Sign In" = "ログインが必要なソースをオフにする";
+"Switch Channel" = "チャンネル切替";
+"Live Chat" = "チャット";
+"No danmaku yet." = "まだコメントはありません。";

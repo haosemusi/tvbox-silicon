@@ -84,7 +84,11 @@ public struct AudioSourceVerdicts {
     static func id(_ context: PlaybackHistoryContext) -> String { context.origin.absoluteString + "|" + context.sourceKey }
 
     public func showsVideo(_ context: PlaybackHistoryContext) -> Bool {
-        (defaults.stringArray(forKey: Self.key) ?? []).contains(Self.id(context))
+        showsVideo(sourceID: Self.id(context))
+    }
+
+    public func showsVideo(sourceID: String) -> Bool {
+        (defaults.stringArray(forKey: Self.key) ?? []).contains(sourceID)
     }
 
     /// Forgets that a source's stream had a picture: the listener marked it music.

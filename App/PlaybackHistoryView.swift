@@ -41,11 +41,7 @@ struct PlaybackHistoryView: View {
             if !entries.isEmpty { barActions }
             if !managing {
                 ToolbarItem(placement: .primaryAction) {
-                    Button(AppSection.favorites.title, systemImage: AppSection.favorites.icon) {
-                        openRoute?(Route { AnyView(FavoritesView(openedFromHistory: true)) })
-                    }
-                    .help(AppSection.favorites.title)
-                    .accessibilityIdentifier("history.favorites")
+                    filmFavoritesButton
                 }
             }
         }
@@ -65,7 +61,22 @@ struct PlaybackHistoryView: View {
         .onDisappear { if store.playing == nil { store.cancelResume() } }
         #if os(tvOS)
         .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: deleteChosen)
+        .safeAreaInset(edge: .top) {
+            if entries.isEmpty {
+                TVPageActionRow { Spacer(); filmFavoritesButton }.padding(.horizontal, Layout.gutter)
+            }
+        }
         #endif
+    }
+
+    private var filmFavoritesButton: some View {
+        Button(L10n.text("Film Favorites")) {
+            openRoute?(Route { AnyView(FavoritesView(openedFromHistory: true)) })
+        }
+        #if os(tvOS)
+        .controlButton()
+        #endif
+        .accessibilityIdentifier("history.favorites")
     }
 
     private func deleteChosen() {
@@ -142,7 +153,10 @@ struct PlaybackHistoryView: View {
                     recentClearButtons
                     Button(L10n.text("Clear history"), role: .destructive) { deletionIDs = Set(visibleEntries.map(\.id)); confirmsDelete = true }
                 } label: { Image(systemName: "ellipsis") }
+                .accessibilityLabel(L10n.text("Clear history"))
                 .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: deleteChosen)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button(L10n.text("Manage history"), systemImage: "checklist") { managing = true }.accessibilityIdentifier("history.manage")
             }
         }
@@ -190,6 +204,7 @@ struct PlaybackHistoryView: View {
                     Label(L10n.text("Manage history"), systemImage: "checklist").lineLimit(1).fixedSize()
                 }
                 .controlButton().accessibilityIdentifier("history.manage")
+                filmFavoritesButton
             }
     }
     #endif

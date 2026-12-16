@@ -412,6 +412,43 @@ private extension CloudSync.Content {
     }
 }
 
+private struct ICloudContentSwitch: View {
+    @Environment(Store.self) private var store
+    @StoredSetting private var enabled: Bool
+    let content: CloudSync.Content
+    let date: String?
+
+    init(_ content: CloudSync.Content, date: String?) {
+        self.content = content
+        self.date = date
+        _enabled = StoredSetting(wrappedValue: true, content.enabledKey)
+    }
+
+    var body: some View {
+        let label = content.label
+        let binding = Binding(get: { enabled }, set: { value in
+            if let sync = store.cloudSync { sync.setEnabled(value, for: content) }
+            else { enabled = value }
+        })
+        Group {
+            #if os(tvOS)
+            TVSettingsToggle(title: label.title, detail: [label.detail, enabled ? date : nil].compactMap { $0 }.joined(separator: " · "),
+                             isOn: binding)
+            #else
+            Toggle(isOn: binding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label.title)
+                    if let detail = label.detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+                    if enabled, let date { Text(date).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .settingsSwitch()
+            #endif
+        }
+        .accessibilityIdentifier("settings.iCloud." + content.rawValue)
+    }
+}
+
 struct ICloudSyncSettingsView: View {
     @Environment(Store.self) private var store
     @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
@@ -420,15 +457,19 @@ struct ICloudSyncSettingsView: View {
         let status = store.iCloudSyncStatus
         let showsActivity = store.profile.isMain && syncsWithICloud
         SettingsPage(title: L10n.text("iCloud Sync"), symbol: "icloud.fill", glassCards: true) {
-            SettingsGroup(footer: status.explanation) {
-                if store.profile.isMain { syncSwitch }
-                if showsActivity, let sync = store.cloudSync {
-                    Button(L10n.text("Sync Now")) { Task { await sync.syncNow() } }
-                        .disabled(sync.activity.syncing)
-                        .accessibilityIdentifier("settings.iCloudSyncNow")
-                }
+            if store.profile.isMain { ICloudSyncSection() }
+            SettingsGroup(footer: status == .unavailable && store.cloudSync != nil
+                          ? L10n.text("The last iCloud sync request failed. Check your iCloud sign-in and connection, then retry.")
+                          : status.explanation) {
                 readOnlyRow(L10n.text("Status"), value: status.title, warning: status.warns)
                     .accessibilityIdentifier("settings.iCloudStatus")
+                if status == .unavailable, let sync = store.cloudSync {
+                    #if os(tvOS)
+                    TVSettingsAction(title: L10n.text("Retry")) { sync.refresh() }
+                    #else
+                    Button(L10n.text("Retry")) { sync.refresh() }
+                    #endif
+                }
                 if showsActivity {
                     readOnlyRow(L10n.text("Last iCloud Update"), value: dateText(store.cloudSync?.lastCloudUpdate))
                         .accessibilityIdentifier("settings.iCloudLastUpdate")
@@ -436,27 +477,14 @@ struct ICloudSyncSettingsView: View {
             }
             SettingsGroup(title: L10n.text("What Syncs"), footer: contentsNote(showsActivity: showsActivity)) {
                 ForEach(CloudSync.Content.allCases, id: \.self) { content in
-                    let label = content.label
-                    let date = showsActivity ? dateText(store.cloudSync?.lastMerge[content]) : nil
-                    readOnlyRow(label.title, detail: label.detail, value: date)
+                    if store.profile.isMain {
+                        ICloudContentSwitch(content, date: showsActivity ? dateText(store.cloudSync?.lastMerge[content]) : nil)
+                    } else {
+                        readOnlyRow(content.label.title, detail: content.label.detail, value: nil)
+                    }
                 }
             }
         }
-    }
-
-    private var syncSwitch: some View {
-        Group {
-            #if os(tvOS)
-            TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
-            #else
-            Toggle(isOn: $syncsWithICloud) {
-                FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
-            }
-            .settingsSwitch()
-            #endif
-        }
-        .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-        .accessibilityIdentifier("settings.iCloudSwitch")
     }
 
     @ViewBuilder private func readOnlyRow(_ title: String, detail: String? = nil, value: String?, warning: Bool = false) -> some View {
@@ -491,7 +519,10 @@ struct ICloudSyncSettingsView: View {
     }
 
     private func contentsNote(showsActivity: Bool) -> String {
-        let local = L10n.text("Accounts, passwords and downloads stay on each device.")
+        var local = L10n.text("Accounts, passwords and downloads stay on each device.")
+        if store.profile.isMain {
+            local = L10n.text("These switches apply only to this device. Turning off a category stops uploads and downloads without deleting existing data.") + " " + local
+        }
         guard showsActivity else { return local }
         return L10n.text("Content dates show when this device applied iCloud data. A dash means no activity here this session.") + " " + local
     }

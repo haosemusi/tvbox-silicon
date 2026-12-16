@@ -99,10 +99,10 @@ struct HomeView: View {
         // As Discover: no title and no toolbar band, so the toolbar's buttons float over the page.
         .navigationTitle("")
         .bandlessToolbar()
-        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowSearchButton() } }
         #else
         .screenTitle(L10n.text("Watch Now"))
-        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowSearchButton() } }
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -112,6 +112,11 @@ struct HomeView: View {
     @ViewBuilder private var sections: some View {
         let history = store.visibleHistory
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+            #if !os(tvOS)
+            if store.subscription == nil || !showsRecommendations {
+                WatchNowHistoryButton().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            #endif
             if let config = store.subscription {
                 let rows = store.watchNowRows(config, shown: shownSections)
                 ForEach(rows) { row in
@@ -339,17 +344,50 @@ struct ContinueWatchingGrid: View {
     }
 }
 
-/// The shortcut to every watched title, kept at the top trailing corner of Watch Now.
+/// The shortcut to every watched title, beside the recommendation source name on Watch Now.
 struct WatchNowHistoryButton: View {
     private var openSection = SectionOpener()
 
     var body: some View {
         Button { openSection(.history) } label: {
-            Label(L10n.text("Playback History"), systemImage: AppSection.history.icon)
-                .labelStyle(.titleAndIcon)
+            Text(L10n.text("Playback History"))
+                #if !os(tvOS)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14)
+                .frame(height: SourceStrip.controlSize)
+                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
+                .contentShape(Capsule())
+                #endif
         }
+        #if !os(tvOS)
+        .buttonStyle(.plain)
+        #endif
         .help(L10n.text("Playback History"))
         .accessibilityIdentifier("watchnow.history")
+    }
+}
+
+/// The shortcut to video search. It sits in Watch Now's top trailing corner now that Search is not a tab.
+struct WatchNowSearchButton: View {
+    @Environment(Store.self) private var store
+    @Environment(\.openRoute) private var openRoute
+
+    var body: some View {
+        Button {
+            if let openRoute {
+                openRoute(Route { AnyView(GlobalSearchView()) })
+            } else {
+                store.presentGlobalSearch()
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                #if os(tvOS)
+                .frame(width: 34)
+                #endif
+        }
+        .help(L10n.text("Global Search"))
+        .accessibilityLabel(L10n.text("Global Search"))
+        .accessibilityIdentifier("watchnow.search")
     }
 }
 

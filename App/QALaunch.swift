@@ -104,6 +104,9 @@ enum QALaunch {
                 || UserDefaults.standard.string(forKey: "qaReplayLive") != nil
                 || UserDefaults.standard.string(forKey: "qaPlayChannel") != nil else { return }
         if UserDefaults.standard.bool(forKey: "qaResetHistory") { store.playbackHistory.clear() }
+        if UserDefaults.standard.bool(forKey: "qaResetFavorites") {
+            store.favorites.restore([], collections: [], artists: [])
+        }
         #if os(macOS)
         // `-qaAppearance dark|light`: the app in that appearance whatever the Mac's, for screenshots of both.
         if let look = UserDefaults.standard.string(forKey: "qaAppearance") { NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua) }
@@ -268,9 +271,26 @@ enum QALaunch {
                 guard parts.count == 2, let site = config.sites.first(where: { $0.key == parts[0] }) else { continue }
                 let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL).applying(config)
                 guard let video = try? await client.detail(parts[1]) else { continue }
-                let item = FavoriteItem.video(FavoriteVideo(origin: config.origin, site: site, video: video))
+                let saved = FavoriteVideo(origin: config.origin, site: site, video: video)
+                let item = FavoriteItem.video(saved)
+                if !store.favorites.contains(item) { store.favorites.toggle(item) }
+                if UserDefaults.standard.bool(forKey: "qaSeedFavoriteEpisodes"), let episode = video.episodes.first {
+                    let part = FavoriteItem.episode(FavoriteEpisode(video: saved, episodeFlag: episode.flag,
+                                                                    episodeName: episode.name, episodeID: episode.id))
+                    if !store.favorites.contains(part) { store.favorites.toggle(part) }
+                }
+            }
+        }
+        // `-qaSeedMixedFavorites 1` adds a live channel and a liked song, so Playback History's film-only Favorites can
+        // be checked against the non-film kinds.
+        if UserDefaults.standard.bool(forKey: "qaSeedMixedFavorites") {
+            if let url = URL(string: "http://127.0.0.1:8776/live.m3u8") {
+                let channel = Channel(name: "QA Live Favorite", group: "QA", url: url)
+                let item = FavoriteItem.live(channel)
                 if !store.favorites.contains(item) { store.favorites.toggle(item) }
             }
+            let track = MusicTrack(platform: .netease, songID: "qa-mixed", title: "QA Song Favorite", artists: ["QA"])
+            store.favorites.setLiked(track, true)
         }
         #if os(iOS)
         // `-qaAutoScroll <delay>` scrolls the open page's biggest list up and down for 20 s after that many seconds and
@@ -281,9 +301,14 @@ enum QALaunch {
         // `-qaSection rss`: RSS lives on the Sources page, so Sources opens with RSS pushed, as its row there does.
         if section == .rss {
             Task { try? await AgentNavigator.push(Route { AnyView(FeedView()) }, in: .sites, store: store) }
+        } else if section == .search {
+            // Global Search is pushed above Watch Now, not a tab. With `-qaPage search:<text>`, wait for that search
+            // so the blank page is not pushed first and left underneath it.
+            store.section = .home
+            if page?.hasPrefix("search:") != true { store.presentGlobalSearch() }
         } else if let section { store.section = section }
         if let page, page.hasPrefix("search:") {
-            // Let the tab settle first: switching sections suspends a search that is already running.
+            // Let the selected section settle before pushing its results.
             try? await Task.sleep(for: .seconds(2))
             store.searchVideos(String(page.dropFirst(7)))
         }
@@ -1176,13 +1201,13 @@ final class QAFakeChat: LiveChat, @unchecked Sendable {
     private var timer: Timer?
     private var count = 0
 
-    func start(_ handler: @escaping LiveChatHandler) {
+    func start(_ handler: @escaping LiveChatMessageHandler) {
         let words = ["哈哈哈哈", "666", "前方高能", "主播加油", "awsl"]
         DispatchQueue.main.async {
             self.timer = Timer.scheduledTimer(withTimeInterval: 1 / Self.rate, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 self.count += 1
-                handler(words[self.count % words.count], 0xFFFFFF, .scroll)
+                handler(words[self.count % words.count], 0xFFFFFF, .scroll, "Viewer \(self.count)")
             }
         }
     }

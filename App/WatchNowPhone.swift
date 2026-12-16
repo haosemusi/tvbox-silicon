@@ -28,10 +28,13 @@ struct WatchNowPhonePage: View {
         #if os(macOS)
         .bandlessToolbar()
         #endif
-        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowHistoryButton() } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowSearchButton() } }
     }
 
     @ViewBuilder private var rows: some View {
+        if !sections.contains(.recommendations) {
+            WatchNowHistoryButton().frame(maxWidth: .infinity, alignment: .trailing).pageContainer()
+        }
         // In the viewer's order, with the sources they added (#3808).
         ForEach(store.watchNowRows(config, shown: sections)) { row in
             switch row {

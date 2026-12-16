@@ -194,10 +194,10 @@ struct DiscoverDetailView: View {
             let delay = UserDefaults.standard.double(forKey: "qaToggleFollow")
             guard details != nil, delay > 0 else { return }
             try? await Task.sleep(for: .seconds(delay))
-            if !Task.isCancelled { DiscoverFollowing.toggle(followItem, in: store) }
+            if !Task.isCancelled { DiscoverFollowing.toggle(followItem, in: store, source: viewingSource) }
         }
         #endif
-        .modifier(DiscoverAirCalendarPresentation(isPresented: $airCalendarShown, schedule: airing, show: followItem))
+        .modifier(DiscoverAirCalendarPresentation(isPresented: $airCalendarShown, schedule: airing, show: followItem, source: viewingSource))
         .modifier(DiscoverToastHost(active: !airCalendarShown))
         .sheet(isPresented: $overviewShown) {
             NavigationStack {
@@ -362,8 +362,8 @@ struct DiscoverDetailView: View {
                     }.buttonStyle(.plain).accessibilityLabel(L10n.text("Trailer"))
                         .accessibilityIdentifier("discover.detail.playTrailer")
                 }
-                if item.mediaType == .tv { DiscoverFollowButton(item: followItem) }
-                else if item.mediaType == .movie { DiscoverFavoriteButton(item: followItem) }
+                if item.mediaType == .tv { DiscoverFollowButton(item: followItem, source: viewingSource) }
+                else if item.mediaType == .movie { DiscoverFavoriteButton(item: followItem, source: viewingSource) }
             }
             Button { overviewShown = true } label: {
                 Text(overview).font(.system(size: 12)).lineLimit(3)
@@ -814,6 +814,11 @@ struct DiscoverDetailView: View {
         let locale = Locale(identifier: TMDBMatch.language)
         return details.countries.map { locale.localizedString(forRegionCode: $0) ?? $0 }.joined(separator: " / ")
     }
+    private var viewingSource: ViewingSource? {
+        guard let site = sources?.match(for: seasonNumber)?.site, let config = store.subscription else { return nil }
+        return ViewingSource(origin: site.origin(or: config.origin), sourceKey: site.sourceKey)
+    }
+
     /// The page's details with what the list it came from had, for following the series.
     private var followItem: TMDBCatalog.Item {
         guard let details else { return item }
@@ -999,6 +1004,15 @@ private struct DiscoverSeasonPicker: View {
     private(set) var chosen: SourceTitleMatch.Candidate?
     /// Every source asked has answered.
     private(set) var finished = false
+
+    func match(for season: Int?) -> SourceTitleMatch.Candidate? {
+        guard let season else { return chosen }
+        func matchesSeason(_ candidate: SourceTitleMatch.Candidate) -> Bool {
+            (SeasonTitles.parse(candidate.video.name).season ?? 1) == season
+        }
+        if let chosen, matchesSeason(chosen) { return chosen }
+        return finished ? matches.first(where: matchesSeason) : nil
+    }
     @ObservationIgnored private let keyword: String
     /// The title's own id, which its season and source are kept under (#4726), and the source kept there.
     private let titleKey: String
@@ -1168,11 +1182,7 @@ private struct DiscoverSourceEpisodes<CatalogEpisodes: View>: View {
     @ViewBuilder let catalogEpisodes: (Int?) -> CatalogEpisodes
     @State private var changing = false
 
-    private var currentMatch: SourceTitleMatch.Candidate? {
-        guard let selectedSeason else { return sources.chosen }
-        if let chosen = sources.chosen, Self.season(of: chosen) == selectedSeason { return chosen }
-        return sources.finished ? sources.matches.first { Self.season(of: $0) == selectedSeason } : nil
-    }
+    private var currentMatch: SourceTitleMatch.Candidate? { sources.match(for: selectedSeason) }
 
     private static func season(of match: SourceTitleMatch.Candidate) -> Int {
         SeasonTitles.parse(match.video.name).season ?? 1
@@ -1602,11 +1612,11 @@ extension DiscoverDetailView {
                         if item.mediaType == .tv {
                             let following = store.followedShows.contains(item.id)
                             tvIconButton(following ? "calendar.badge.checkmark" : "calendar.badge.plus", following ? "Unfollow Show" : "Follow Show",
-                                         "discover.detail.follow") { DiscoverFollowing.toggle(followItem, in: store) }
+                                         "discover.detail.follow") { DiscoverFollowing.toggle(followItem, in: store, source: viewingSource) }
                         } else if item.mediaType == .movie {
                             let favorited = store.followedTitles.contains(item.id)
                             tvIconButton(favorited ? "star.fill" : "star", favorited ? "Remove from Favorites" : "Add to Favorites",
-                                         "discover.detail.favorite") { DiscoverFollowing.toggleFavorite(followItem, in: store) }
+                                         "discover.detail.favorite") { DiscoverFollowing.toggleFavorite(followItem, in: store, source: viewingSource) }
                         }
                         if airing != nil {
                             tvIconButton("calendar", "Air Calendar", "discover.detail.airCalendar") { airCalendarShown = true }

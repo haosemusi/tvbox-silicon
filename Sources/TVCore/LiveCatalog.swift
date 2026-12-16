@@ -132,6 +132,7 @@ public struct LiveRoom: Identifiable, Hashable, Sendable {
     public var id: String { platform.id + ":" + roomID }
     /// The streamer, for plugins that find a room by both (`?u=` in the address).
     public var userID = ""
+    public internal(set) var avatar: URL?
     public var url: URL {
         var parts = URLComponents()
         parts.scheme = platform.scheme; parts.host = "room"; parts.path = "/" + roomID
@@ -276,6 +277,7 @@ public enum LiveCatalog {
                             cover: details?.cover?.absoluteString ?? channel.logo?.absoluteString, online: details?.online ?? 0,
                             area: area ?? channel.group)
         room.userID = user
+        room.avatar = details?.avatar
         return room
     }
 

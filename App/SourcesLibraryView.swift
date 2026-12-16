@@ -2346,7 +2346,7 @@ struct AddSourceSheet: View {
     @State private var adding = false
     @State private var customName = ""
     #if os(iOS)
-    @State private var detent = PresentationDetent.medium
+    @State private var detent = PresentationDetent.large
     #endif
 
     private var links: [String] { PastedLinks.find(in: text) }
@@ -2406,17 +2406,19 @@ struct AddSourceSheet: View {
             // `-qaAddText "…"` fills the box, to see what it picks out.
             if let sample = UserDefaults.standard.string(forKey: "qaAddText") { text = sample }
             #endif
-            var autofocus = text.isEmpty
-            #if DEBUG && os(iOS)
-            // `-qaAddSheetFull 1`: the sheet at full height without the keyboard, to see all of it in one screenshot.
-            if UserDefaults.standard.bool(forKey: "qaAddSheetFull") { detent = .large; autofocus = false }
+            #if os(macOS)
+            focused = text.isEmpty
             #endif
-            focused = autofocus
         }
-        .copyingFileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
+        .sourceFileImporter(isPresented: $choosesFile) { result in
             Task {
                 await store.importSubscriptionFiles(result)
-                if let error = store.importError { failure = error } else if case .success = result { dismiss() }
+                if let error = store.importError {
+                    failure = error
+                } else if case .success(let files) = result {
+                    SourceFileLocation.remember(files)
+                    dismiss()
+                }
             }
         }
         .sheet(item: $server) { AListServerForm(server: $0, saved: {}) }

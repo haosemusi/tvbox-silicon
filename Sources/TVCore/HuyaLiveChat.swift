@@ -10,11 +10,11 @@ public final class HuyaLiveChat: LiveChat, @unchecked Sendable {
     private let room: String
     private let link = LiveChatLink()
     private let lock = NSLock()
-    private var handler: LiveChatHandler?
+    private var handler: LiveChatMessageHandler?
 
     public init(room: String) { self.room = room }
 
-    public func start(_ handler: @escaping LiveChatHandler) {
+    public func start(_ handler: @escaping LiveChatMessageHandler) {
         lock.withLock { self.handler = handler }
         Task {
             guard let ids = await Self.ids(room: room) else {
@@ -69,7 +69,7 @@ public final class HuyaLiveChat: LiveChat, @unchecked Sendable {
     static let heartbeat = Data(base64Encoded: "ABQdAAwsNgBM")!
 
     /// A message's comment, if it is one: its text and colour.
-    static func comment(_ data: Data) -> (text: String, color: UInt32)? {
+    static func comment(_ data: Data) -> (text: String, color: UInt32, sender: String?)? {
         var reader = TarsReader(data)
         guard let command = reader.fields(), command[0]?.int == 7, let pushed = command[1]?.data else { return nil }
         var pushReader = TarsReader(pushed)
@@ -77,12 +77,12 @@ public final class HuyaLiveChat: LiveChat, @unchecked Sendable {
         var noticeReader = TarsReader(body)
         guard let notice = noticeReader.fields(), let text = notice[3]?.string, !text.isEmpty else { return nil }
         let color = notice[6]?.fields?[0]?.int ?? -1
-        return (text, color > 0 ? UInt32(truncatingIfNeeded: color) & 0xFFFFFF : 0xFFFFFF)
+        return (text, color > 0 ? UInt32(truncatingIfNeeded: color) & 0xFFFFFF : 0xFFFFFF, notice[0]?.fields?[2]?.string)
     }
 
     private func read(_ data: Data) {
-        guard let (text, color) = Self.comment(data) else { return }
-        lock.withLock { handler }?(text, color, .scroll)
+        guard let (text, color, sender) = Self.comment(data) else { return }
+        lock.withLock { handler }?(text, color, .scroll, sender)
     }
 }
 

@@ -90,8 +90,10 @@ Scripts/build-java-host.sh
 Scripts/package-apple-runtime.sh ios-simulator
 Scripts/package-apple-runtime.sh tvos-simulator
 xcodegen generate
-xcodebuild -project TVBox.xcodeproj -scheme TVBox-iOS -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
-xcodebuild -project TVBox.xcodeproj -scheme TVBox-tvOS -sdk appletvsimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project TVBox.xcodeproj -scheme TVBox-iOS -sdk iphonesimulator -configuration Debug \
+  -derivedDataPath build/DerivedData/debug-ios CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project TVBox.xcodeproj -scheme TVBox-tvOS -sdk appletvsimulator -configuration Debug \
+  -derivedDataPath build/DerivedData/debug-tvos CODE_SIGNING_ALLOWED=NO build
 ```
 
 For devices, package with `ios` or `tvos` and build with your own signing team.

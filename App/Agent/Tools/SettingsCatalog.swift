@@ -344,7 +344,8 @@ import TVCore
                          anchor: "playback", keywords: ["pip", "画中画"]))
         list.append(texts("lock_button_side", LockButtonSide.key, "Lock Button", page: controls, standard: LockButtonSide.left.rawValue,
                           choices: { [("left", L10n.text("Left")), ("right", L10n.text("Right"))] }, anchor: "playback"))
-        list.append(texts("double_tap", PictureDoubleTap.key, "Double-Tap", page: gestures, standard: PictureDoubleTap.standard().rawValue,
+        list.append(texts("double_tap", PictureDoubleTap.key, "Double-Tap", page: gestures,
+                          standard: PictureDoubleTap.standard(canToggleFullScreen: phone).rawValue,
                           choices: {
                               [("playPause", L10n.text("Play/Pause")), ("seek", L10n.text("Seek"))]
                                   + (phone ? [("fullScreen", L10n.text("Full Screen"))] : []) + [("off", L10n.text("Off"))]
@@ -363,8 +364,6 @@ import TVCore
                          keywords: ["button", "弹幕", "按钮"], available: extras))
         list.append(flag("subtitles_button", PlayerButtons.subtitlesKey, "Subtitles", page: playerButtons, standard: true, anchor: "playback",
                          keywords: ["button", "captions", "字幕", "按钮"]))
-        list.append(flag("rotate_button", PlayerButtons.rotateKey, "Rotate", page: playerButtons, standard: true, anchor: "playback",
-                         keywords: ["button", "旋转", "按钮"], available: { _ in phone }))
         list.append(flag("save_frame_button", PlayerButtons.saveFrameKey, "Save Frame", page: playerButtons, standard: false,
                          anchor: "playback", keywords: ["screenshot", "button", "截图", "按钮"]))
         list.append(flag("favorite_button", PlayerButtons.favoriteKey, "Favorite", page: playerButtons, standard: true,
@@ -529,7 +528,7 @@ import TVCore
                                          "skip_interval", "double_tap", "brightness_and_volume", "watch_page_auto_play",
                                          "watch_page_full_screen", "sharper_picture", "smooth_motion", "sdr_to_hdr",
                                          "play_sound_in_background", "airplay_button", "picture_size_button", "picture_aspect_button", "danmaku_button",
-                                         "subtitles_button", "rotate_button", "save_frame_button"]
+                                         "subtitles_button", "save_frame_button"]
         let privacyPage: Set<String> = ["send_error_reports", "look_up_titles_on_tmdb", "keep_source_intro"]
         for index in list.indices {
             if playbackPage.contains(list[index].id) { list[index].subpage = { AnyView(PlaybackSettingsView()) } }

@@ -88,8 +88,11 @@ public enum SourceGroups {
             }
         }
         for entry in entries where entry.enabled {
-            guard let origin = documents[entry.address]?.origin else { continue }
-            let own = mergedSites.filter { !$0.isBuiltIn && $0.provenance?.origin == origin && !isPinned($0, fallback: origin) && eligible($0) && !filed($0) }
+            guard let document = documents[entry.address] else { continue }
+            let origin = document.origin
+            // Two entries can resolve to the same origin. A site deleted from one may still be in the other.
+            let keys = Set(document.sites.map(\.sourceKey))
+            let own = mergedSites.filter { !$0.isBuiltIn && $0.provenance?.origin == origin && keys.contains($0.sourceKey) && !isPinned($0, fallback: origin) && eligible($0) && !filed($0) }
             let arranged = SourceStrategy.arrange(own, where: { _ in true })
             if !arranged.isEmpty { groups.append(SourceGroup(kind: .subscription(entry.address), title: entry.title, sites: arranged)) }
         }

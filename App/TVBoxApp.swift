@@ -288,7 +288,7 @@ import TVCore
 
 #if os(iOS)
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// The player's rotate button narrows this to landscape (see PlayerOrientation).
+    /// The player's orientation lock narrows this to landscape (see PlayerOrientation).
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         MainActor.assumeIsolated { PlayerOrientation.mask }
     }

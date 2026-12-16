@@ -6,8 +6,9 @@ cd "$(dirname "$0")/.."
 PLATFORM="${1:?Expected macOS, iOS or tvOS}"
 OUT="build/MusicSettingsUI-$PLATFORM"
 case "$PLATFORM" in
-  macOS) DESTINATION='platform=macOS' ;;
+  macOS) DESTINATION='platform=macOS'; CACHE_PLATFORM=mac ;;
   iOS|tvOS)
+    CACHE_PLATFORM=$([ "$PLATFORM" = iOS ] && echo ios || echo tvos)
     mkdir -p "$OUT"
     # Let the fixture start while the simulator performs its first boot.
     python3 -u Scripts/qa-server.py --port 8776 > "$OUT/server.log" 2>&1 &
@@ -103,4 +104,4 @@ if [[ "$PLATFORM" == macOS ]]; then
   defaults write com.tvbox.yingxia.qa.music-settings playOnReceives -bool false
   defaults write com.tvbox.yingxia.qa.music-settings bilibiliCastEnabled -bool false
 fi
-xcodebuild -jobs "${JOBS:-2}" -project "$OUT/MusicSettingsUI.xcodeproj" -scheme MusicSettingsAcceptance -destination "$DESTINATION" -derivedDataPath "$OUT/DerivedData" -resultBundlePath "$OUT/Results.xcresult" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 360 -maximum-test-execution-time-allowance 360 "${SIGNING[@]}" -collect-test-diagnostics never test
+Scripts/derived-data.sh xcodebuild debug "$CACHE_PLATFORM" -jobs "${JOBS:-2}" -project "$OUT/MusicSettingsUI.xcodeproj" -scheme MusicSettingsAcceptance -destination "$DESTINATION" -resultBundlePath "$OUT/Results.xcresult" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 360 -maximum-test-execution-time-allowance 360 "${SIGNING[@]}" -collect-test-diagnostics never test

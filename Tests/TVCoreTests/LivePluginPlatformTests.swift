@@ -25,6 +25,17 @@ struct LivePluginPlatformTests {
                               requiresLogin: false, installedAt: Date(timeIntervalSince1970: 0))
     }
 
+    @Test func liveRoomKeepsAvatarSeparateFromCover() throws {
+        let platform = LivePlatform(plugin: installed("stream"))
+        let room = try #require(LivePluginCatalog.room(platform, [
+            "roomId": .string("7"), "userName": .string("A"), "roomTitle": .string("B"),
+            "userHeadImg": .string("//cdn.example/avatar"), "roomCover": .string("https://cdn.example/cover")
+        ], area: "Games"))
+        #expect(room.avatar?.absoluteString == "https://cdn.example/avatar")
+        #expect(room.channel.logo?.absoluteString == "https://cdn.example/cover")
+        #expect(room.host == "A" && room.title == "B")
+    }
+
     @Test func pluginCategoriesPreserveTheirParentChildStructure() throws {
         let reply = try #require(JSONValue.parse(#"""
         [

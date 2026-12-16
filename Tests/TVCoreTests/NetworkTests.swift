@@ -454,6 +454,21 @@ private actor SearchCollector {
     #expect(model.videoCount == 1)
 }
 
+@Test func recommendationRequestSurvivesUnchangedLaunchUpdate() throws {
+    let base = URL(string: "https://example.com/config")!
+    func request(_ api: String, date: Date, account: Int? = nil, resets: Int = 0) throws -> RecommendationRequestID {
+        let data = Data(#"{"sites":[{"key":"a","type":4,"api":"\#(api)"}]}"#.utf8)
+        let parsed = try Subscription.parse(data, origin: base)
+        let config = Subscription(origin: base, importedAt: date, sites: parsed.sites, lives: [], raw: parsed.raw)
+        return RecommendationRequestID(site: config.sites[0], subscription: config, accountID: account, resets: resets)
+    }
+    let initial = try request("/api", date: .distantPast)
+    #expect(try request("/api", date: .now) == initial)
+    #expect(try request("/changed", date: .now) != initial)
+    #expect(try request("/api", date: .now, account: 1) != initial)
+    #expect(try request("/api", date: .now, resets: 1) != initial)
+}
+
 @Test @MainActor func recommendationCacheSurvivesNavigationAndFailedRefresh() async throws {
     let base = URL(string: "https://example.com/config")!
     let sub = try Subscription.parse(Data(#"{"sites":[{"key":"a","type":4,"api":"/api","indexs":1}]}"#.utf8), origin: base)

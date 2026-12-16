@@ -8,6 +8,7 @@
 "Live TV" = "直播";
 "Sources" = "隨選來源";
 "Favorites" = "收藏";
+"Film Favorites" = "影片收藏";
 "Settings" = "設定";
 "Unable to Complete" = "暫時無法完成";
 "OK" = "好";
@@ -52,9 +53,11 @@
 "Open Source Licenses" = "開放原始碼授權";
 "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source." = "支援 TVBox JSON 訂閱、M3U / TXT 直播清單與 type 1 / type 4 標準 JSON 介面。媒體格式依裝置而異。Mac 版提供實驗性本機 JavaScript 和 Python 外掛支援，所有平台皆提供實驗性 JAR 外掛支援，相容情況依來源而異。";
 "No Favorites Yet" = "尚無收藏";
+"No Film Favorites Yet" = "尚無影片收藏";
 "Tap the heart next to a live channel to save it on this device." = "點選直播頻道旁的愛心，即可將收藏儲存在此裝置上。";
 "Films" = "影片";
 "Saved Episodes" = "劇集";
+"Films and episodes you save appear here." = "收藏的影片和劇集會出現在這裡。";
 "Save a live channel, a video, an episode, a song, or a cloud file with the heart." = "可以在直播、影片詳情、某一集、歷史記錄、歌曲和網盤檔案上點心形收藏。";
 "Unable to save favorites: %@" = "收藏儲存失敗：%@";
 "Tap the heart on a show's page or next to a live channel to save it on this device." = "在影視詳情頁或直播頻道旁點選愛心，即可將收藏儲存在此裝置上。";
@@ -1490,6 +1493,8 @@
 "Playback & Metadata" = "播放與中繼資料";
 "Episode skip times, music quality and TMDB preferences" = "略過片頭片尾的時間、音樂音質與 TMDB 偏好設定";
 "Last iCloud Update" = "上次收到 iCloud 更新";
+"These switches apply only to this device. Turning off a category stops uploads and downloads without deleting existing data." = "這些開關僅對此裝置生效。關閉某個項目後，此裝置會停止上傳與接收該項目，並保留現有資料。";
+"The last iCloud sync request failed. Check your iCloud sign-in and connection, then retry." = "上次 iCloud 同步要求失敗。請檢查 iCloud 登入狀態與網路連線後再試一次。";
 "What Syncs" = "同步內容";
 "Accounts, passwords and downloads stay on each device." = "帳號、密碼與下載內容保存在各自的裝置上。";
 "Content dates show when this device applied iCloud data. A dash means no activity here this session." = "各項時間表示此裝置合併 iCloud 資料的時間。橫線表示這次使用期間沒有相關活動。";
@@ -1997,7 +2002,8 @@
 "All Comments" = "全部評論";
 "Start Over" = "從頭開始";
 "Hide Sources That Aren't Working (%lld)" = "隱藏失效的來源（%lld）";
-"Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "來源來自你的訂閱，所以單一來源只能隱藏，不能刪除。若要刪除整個訂閱，請在「設定」中打開它。";
+"To delete a source, open its context menu in the subscription. Hidden sources can be shown again here." = "在訂閱內長按或按右鍵點選站點即可刪除。隱藏的站點可在這裡恢復顯示。";
+"This source will stay deleted for this profile on this device after refresh. The original subscription is unchanged." = "僅從本機目前使用者的站點列表中刪除，重新整理後也不會恢復。原訂閱檔案保持不變。";
 "This Source Is Hidden" = "此來源已隱藏";
 "It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "它不會出現在「立即觀看」和搜尋中。已隱藏的來源列在「隨選來源」頁面的最後。";
 
@@ -3476,7 +3482,7 @@
 "HDR Strength sets how much brighter the highlights get; faces and other midtones stay as they are." = "「HDR 強度」決定高光提亮多少；人臉等中間調保持不變。";
 "Get a notification when a series you follow airs new episodes. The Following Calendar's menu has the same switch." = "關注的劇集播出新集時收到通知。「追劇日曆」的選單裡也有同一個開關。";
 "It can also translate subtitles as you watch: turn on Translate with Assistant in the player's Subtitles menu." = "它還能邊看邊翻譯字幕：在播放器的「字幕」選單裡開啟「用助理翻譯」。";
-"Check All" = "全部檢測";
+"Check All" = "全部測速";
 "Checking %@ of %@" = "正在檢測 %@/%@";
 "Remove from Watch Now" = "從「立即觀看」中移除";
 "Edit Watch Now" = "編輯「立即觀看」";
@@ -4355,3 +4361,6 @@
 "Using %@ of %@ in iCloud." = "iCloud 已使用 %@，共 %@。";
 "Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead." = "以下檔案未透過 iCloud 同步（超出剩餘空間，或不是文字檔）：%@。在其他裝置上請改用網址加入。";
 "Turn Off Sources That Sign In" = "關閉需要登入的書源";
+"Switch Channel" = "換台";
+"Live Chat" = "聊天";
+"No danmaku yet." = "暫時沒有彈幕";

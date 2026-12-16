@@ -36,7 +36,6 @@ struct MusicView: View {
     @State private var showsSettings = false
     /// Whether the page is scrolled down far enough for the Back to Top button (#6937).
     @State private var scrolled = false
-    private static let pageTop = "music.top"
     /// Several songs found at once (#4486): added to a playlist, queued or liked together. Not on Apple TV, whose
     /// results sit under the keyboard; a song's long press adds it there.
     @State private var picker = MusicSongPicker(.list)

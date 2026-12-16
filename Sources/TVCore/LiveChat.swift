@@ -3,9 +3,18 @@ import Foundation
 /// Receives a live room's comments as they arrive: the text, its colour (0xRRGGBB) and where it shows.
 public typealias LiveChatHandler = @Sendable (_ text: String, _ color: UInt32, _ position: Danmaku.Position) -> Void
 
+/// The sender is for the room's chat panel only. Keep the on-video text and legacy clients unchanged.
+public typealias LiveChatMessageHandler = @Sendable (String, UInt32, Danmaku.Position, String?) -> Void
+
+public extension LiveChat {
+    func start(_ handler: @escaping LiveChatHandler) {
+        start { text, color, position, _ in handler(text, color, position) }
+    }
+}
+
 /// A live room's chat, which the player shows as danmaku while the room plays.
 public protocol LiveChat: AnyObject, Sendable {
-    func start(_ handler: @escaping LiveChatHandler)
+    func start(_ handler: @escaping LiveChatMessageHandler)
     func stop()
 }
 

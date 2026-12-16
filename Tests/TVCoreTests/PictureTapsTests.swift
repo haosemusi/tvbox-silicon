@@ -95,12 +95,15 @@ import Testing
     #expect(SkipInterval.symbol(forward: false, seconds: 0) == "gobackward.10")
 }
 
-@Test func aDoubleTapPlaysOrPausesUnlessSkippingIsTurnedOn() {
-    // Play or pause as it starts (#1745): with no side to skip on, two taps anywhere are two in the middle.
+@Test func aDoubleTapTogglesFullScreenByDefaultWhereThePlayerCanSwitch() {
+    // Full Screen by default where the video page can switch; a player that can't switch plays or pauses.
     let name = "double-tap-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: name)!
     defer { defaults.removePersistentDomain(forName: name) }
-    #expect(PictureDoubleTap.action(nil, defaults) == .playPause)
+    #expect(PictureDoubleTap.action(nil, defaults) == .fullScreen)
+    #expect(PictureDoubleTap.standard(defaults) == .fullScreen)
+    #expect(PictureDoubleTap.action(nil, defaults, canToggleFullScreen: false) == .playPause)
+    #expect(PictureDoubleTap.standard(defaults, canToggleFullScreen: false) == .playPause)
     var taps = PictureTaps()
     let side = PictureTaps.zone(x: 10, width: 300, seekable: PictureDoubleTap.action(nil, defaults) == .seek)
     #expect(taps.tap(at: 0, in: side) == .wait)
@@ -112,6 +115,9 @@ import Testing
     let name = "double-tap-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: name)!
     defer { defaults.removePersistentDomain(forName: name) }
+    // Unchosen, Full Screen where the player can switch; anything unknown stored reads the same way.
+    #expect(PictureDoubleTap.action(nil, defaults) == .fullScreen)
+    #expect(PictureDoubleTap.action("sideways", defaults) == .fullScreen)
     // Double-Tap to Skip, turned on before the choice existed, is Seek (#3360).
     defaults.set(true, forKey: PictureDoubleTap.legacyKey)
     #expect(PictureDoubleTap.action(nil, defaults) == .seek)

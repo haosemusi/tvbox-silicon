@@ -1152,7 +1152,7 @@ final class TVNavigationUITests: XCTestCase {
         let remote = XCUIRemote.shared
         let picker = app.buttons["recommendations.source"]
         let layout = app.buttons["recommendations.layout"]
-        let search = app.buttons["page.search"]
+        let visibility = app.buttons["sources.hidden.open"]
         let group = app.buttons["recommendations.group." + address]
         func openPicker() {
             XCTAssertTrue(picker.waitForExistence(timeout: 30))
@@ -1163,7 +1163,7 @@ final class TVNavigationUITests: XCTestCase {
             XCTAssertTrue(layout.waitForExistence(timeout: 10))
         }
         func focusLayout() {
-            for _ in 0..<41 where !layout.hasFocus && !search.hasFocus && !group.hasFocus { remote.press(.up) }
+            for _ in 0..<41 where !layout.hasFocus && !visibility.hasFocus && !group.hasFocus { remote.press(.up) }
             for _ in 0..<3 where !layout.hasFocus { remote.press(.right) }
             XCTAssertTrue(layout.hasFocus, "The layout button should be reachable from the list")
         }
@@ -1187,7 +1187,7 @@ final class TVNavigationUITests: XCTestCase {
         let neighbor = app.buttons["recommendations.pick.qa-picker-37"]
         XCTAssertEqual(previous.frame.midY, neighbor.frame.midY, accuracy: 4)
         XCTAssertGreaterThan(previous.frame.midX, neighbor.frame.midX)
-        XCTAssertEqual(search.frame.midY, layout.frame.midY, accuracy: 4)
+        XCTAssertEqual(visibility.frame.midY, layout.frame.midY, accuracy: 4)
         XCTAssertEqual(group.frame.midY, layout.frame.midY, accuracy: 4)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Recommendation Source in two columns"
@@ -1205,12 +1205,12 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertEqual(previous.frame.midX, source.frame.midX, accuracy: 4)
 
         remote.press(.left)
-        XCTAssertTrue(search.hasFocus, "Search should be beside the layout button")
+        XCTAssertTrue(visibility.hasFocus, "Source visibility should be beside the layout button")
         remote.press(.select)
-        XCTAssertTrue(app.textFields["page.search.field"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Hide All Sources"].waitForExistence(timeout: 5))
     }
 
-    func testWatchNowCyclesPosterSizeBesideSource() throws {
+    @MainActor func testWatchNowCyclesPosterSizeBesideSource() throws {
         let app = XCUIApplication()
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1",
@@ -1223,24 +1223,39 @@ final class TVNavigationUITests: XCTestCase {
         let source = app.buttons["recommendations.source"]
         let history = app.buttons["watchnow.history"]
         let size = app.buttons["home.posterSize"]
+        let search = app.buttons["watchnow.search"]
         XCTAssertTrue(source.waitForExistence(timeout: 30))
         XCTAssertTrue(history.exists)
         XCTAssertTrue(size.exists)
+        XCTAssertTrue(search.exists)
         XCTAssertEqual(history.frame.midY, source.frame.midY, accuracy: 4)
         XCTAssertEqual(size.frame.midY, source.frame.midY, accuracy: 4)
+        XCTAssertEqual(search.frame.midY, source.frame.midY, accuracy: 4)
         XCTAssertGreaterThan(history.frame.minX, source.frame.maxX)
         XCTAssertGreaterThan(size.frame.minX, history.frame.maxX)
+        XCTAssertGreaterThan(search.frame.minX, size.frame.maxX)
 
-        if sidebarIsExpanded(in: app) { remote.press(.right) }
-        func isInTopRow() -> Bool { source.hasFocus || history.hasFocus || size.hasFocus }
-        for _ in 0..<4 where !isInTopRow() { remote.press(.up) }
-        if source.hasFocus { remote.press(.right) }
-        if history.hasFocus { remote.press(.right) }
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
-        let header = XCTAttachment(screenshot: app.screenshot())
-        header.name = "Watch Now top row"
-        add(header)
-        XCTAssertTrue(size.hasFocus, "The remote did not reach the poster size button. Focus: \(focused.label)")
+        func isInTopRow() -> Bool { source.hasFocus || history.hasFocus || size.hasFocus || search.hasFocus }
+        for _ in 0..<5 where !isInTopRow() {
+            remote.press(sidebarIsExpanded(in: app) ? .right : .up)
+        }
+        func move(_ direction: XCUIRemote.Button, to button: XCUIElement, line: UInt = #line) {
+            remote.press(direction)
+            let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasFocus == true"), object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 2), .completed,
+                           "Expected \(button.identifier), focus is \(focused.identifier):\(focused.label)", line: line)
+        }
+        if search.hasFocus { move(.left, to: size) }
+        if size.hasFocus { move(.left, to: history) }
+        if history.hasFocus { move(.left, to: source) }
+        XCTAssertTrue(source.hasFocus, "Did not reach the source selector. Focus: \(focused.label)")
+        move(.right, to: history)
+        move(.right, to: size)
+        move(.left, to: history)
+        move(.right, to: size)
+        move(.right, to: search)
+        move(.left, to: size)
 
         let sizes = ["Small", "Medium", "Large"]
         let initial = try XCTUnwrap(sizes.firstIndex(of: try XCTUnwrap(size.value as? String)))
@@ -1250,12 +1265,57 @@ final class TVNavigationUITests: XCTestCase {
             XCTAssertTrue(size.hasFocus)
         }
 
+        remote.press(.right)
+        XCTAssertTrue(search.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.buttons["search.field"].waitForExistence(timeout: 10))
+        remote.press(.menu)
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+
         if #available(tvOS 26, *) {
             for _ in 0..<5 where !sidebarIsExpanded(in: app) { remote.press(.left) }
             XCTAssertTrue(sidebarIsExpanded(in: app), "Left did not open the sidebar")
             let sidebar = app.collectionViews.matching(NSPredicate(format: "label == %@", "Sidebar")).firstMatch
             XCTAssertTrue(sidebar.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Watch Now")).firstMatch.exists)
+            XCTAssertFalse(sidebar.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Global Search")).firstMatch.exists)
         }
+    }
+
+    @MainActor func testWatchNowHistoryOpensFilmFavorites() {
+        let app = XCUIApplication()
+        let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
+        app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1", "-incognitoMode", "0",
+                               "-qaSubscription", "http://127.0.0.1:8776/config.json", "-recommendationSource", "qa-standard",
+                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed, "-qaNoCloudSources", "1",
+                               "-qaResetHistory", "1", "-qaSeedHistory", "qa-standard:1",
+                               "-qaResetFavorites", "1", "-qaSeedFavorites", "qa-standard:2", "-qaSeedMixedFavorites", "1",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let history = app.buttons["watchnow.history"]
+        let source = app.buttons["recommendations.source"]
+        XCTAssertTrue(source.waitForExistence(timeout: 30))
+        for _ in 0..<6 where !history.hasFocus {
+            remote.press(source.hasFocus || sidebarIsExpanded(in: app) ? .right : .up)
+        }
+        XCTAssertTrue(history.hasFocus)
+        remote.press(.select)
+        let favorites = app.buttons["history.favorites"]
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+        XCTAssertEqual(favorites.label, "Film Favorites")
+        let card = app.buttons["history.resume.1"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !favorites.hasFocus {
+            remote.press(card.hasFocus ? .up : .right)
+        }
+        XCTAssertTrue(favorites.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Film Favorites"].waitForExistence(timeout: 10))
+        XCTAssertTrue(shown("标准视频 / Movies", in: app).exists)
+        XCTAssertFalse(app.buttons["favorites.filter.live"].exists)
+        XCTAssertFalse(app.buttons["favorites.filter.music"].exists)
+        remote.press(.menu)
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
     }
 
     func testBackClosesTheWatchNowSidebar() throws {

@@ -11,6 +11,7 @@ public struct FollowedTitle: Codable, Hashable, Sendable, Identifiable {
     public var overview: String
     public var poster: URL?
     public var backdrop: URL?
+    public var viewingSource: ViewingSource?
     public var key: String { "movie:\(id)" }
 
     public init(id: Int, name: String, originalName: String = "", year: Int? = nil, overview: String = "", poster: URL? = nil, backdrop: URL? = nil) {
@@ -51,9 +52,11 @@ public struct FollowedTitle: Codable, Hashable, Sendable, Identifiable {
     public func contains(_ id: Int) -> Bool { titles.contains { $0.id == id } }
 
     /// Favorites a movie once: favoriting it again keeps its place and only refreshes its name and artwork.
-    public func favorite(_ item: TMDBCatalog.Item) {
-        guard let title = FollowedTitle(item: item) else { return }
+    public func favorite(_ item: TMDBCatalog.Item, source: ViewingSource? = nil) {
+        guard var title = FollowedTitle(item: item) else { return }
+        title.viewingSource = source
         if let index = titles.firstIndex(where: { $0.id == item.id }) {
+            title.viewingSource = titles[index].viewingSource ?? source
             guard titles[index] != title else { return }
             titles[index] = title
         } else {
@@ -70,8 +73,8 @@ public struct FollowedTitle: Codable, Hashable, Sendable, Identifiable {
         onChange?()
     }
 
-    public func toggle(_ item: TMDBCatalog.Item) {
-        if contains(item.id) { unfavorite(item.id) } else { favorite(item) }
+    public func toggle(_ item: TMDBCatalog.Item, source: ViewingSource? = nil) {
+        if contains(item.id) { unfavorite(item.id) } else { favorite(item, source: source) }
     }
 
     /// Every title by its key, as iCloud sync compares them.

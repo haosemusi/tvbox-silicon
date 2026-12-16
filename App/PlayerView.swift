@@ -342,7 +342,7 @@ struct PlaybackView: View {
         // offers the display to apps that ask for it, and takes it back when the player closes.
         .background(ExternalDisplaySceneRegistrar().allowsHitTesting(false))
         // A live player is a cover of its own, with no stack behind it to swipe through.
-        .background { LivePlayerEdgeSwipeBack(enabled: liveSwipeBackEnabled, close: { dismiss() }) }
+        .modifier(LiveSwipeDismissal(enabled: liveSwipeBackEnabled))
         // On a watch page the rest of the page keeps its own appearance.
         .modifier(PlayerScheme(ownsScreen: watch == nil))
         // The home indicator fades with the controls while the picture fills the screen (#650); a swipe up
@@ -1276,8 +1276,8 @@ private struct PlayerSurface: NSViewRepresentable {
     func updateNSView(_ view: AVPlayerView, context: Context) { view.player = player }
 }
 #elseif os(iOS)
-/// The iPhone player's rotate button. While it holds landscape the app allows landscape only, so the phone
-/// held upright (or Portrait Orientation Lock) doesn't turn it back; the button or closing the player does.
+/// The iPhone player's orientation lock. While it holds landscape the app allows landscape only, so the phone
+/// held upright (or Portrait Orientation Lock) doesn't turn it back; closing the player does.
 @MainActor enum PlayerOrientation {
     private static var policy = OrientationPolicy()
     static var mask: UIInterfaceOrientationMask {
@@ -1315,7 +1315,7 @@ private struct PlayerSurface: NSViewRepresentable {
 
     /// Landscape the way the phone is held when it is held sideways. Asked for either landscape, UIKit turned the screen
     /// to one side first and then, following the phone, to the other: turned to the right, a watch page's video went
-    /// left and then right (#6694). Held upright (the rotate button), either side, as before. The lock still allows
+    /// left and then right (#6694). Held upright (Full Screen tapped), either side, as before. The lock still allows
     /// both (`mask`), so turning the phone over later follows it.
     private static var landscapeFacingDevice: UIInterfaceOrientationMask {
         switch UIDevice.current.orientation {
@@ -5658,11 +5658,43 @@ private extension View {
     }
 }
 
+private struct LiveSwipeDismissal: ViewModifier {
+    let enabled: Bool
+    @Environment(Store.self) private var store
+    @State private var offset: CGFloat = 0
+    @State private var closing = false
+
+    func body(content: Content) -> some View {
+        content
+            .offset(x: offset)
+            .background {
+                LivePlayerEdgeSwipeBack(enabled: enabled && !closing, drag: { offset = $0 }, finish: finish)
+            }
+            .onChange(of: enabled) { _, active in
+                if !active && !closing { offset = 0 }
+            }
+    }
+
+    private func finish(_ target: CGFloat) {
+        closing = target != 0
+        withAnimation(.easeOut(duration: 0.2)) {
+            offset = target
+        } completion: {
+            guard target != 0 else { return }
+            // Update the cover's source in this transaction. dismiss() can still animate the cover vertically.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { store.playing = nil }
+        }
+    }
+}
+
 /// A swipe inward from either screen edge leaves the live player. The player is a full-screen cover, not a page
 /// pushed on a stack, so it has no system swipe back of its own.
 private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
     var enabled: Bool
-    var close: @MainActor () -> Void
+    var drag: @MainActor (CGFloat) -> Void
+    var finish: @MainActor (CGFloat) -> Void
 
     func makeUIView(context: Context) -> Anchor {
         let view = Anchor()
@@ -5723,14 +5755,20 @@ private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
         }
 
         @objc private func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
-            guard pan.state == .ended, let view = pan.view else { return }
-            let moved = pan.translation(in: view).x
-            let speed = pan.velocity(in: view).x
-            // The left edge is swiped right and the right edge left, both inward.
-            let inward = pan.edges == .left ? moved : -moved
-            let inwardSpeed = pan.edges == .left ? speed : -speed
-            guard inward > 80 || (inward > 20 && inwardSpeed > 400) else { return }
-            parent.close()
+            guard let view = pan.view else { return }
+            let direction: CGFloat = pan.edges == .left ? 1 : -1
+            let inward = max(0, pan.translation(in: view).x * direction)
+            switch pan.state {
+            case .began, .changed:
+                parent.drag(direction * inward)
+            case .ended:
+                let speed = pan.velocity(in: view).x * direction
+                let exits = inward > 80 || (inward > 20 && speed > 400)
+                parent.finish(exits ? direction * view.bounds.width : 0)
+            case .cancelled, .failed:
+                parent.finish(0)
+            default: break
+            }
         }
     }
 }

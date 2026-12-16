@@ -48,17 +48,21 @@ Scripts/build-apple-sherpa-onnx.sh
 Scripts/build-apple-mpv.sh
 Scripts/build-apple-aether.sh
 
-# The three app builds run side by side, each with its own DerivedData. Run deadline-sensitive tests afterward
-# so compilation does not starve their local servers and trigger retries or timeouts.
+# The three app builds run side by side, each with its own platform cache under build/DerivedData/debug-*. Run
+# deadline-sensitive tests afterward so compilation does not starve their local servers and trigger retries or timeouts.
 builds=()
 stop_builds() {
-  for build in "${builds[@]+"${builds[@]}"}"; do kill "${build%%|*}" 2>/dev/null || true; done
+  for build in "${builds[@]+"${builds[@]}"}"; do
+    pid=${build%%|*}
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+  done
 }
 trap stop_builds EXIT
-for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tv'; do
+for entry in 'macOS|platform=macOS|mac' 'iOS|generic/platform=iOS|ios' 'tvOS|generic/platform=tvOS|tvos'; do
   IFS='|' read -r platform destination folder <<< "$entry"
-  xcodebuild -project TVBox.xcodeproj -scheme "TVBox-$platform" \
-    -destination "$destination" -derivedDataPath "build/Verify-$folder" \
+  Scripts/derived-data.sh xcodebuild debug "$folder" -project TVBox.xcodeproj -scheme "TVBox-$platform" \
+    -destination "$destination" \
     CODE_SIGNING_ALLOWED=NO build > "build/verify-$folder.log" 2>&1 &
   builds+=("$!|$platform|$folder")
 done

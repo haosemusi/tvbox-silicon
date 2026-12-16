@@ -123,6 +123,41 @@ public struct SubscriptionEntry: Codable, Hashable, Identifiable, Sendable {
     /// Off keeps this subscription and any file it uses on this device: iCloud neither receives it nor applies
     /// another device's copy. On by default, including for entries saved before this setting existed.
     public var syncsWithICloud: Bool
+    // Only digests travel with the address. The device that opted out keeps its own sites usable.
+    public private(set) var excludedSiteIDs: Set<String>?
+    private var localSiteIDs: Set<String>?
+    public var keepsLocalSites: Bool { localSiteIDs?.isEmpty == false }
+
+    static func siteID(_ key: String) -> String { PluginChecksum.sha256(Data(key.utf8)) }
+
+    public func syncsSite(_ key: String) -> Bool {
+        syncsWithICloud && excludedSiteIDs?.contains(Self.siteID(key)) != true
+    }
+
+    public mutating func setSiteSync(_ key: String, enabled: Bool) {
+        let id = Self.siteID(key)
+        var excluded = excludedSiteIDs ?? [], local = localSiteIDs ?? []
+        if enabled { excluded.remove(id); local.remove(id) }
+        else { excluded.insert(id); local.insert(id) }
+        excludedSiteIDs = excluded.isEmpty ? nil : excluded
+        localSiteIDs = local.isEmpty ? nil : local
+    }
+
+    public var cloudEntry: Self {
+        var copy = self
+        copy.localSiteIDs = nil
+        return copy
+    }
+
+    public func visibleDocument(_ document: Subscription) -> Subscription {
+        guard syncsWithICloud, let excludedSiteIDs else { return document }
+        let removed = excludedSiteIDs.subtracting(localSiteIDs ?? [])
+        guard !removed.isEmpty else { return document }
+        return Subscription(origin: document.origin, importedAt: document.importedAt,
+                            sites: document.sites.filter { !removed.contains(Self.siteID($0.sourceKey)) },
+                            lives: document.lives, raw: document.raw)
+    }
+
     /// The user's own note on this subscription, shown beside its name so several
     /// subscriptions can be told apart. Empty when unset.
     public var note: String
@@ -130,10 +165,12 @@ public struct SubscriptionEntry: Codable, Hashable, Identifiable, Sendable {
     public init(address: String, name: String = "", enabled: Bool = true, syncsWithICloud: Bool = true, note: String = "") {
         self.address = address; self.name = name; self.enabled = enabled; self.syncsWithICloud = syncsWithICloud; self.note = note
     }
-    private enum CodingKeys: String, CodingKey { case address, name, enabled, syncsWithICloud, note }
+    private enum CodingKeys: String, CodingKey { case address, name, enabled, syncsWithICloud, note, excludedSiteIDs, localSiteIDs }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        excludedSiteIDs = try values.decodeIfPresent(Set<String>.self, forKey: .excludedSiteIDs)
+        localSiteIDs = try values.decodeIfPresent(Set<String>.self, forKey: .localSiteIDs)
         address = try values.decode(String.self, forKey: .address)
         name = try values.decodeIfPresent(String.self, forKey: .name) ?? ""
         enabled = try values.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
@@ -165,7 +202,14 @@ extension SubscriptionEntry {
     /// subscription is ignored, while a cloud removal still takes a synced one away.
     public static func merging(local: [SubscriptionEntry], cloud: [SubscriptionEntry]) -> [SubscriptionEntry] {
         let localOnly = Set(local.lazy.filter { !$0.syncsWithICloud }.map(\.address))
-        let incoming = cloud.filter { !localOnly.contains($0.address) }
+        let incoming = cloud.filter { !localOnly.contains($0.address) }.map { entry in
+            var merged = entry.cloudEntry
+            if let kept = local.first(where: { $0.address == entry.address })?.localSiteIDs {
+                merged.localSiteIDs = kept
+                merged.excludedSiteIDs = (merged.excludedSiteIDs ?? []).union(kept)
+            }
+            return merged
+        }
         var merged: [SubscriptionEntry] = []
         var next = 0
         for entry in local {
@@ -325,5 +369,91 @@ extension HTTPClient {
         }
         guard index > start else { return nil }
         return String(decoding: bytes[start..<index], as: UTF8.self)
+    }
+}
+
+/// Local to the profile. Keep the downloaded document intact so removing and
+/// re-adding a subscription can start over with all its sources.
+public struct DeletedSubscriptionSites {
+    private let defaults: UserDefaults
+    private static let key = "deletedSubscriptionSites.v1"
+
+    public init(defaults: UserDefaults) { self.defaults = defaults }
+
+    private var saved: [String: [String]] {
+        get { defaults.dictionary(forKey: Self.key) as? [String: [String]] ?? [:] }
+        nonmutating set { defaults.set(newValue, forKey: Self.key) }
+    }
+
+    public func delete(_ site: Site, from address: String) {
+        var keys = Set(saved[address] ?? [])
+        if keys.insert(site.sourceKey).inserted { saved[address] = keys.sorted() }
+    }
+
+    public func clear(_ address: String) {
+        if saved[address] != nil { saved[address] = nil }
+    }
+
+    public func move(from old: String, to new: String) {
+        var entries = saved
+        guard let keys = entries.removeValue(forKey: old) else { return }
+        entries[new] = keys
+        saved = entries
+    }
+
+    public func applying(to document: Subscription, at address: String) -> Subscription {
+        guard let keys = saved[address] else { return document }
+        let removed = Set(keys)
+        return Subscription(origin: document.origin, importedAt: document.importedAt,
+                            sites: document.sites.filter { !removed.contains($0.sourceKey) },
+                            lives: document.lives, raw: document.raw)
+    }
+}
+
+/// Records the source selected when following a title without copying a subscription URL into Discover.
+public struct ViewingSource: Codable, Hashable, Sendable {
+    let originID: String
+    let siteID: String
+
+    public init(origin: URL, sourceKey: String) {
+        originID = SubscriptionEntry.siteID(origin.absoluteString)
+        siteID = SubscriptionEntry.siteID(sourceKey)
+    }
+}
+
+/// Match both the saved address and the resolved URL (including redirects). Site keys alone can collide.
+public struct ViewingSyncPolicy {
+    private var blockedOrigins = Set<String>()
+    private var blockedSites: [String: Set<String>] = [:]
+
+    public init(_ entries: [SubscriptionEntry], resolved: (String) -> URL? = { _ in nil }) {
+        for entry in entries where !entry.syncsWithICloud || entry.excludedSiteIDs != nil {
+            for address in [entry.address, resolved(entry.address)?.absoluteString].compactMap({ $0 }) {
+                let id = SubscriptionEntry.siteID(address)
+                if !entry.syncsWithICloud { blockedOrigins.insert(id) }
+                else if let sites = entry.excludedSiteIDs { blockedSites[id, default: []].formUnion(sites) }
+            }
+        }
+    }
+
+    func keepsLocal(_ source: ViewingSource?) -> Bool {
+        guard let source else { return false }
+        return blockedOrigins.contains(source.originID) || blockedSites[source.originID]?.contains(source.siteID) == true
+    }
+
+    func keepsLocal(_ context: PlaybackHistoryContext) -> Bool {
+        guard !blockedOrigins.isEmpty || !blockedSites.isEmpty else { return false }
+        return keepsLocal(ViewingSource(origin: context.origin, sourceKey: context.sourceKey))
+    }
+
+    func keepsLocal(_ item: FavoriteItem) -> Bool {
+        guard !blockedOrigins.isEmpty || !blockedSites.isEmpty else { return false }
+        let video: FavoriteVideo
+        switch item {
+        case .video(let value): video = value
+        case .episode(let episode): video = episode.video
+        default: return false
+        }
+        return keepsLocal(ViewingSource(origin: video.origin, sourceKey: video.sourceKey))
     }
 }

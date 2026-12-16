@@ -1,21 +1,16 @@
-// Builds the Mac icon and the icon picker artwork from the default iOS icon and optional alternate deliveries:
-// - --set: "iOS App Icons PNG Set", whose 02_1024x1024_FullBleed_PNG/NN_Name_1024x1024.png are opaque full-square
-//   masters.
-// The set supplies the three alternates. The default comes from the checked-in iOS AppIcon.
-// Usage: swift Design/make-app-icons.swift [--set <folder>]
-// Writes the macOS default, the iOS alternates and the shared artwork for the picker and Mac Dock.
+// Builds the Mac icon and the icon picker artwork from the default iOS icon.
+// Usage: swift Design/make-app-icons.swift
+// Writes the macOS default and the shared artwork for the picker and Mac Dock.
 import AppKit
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
 // Keep in step with AppIconChoice.
-let setIcons = [("05_SealMusic", "SealMusic"), ("06_ShibaManga", "ShibaManga"), ("07_CatCinema", "CatCinema")]
 let primary = "MediaPocketPurple"
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.isEmpty || (arguments.count == 2 && arguments[0] == "--set") else {
-    FileHandle.standardError.write(Data("usage: swift Design/make-app-icons.swift [--set <folder>]\n".utf8))
+guard CommandLine.arguments.count == 1 else {
+    FileHandle.standardError.write(Data("usage: swift Design/make-app-icons.swift\n".utf8))
     exit(2)
 }
 let iosCatalog = URL(fileURLWithPath: "Config/iOS/Assets.xcassets")
@@ -75,15 +70,6 @@ func macPlate(_ art: CGImage) -> CGImage {
     }
 }
 
-func iosIconSet(_ image: CGImage, at folder: URL) {
-    if manager.fileExists(atPath: folder.path) { try! manager.removeItem(at: folder) }
-    write(scaled(image, to: 1024), to: folder.appendingPathComponent("AppIcon.png"))
-    writeJSON([
-        "images": [["filename": "AppIcon.png", "idiom": "universal", "platform": "ios", "size": "1024x1024"]],
-        "info": ["author": "xcode", "version": 1],
-    ], to: folder.appendingPathComponent("Contents.json"))
-}
-
 func artSet(_ image: CGImage, name: String) {
     let folder = artCatalog.appendingPathComponent("AppIconArt-\(name).imageset")
     if manager.fileExists(atPath: folder.path) { try! manager.removeItem(at: folder) }
@@ -95,14 +81,6 @@ func artSet(_ image: CGImage, name: String) {
 }
 
 writeJSON(["info": ["author": "xcode", "version": 1]], to: artCatalog.appendingPathComponent("Contents.json"))
-
-func makeAlternate(_ master: CGImage, name: String) {
-    guard master.width == 1024, master.height == 1024 else { fatalError("\(name) is not 1024 × 1024") }
-    let set = "AppIcon-\(name)"
-    iosIconSet(master, at: iosCatalog.appendingPathComponent("\(set).appiconset"))
-    artSet(master, name: name)
-    print("\(name) → \(set)")
-}
 
 let master = load(iosCatalog.appendingPathComponent("AppIcon.appiconset/AppIcon.png"))
 guard master.width == 1024, master.height == 1024 else { fatalError("AppIcon.png is not 1024 × 1024") }
@@ -117,10 +95,3 @@ for points in [16, 32, 128, 256, 512] {
     }
 }
 print("AppIcon → macOS AppIcon and AppIconArt-\(primary)")
-
-if arguments.count == 2 {
-    let masters = URL(fileURLWithPath: arguments[1]).appendingPathComponent("02_1024x1024_FullBleed_PNG")
-    for (file, name) in setIcons {
-        makeAlternate(load(masters.appendingPathComponent("\(file)_1024x1024.png")), name: name)
-    }
-}

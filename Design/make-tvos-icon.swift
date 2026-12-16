@@ -1,11 +1,9 @@
-// Renders the Apple TV app icons and the top shelf images from the app's icons on iPhone, iPad and Mac
-// (Config/iOS/Assets.xcassets/AppIcon[-<name>].appiconset/AppIcon.png).
+// Renders the Apple TV app icon and the top shelf images from the app's icon on iPhone, iPad and Mac
+// (Config/iOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png).
 //
 // Usage (from the repository root): swift Design/make-tvos-icon.swift Config/tvOS/Assets.xcassets
 //
-// - The default icon and the top shelf images go in "App Icon & Top Shelf Image.brandassets".
-// - Each alternate the iPhone has (AppIcon-<name>.appiconset) becomes AppIcon-<name>.imagestack, the icon Settings ›
-//   App Icon switches to on Apple TV. The top shelf image uses the default artwork for every icon choice.
+// - The icon and the top shelf images go in "App Icon & Top Shelf Image.brandassets".
 //
 // The icon is one square, opaque picture, while an Apple TV icon is wider (5:3) and a stack of layers the system tilts
 // apart when the icon is focused. So:
@@ -168,16 +166,3 @@ json(["assets": [
 ], "info": info], brand.appendingPathComponent("Contents.json"))
 json(["info": info], root.appendingPathComponent("Contents.json"))
 print("Wrote \(brand.path)")
-
-// The alternates, at the Home Screen size only (the App Store's large icon is the app's own). An alternate on Apple TV
-// is a top-level image stack, not part of the brand assets.
-let alternates = try! FileManager.default.contentsOfDirectory(atPath: iosIcons.path)
-    .filter { $0.hasPrefix("AppIcon-") && $0.hasSuffix(".appiconset") }.sorted()
-for set in alternates {
-    let name = (set as NSString).deletingPathExtension
-    let icon = Icon(iosIcons.appendingPathComponent("\(set)/AppIcon.png"),
-                    oneTone: ["AppIcon-SealMusic", "AppIcon-ShibaManga", "AppIcon-CatCinema", "AppIcon-AnimalTrio", "AppIcon-Panda"].contains(name),
-                    placement: name == "AppIcon-Panda" ? .trailing : .centre)
-    writeStack(icon, root.appendingPathComponent("\(name).imagestack"), width: 400, height: 240, scales: [1, 2])
-    print("Wrote \(name)")
-}

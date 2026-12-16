@@ -28,12 +28,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *values):
         print(fmt % values, flush=True)
 
-    def send(self, body, status=200, mime='application/json', cache_control=None):
+    def send(self, body, status=200, mime='application/json', cache_control=None, headers=None):
         if isinstance(body, (dict, list)): body = json.dumps(body, ensure_ascii=False).encode()
         if isinstance(body, str): body = body.encode()
         self.send_response(status)
         self.send_header('Content-Type', mime)
         if cache_control: self.send_header('Cache-Control', cache_control)
+        for key, value in (headers or {}).items(): self.send_header(key, value)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         try: self.wfile.write(body)
@@ -46,6 +47,27 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             counts[path] = counts.get(path, 0) + 1
             count = counts[path]
+        # Local stand-in for the Worker's /proxy routes when a UI test runs with `-qaTMDB <base>/v1/`.
+        for prefix in ['/v1/proxy/', '/proxy/']:
+            if path.startswith(prefix):
+                rest = path[len(prefix):]
+                host, _, remainder = rest.partition('/')
+                proxy_path = '/' + remainder
+                mark = {'x-yingxia-proxy': '1'}
+                if host == 'www.douban.com' and proxy_path == '/j/search_suggest':
+                    return self.send({'cards': [{'type': 'movie', 'url': 'https://movie.douban.com/subject/123456/',
+                        'title': '豆瓣测试影片', 'card_subtitle': '8.6 / 2026 / 中国大陆 / 电影',
+                        'picture': base + '/poster.png'}]}, headers=mark)
+                if host == 'm.douban.com' and proxy_path == '/rexxar/api/v2/movie/123456':
+                    return self.send({'title': '豆瓣测试影片', 'original_title': 'Douban Test', 'type': 'movie', 'year': '2026',
+                        'rating': {'value': 8.6, 'count': 1234}, 'directors': [{'name': '测试导演'}]}, headers=mark)
+                if host == 'm.douban.com' and proxy_path == '/rexxar/api/v2/movie/123456/interests':
+                    return self.send({'start': 0, 'total': 1, 'interests': [{'id': 'comment-1',
+                        'comment': '这是一条用于检查观看页内嵌评论的测试短评', 'user': {'name': '测试用户'},
+                        'create_time': '2026-12-16 12:00:00', 'rating': {'star_count': 5}, 'vote_count': 12}]}, headers=mark)
+                if host == 'm.douban.com' and proxy_path == '/rexxar/api/v2/movie/123456/reviews':
+                    return self.send({'start': 0, 'total': 0, 'reviews': []}, headers=mark)
+                return self.send('Not found', 404, 'text/plain', headers=mark)
         if path == '/config.json':
             return self.send({'sites': [
                 {'key':'qa-index','name':'片单推荐 / Discover','type':4,'api':base+'/index','indexs':1,'searchable':0},
@@ -197,6 +219,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'list':[{'vod_id':'qa-line-fallback','vod_name':'Line fallback fixture',
                     'vod_play_from':'Primary Line$$$Backup Line',
                     'vod_play_url':'Part One$qa-line-unavailable#Primary Two$episode-2$$$Part One$episode-1#Backup Two$episode-2'}]})
+            if q.get('ids') == 'qa-douban':
+                return self.send({'list':[{'vod_id':'qa-douban','vod_name':'豆瓣测试影片','vod_year':'2026','vod_class':'电影',
+                    'vod_pic':base+'/poster.png','vod_play_from':'Main','vod_play_url':'Movie$episode-1'}]})
             if q.get('ids')=='drive':
                 return self.send({'list':[{'vod_id':'drive','vod_name':'玩具总动员 5','vod_pic':base+'/poster.png','vod_remarks':'4K HDR',
                     'vod_content':'这是一段用于检查详情页布局的简介。 '*24,

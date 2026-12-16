@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import Combine
 import CoreText
+import os
 import TVCore
 
 /// Live chat arrives independently of the media timestamps, which can jump when HLS changes
@@ -15,10 +16,6 @@ import TVCore
     private(set) var running = false
     @ObservationIgnored private var elapsed = 0.0
     @ObservationIgnored private var startedAt: Double?
-    @ObservationIgnored private var pendingHistory: [Danmaku] = []
-    @ObservationIgnored private var pendingComments: [Danmaku] = []
-    @ObservationIgnored private var flushTask: Task<Void, Never>?
-
     var time: Double { elapsed + (startedAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0) }
 
     func setRunning(_ running: Bool) {
@@ -28,41 +25,81 @@ import TVCore
         self.running = running
     }
 
-    func receive(_ text: String, color: UInt32, position: Danmaku.Position, mediaTime: Double) {
-        let previous = pendingHistory.last?.time ?? history.last?.time ?? 0
-        let recorded = max(previous, mediaTime.isFinite ? mediaTime + 0.2 : 0)
-        pendingHistory.append(Danmaku(time: recorded, position: position, color: color, text: text))
-        if running {
-            let last = pendingComments.last?.time ?? comments.last?.time ?? 0
-            let arrival = max(time + 0.2, last.nextUp)
-            pendingComments.append(Danmaku(time: arrival, position: position, color: color, text: text))
-        }
-        guard flushTask == nil else { return }
-        flushTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(100))
-            if !Task.isCancelled { self?.flush() }
+    struct Row: Identifiable, Sendable {
+        let id: Int
+        let sender: String
+        let text: String
+    }
+
+    private struct Incoming: Sendable {
+        let text: String
+        let color: UInt32
+        let position: Danmaku.Position
+        let sender: String?
+    }
+
+    private(set) var rows: [Row] = []
+    @ObservationIgnored private var sequence = 0
+    @ObservationIgnored private var stopped = false
+
+    /// Coalesce before crossing to the main actor. A busy socket schedules one update and reads
+    /// AVPlayer's clock once per batch, even when hundreds of messages arrive together.
+    func listen(to chat: any LiveChat, player: AVPlayer) {
+        let inbox = OSAllocatedUnfairLock(initialState: [Incoming]())
+        chat.start { [weak self, weak player] text, color, position, sender in
+            let first = inbox.withLock { pending in
+                if pending.count == 1000 { pending.removeFirst(100) }
+                pending.append(Incoming(text: text, color: color, position: position, sender: sender))
+                return pending.count == 1
+            }
+            guard first else { return }
+            Task { @MainActor [weak self, weak player] in
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, !self.stopped, let player else { return }
+                let batch = inbox.withLock { pending in
+                    let batch = pending
+                    pending = []
+                    return batch
+                }
+                self.flush(batch, mediaTime: player.currentTime().seconds)
+            }
         }
     }
 
-    private func flush() {
-        flushTask = nil
-        history.append(contentsOf: pendingHistory)
-        pendingHistory.removeAll(keepingCapacity: true)
+    private func flush(_ batch: [Incoming], mediaTime: Double) {
+        let recorded = max(history.last?.time ?? 0, mediaTime.isFinite ? mediaTime + 0.1 : 0)
+        history.append(contentsOf: batch.map {
+            Danmaku(time: recorded, position: $0.position, color: $0.color, text: $0.text)
+        })
         if history.count > 4000 { history.removeFirst(history.count - 3000) }
         if !hasComments { hasComments = true }
 
-        guard !pendingComments.isEmpty else { return }
-        let recent = comments + pendingComments
-        pendingComments.removeAll(keepingCapacity: true)
-        // Keep enough for the density filter's ten-second repeat window, with a bound on chat bursts.
-        let cutoff = time - 12
-        let first = max(recent.partitioningIndex { $0.time >= cutoff }, recent.count - 1000)
+        #if os(iOS)
+        // Only the detail panel needs names. The overlay and the separate history keep their own limits.
+        let limit = 100
+        let tail = batch.suffix(limit)
+        sequence += batch.count
+        rows = Array(rows.suffix(limit - tail.count)) + tail.enumerated().map { index, line in
+            Row(id: sequence - tail.count + index, sender: String((line.sender ?? "").prefix(40)), text: line.text)
+        }
+        #endif
+
+        guard running else { return }
+        let now = time
+        var arrival = max(now + 0.1, comments.last?.time.nextUp ?? 0)
+        let recent = comments + batch.map { line in
+            defer { arrival = arrival.nextUp }
+            return Danmaku(time: arrival, position: line.position, color: line.color, text: line.text)
+        }
+        let first = max(recent.partitioningIndex { $0.time >= now - 12 }, recent.count - 1000)
         comments = Array(recent[first...])
         revision += 1
     }
 
+    func clearRows() { rows.removeAll() }
+
     func stop() {
-        flushTask?.cancel(); flushTask = nil
+        stopped = true
         setRunning(false)
     }
 }

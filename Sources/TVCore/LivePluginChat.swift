@@ -11,14 +11,14 @@ public final class LivePluginChat: LiveChat, @unchecked Sendable {
     private let room: String
     private let user: String
     private let lock = NSLock()
-    private var handler: LiveChatHandler?
+    private var handler: LiveChatMessageHandler?
     private var task: Task<Void, Never>?
 
     public init(plugin: String, room: String, user: String) {
         self.plugin = plugin; self.room = room; self.user = user
     }
 
-    public func start(_ handler: @escaping LiveChatHandler) {
+    public func start(_ handler: @escaping LiveChatMessageHandler) {
         lock.withLock { self.handler = handler }
         let task = Task { [weak self] in guard let self else { return }; await self.run() }
         lock.withLock { self.task = task }
@@ -62,7 +62,7 @@ public final class LivePluginChat: LiveChat, @unchecked Sendable {
 
     private func deliver(_ message: [String: JSONValue]) {
         guard let handler = lock.withLock({ handler }), let text = Self.text(message) else { return }
-        handler(text, Self.color(message["color"]), .scroll)
+        handler(text, Self.color(message["color"]), .scroll, message["nickname"]?.string)
     }
 
     /// One connection, from the plan until it ends.

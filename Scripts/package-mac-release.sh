@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-DERIVED=build/DerivedData-mac-release
+DERIVED="$(Scripts/derived-data.sh path release mac)"
 APP_BUILT="$DERIVED/Build/Products/Release/TVBox-macOS.app"
 if [ "$BUILD" = 1 ]; then
   for h in JavaHost ScriptHost PythonHost; do test -d "build/$h" || { echo "missing build/$h; run Scripts/build-*-host.sh" >&2; exit 1; }; done
@@ -61,7 +61,7 @@ if [ "$BUILD" = 1 ]; then
   if [ -z "${TRAKT_CLIENT_ID:-}" ] && [ -f "$HOME/.config/yingxia/trakt.env" ]; then . "$HOME/.config/yingxia/trakt.env"; fi
   echo "== Trakt: $([ -n "${TRAKT_CLIENT_ID:-}" ] && echo on || echo 'off (no TRAKT_CLIENT_ID)')"
   # The ad hoc build is signed again below, with iCloud only when the Developer ID profile allows it.
-  xcodebuild -project TVBox.xcodeproj -scheme TVBox-macOS -configuration Release -derivedDataPath "$DERIVED" \
+  Scripts/derived-data.sh xcodebuild release mac -project TVBox.xcodeproj -scheme TVBox-macOS -configuration Release \
     ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
     ICLOUD_ENTITLEMENTS=Config/macOS/App.entitlements TRAKT_CLIENT_ID="${TRAKT_CLIENT_ID:-}" build | tail -3
 fi

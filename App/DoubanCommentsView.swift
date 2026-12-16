@@ -9,6 +9,8 @@ struct DoubanScoreLink: View {
     var size: CGFloat = 14
     /// Opens the detail page's Douban subject editor.
     var match: (() -> Void)?
+    /// Shows comments in the page itself (the iPhone watch page, under the playing picture) instead of pushing a page.
+    var showComments: ((DoubanComments.Subject) -> Void)? = nil
     /// Ran immediately before the comments page is pushed.
     var beforeOpen: () -> Void = {}
     @State private var showingActions = false
@@ -46,6 +48,7 @@ struct DoubanScoreLink: View {
             #endif
             .accessibilityLabel(value?.label ?? L10n.text("Douban"))
             .accessibilityHint("\(L10n.text("Match Douban Title")), \(L10n.text("Comments"))")
+            .accessibilityIdentifier("detail.douban")
         } else {
             badge
         }
@@ -55,8 +58,10 @@ struct DoubanScoreLink: View {
         if let value {
             RatingBadge(value: value, size: size)
         } else {
-            HStack(spacing: size * 0.26) {
-                Image(systemName: "link").frame(width: size, height: size)
+            HStack(spacing: size * 0.22) {
+                Image(systemName: "link")
+                    .font(.system(size: size * 0.78, weight: .semibold))
+                    .frame(width: size * 0.88, height: size * 0.92)
                 Text(L10n.text("Douban"))
                     .font(.system(size: size * 0.92, weight: .semibold, design: .rounded))
             }
@@ -65,6 +70,10 @@ struct DoubanScoreLink: View {
     }
 
     private func openComments(_ subject: DoubanComments.Subject) {
+        if let showComments {
+            showComments(subject)
+            return
+        }
         beforeOpen()
         if let openRoute {
             openRoute(Route { AnyView(DoubanCommentsView(subject: subject)) })
@@ -86,7 +95,7 @@ struct DetailRatingRow: View {
             RatingFlowLayout(spacing: size * 0.62, lineSpacing: size * 0.5) {
                 if let douban {
                     DoubanScoreLink(value: douban.value, subject: douban.subject, size: size,
-                                    match: douban.match, beforeOpen: douban.beforeOpen)
+                                    match: douban.match, showComments: douban.showComments, beforeOpen: douban.beforeOpen)
                 }
                 ForEach(values) { RatingBadge(value: $0, size: size) }
             }
@@ -94,10 +103,25 @@ struct DetailRatingRow: View {
     }
 }
 
+/// The iPhone watch page's comments: below the playing picture, so playback continues while they are read.
+struct DoubanCommentsPanel: View {
+    let subject: DoubanComments.Subject
+    let close: () -> Void
+
+    var body: some View {
+        DoubanCommentsView(subject: subject, onClose: close)
+            .id(subject)
+    }
+}
+
 private struct DoubanCommentsView: View {
     let subject: DoubanComments.Subject
+    var onClose: (() -> Void)? = nil
     @State private var kind = DoubanComments.Kind.short
     @State private var feeds: [DoubanComments.Kind: Feed] = [:]
+    @State private var openedReview: DoubanComments.Item?
+
+    private var isInline: Bool { onClose != nil }
 
     private struct Feed {
         var items: [DoubanComments.Item] = []
@@ -112,18 +136,45 @@ private struct DoubanCommentsView: View {
         let attempt: Int
     }
 
-    var body: some View {
+    private var request: Request {
         let feed = feeds[kind, default: Feed()]
-        let request = Request(kind: kind, attempt: feed.attempt)
-        ScrollView {
+        return Request(kind: kind, attempt: feed.attempt)
+    }
+
+    var body: some View {
+        Group {
+            if isInline, let openedReview {
+                DoubanReviewView(item: openedReview) {
+                    withAnimation(.smooth(duration: 0.25)) { self.openedReview = nil }
+                }
+            } else {
+                commentsList
+            }
+        }
+        .task(id: request) { await load(request) }
+    }
+
+    @ViewBuilder private var commentsList: some View {
+        let feed = feeds[kind, default: Feed()]
+        let list = ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 ForEach(feed.items) { item in
                     if kind == .reviews {
-                        RouteLink { DoubanReviewView(item: item) } label: {
-                            DoubanCommentCard(item: item, opensReview: true)
+                        if isInline {
+                            Button {
+                                withAnimation(.smooth(duration: 0.25)) { openedReview = item }
+                            } label: {
+                                DoubanCommentCard(item: item, opensReview: true)
+                            }
+                            .glassRow()
+                            .accessibilityIdentifier("douban.review.\(item.id)")
+                        } else {
+                            RouteLink { DoubanReviewView(item: item) } label: {
+                                DoubanCommentCard(item: item, opensReview: true)
+                            }
+                            .glassRow()
+                            .accessibilityIdentifier("douban.review.\(item.id)")
                         }
-                        .glassRow()
-                        .accessibilityIdentifier("douban.review.\(item.id)")
                     } else {
                         DoubanCommentCard(item: item)
                             #if os(tvOS)
@@ -151,13 +202,24 @@ private struct DoubanCommentsView: View {
             .frame(maxWidth: 930).pageContainer()
         }
         .id(kind)
-        .safeAreaInset(edge: .top, spacing: 0) { tabs }
-        .screenTitle(L10n.text("Douban Comments"))
-        #if os(iOS)
-        .toolbar(.visible, for: .navigationBar)
-        #endif
-        .screenBackdrop()
-        .task(id: request) { await load(request) }
+        if let onClose {
+            list
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        DoubanInlineHeader(title: L10n.text("Douban Comments")) { onClose() }
+                        tabs
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            list
+                .safeAreaInset(edge: .top, spacing: 0) { tabs }
+                .screenTitle(L10n.text("Douban Comments"))
+                #if os(iOS)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
+                .screenBackdrop()
+        }
     }
 
     private var tabs: some View {
@@ -267,12 +329,13 @@ private struct DoubanCommentCard: View {
 
 private struct DoubanReviewView: View {
     let item: DoubanComments.Item
+    var onBack: (() -> Void)? = nil
     @State private var text: String?
     @State private var failed = false
     @State private var attempt = 0
 
     var body: some View {
-        ScrollView {
+        let content = ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 DoubanCommentCard(item: item, fullText: text)
                 if failed {
@@ -287,8 +350,19 @@ private struct DoubanReviewView: View {
         #if os(tvOS)
         .focusable()
         #endif
-        .screenTitle(L10n.text("Film Review"))
-        .screenBackdrop()
+        Group {
+            if let onBack {
+                content
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        DoubanInlineHeader(title: L10n.text("Film Review")) { onBack() }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                content
+                    .screenTitle(L10n.text("Film Review"))
+                    .screenBackdrop()
+            }
+        }
         .task(id: attempt) {
             guard text == nil, !failed else { return }
             do {
@@ -298,5 +372,31 @@ private struct DoubanReviewView: View {
                 if !Task.isCancelled { failed = true }
             }
         }
+    }
+}
+
+/// The pinned back bar of comments shown under the iPhone watch page's picture.
+private struct DoubanInlineHeader: View {
+    let title: String
+    let back: () -> Void
+
+    var body: some View {
+        ZStack {
+            Text(title).font(.headline).lineLimit(1)
+            HStack {
+                Button(action: back) {
+                    Label(L10n.text("Back"), systemImage: "chevron.backward")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("watch.douban.back")
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .background { Surface() }
     }
 }

@@ -8,6 +8,7 @@
 "Live TV" = "Live TV";
 "Sources" = "Sources";
 "Favorites" = "Favorites";
+"Film Favorites" = "Film Favorites";
 "Settings" = "Settings";
 "Unable to Complete" = "Unable to Complete";
 "OK" = "OK";
@@ -52,9 +53,11 @@
 "Open Source Licenses" = "Open Source Licenses";
 "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source." = "Supports TVBox JSON subscriptions, M3U / TXT live playlists, and standard type 1 / type 4 JSON APIs. Media formats depend on the device. Local JavaScript and Python plugins are experimental on Mac, and JAR plugins are experimental on every platform; compatibility varies by source.";
 "No Favorites Yet" = "No Favorites Yet";
+"No Film Favorites Yet" = "No Film Favorites Yet";
 "Tap the heart next to a live channel to save it on this device." = "Tap the heart next to a live channel to save it on this device.";
 "Films" = "Films";
 "Saved Episodes" = "Saved Episodes";
+"Films and episodes you save appear here." = "Films and episodes you save appear here.";
 "Save a live channel, a video, an episode, a song, or a cloud file with the heart." = "Save a live channel, a video, an episode, a song, or a cloud file with the heart.";
 "Unable to save favorites: %@" = "Unable to save favorites: %@";
 "Tap the heart on a show's page or next to a live channel to save it on this device." = "Tap the heart on a show's page or next to a live channel to save it on this device.";
@@ -1493,6 +1496,8 @@
 "Playback & Metadata" = "Playback & Metadata";
 "Episode skip times, music quality and TMDB preferences" = "Episode skip times, music quality and TMDB preferences";
 "Last iCloud Update" = "Last iCloud Update";
+"These switches apply only to this device. Turning off a category stops uploads and downloads without deleting existing data." = "These switches apply only to this device. Turning off a category stops uploads and downloads without deleting existing data.";
+"The last iCloud sync request failed. Check your iCloud sign-in and connection, then retry." = "The last iCloud sync request failed. Check your iCloud sign-in and connection, then retry.";
 "What Syncs" = "What Syncs";
 "Accounts, passwords and downloads stay on each device." = "Accounts, passwords and downloads stay on each device.";
 "Content dates show when this device applied iCloud data. A dash means no activity here this session." = "Content dates show when this device applied iCloud data. A dash means no activity here this session.";
@@ -2000,7 +2005,8 @@
 "All Comments" = "All Comments";
 "Start Over" = "Start Over";
 "Hide Sources That Aren't Working (%lld)" = "Hide Sources That Aren't Working (%lld)";
-"Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings.";
+"To delete a source, open its context menu in the subscription. Hidden sources can be shown again here." = "To delete a source, open its context menu in the subscription. Hidden sources can be shown again here.";
+"This source will stay deleted for this profile on this device after refresh. The original subscription is unchanged." = "This source will stay deleted for this profile on this device after refresh. The original subscription is unchanged.";
 "This Source Is Hidden" = "This Source Is Hidden";
 "It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page.";
 
@@ -4355,3 +4361,6 @@
 "Using %@ of %@ in iCloud." = "Using %@ of %@ in iCloud.";
 "Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead." = "Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead.";
 "Turn Off Sources That Sign In" = "Turn Off Sources That Sign In";
+"Switch Channel" = "Switch Channel";
+"Live Chat" = "Live Chat";
+"No danmaku yet." = "No danmaku yet.";

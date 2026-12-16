@@ -199,6 +199,7 @@ public enum LivePluginCatalog {
         var room = LiveRoom(platform: platform, roomID: id, title: LiveText.plain(text(json["roomTitle"])), host: LiveText.plain(text(json["userName"])),
                             cover: text(json["roomCover"]), online: count(json["liveWatchedCount"]), area: area)
         room.userID = text(json["userId"])
+        room.avatar = LiveText.imageURL(text(json["userHeadImg"]))
         return room
     }
 

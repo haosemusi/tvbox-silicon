@@ -147,19 +147,51 @@ public enum DoubanRating {
         let cacheKey = "source-\(key)-\(video.name)-\(year ?? 0)-\(season ?? 0)"
         if let cached = Cache.read(cacheKey) { return cached.match }
 
-        var cards: [Suggestions.Card] = []
-        var seenCards = Set<String>()
         var searched = Set<String>()
-        var failure: Error?
+        var queries: [String] = []
         for name in [video.name, listVideo.name] {
             for query in searchQueries(name) where searched.insert(titleKey(query)).inserted {
-                try Task.checkCancellation()
-                let found: [Suggestions.Card]
-                do { found = try await suggest(query, session: session).cards } catch { failure = error; continue }
-                for card in found {
-                    guard year == nil || card.year == nil || card.year == year,
-                          let id = card.subjectID, seenCards.insert(id).inserted else { continue }
-                    cards.append(card)
+                queries.append(query)
+            }
+        }
+        // Douban's suggestions are the first round trip; ask in pairs to cut sequential searches while keeping
+        // candidate order deterministic.
+        var cards: [Suggestions.Card] = []
+        var seenCards = Set<String>()
+        var failure: Error?
+        var queryIndex = 0
+        while queryIndex < queries.count, cards.count < 8 {
+            try Task.checkCancellation()
+            let end = min(queryIndex + 2, queries.count)
+            let batch = Array(queries[queryIndex..<end])
+            queryIndex = end
+            let foundBatch = await withTaskGroup(of: (Int, Result<[Suggestions.Card], Error>).self,
+                                                 returning: [(Int, Result<[Suggestions.Card], Error>)].self) { group in
+                for (offset, query) in batch.enumerated() {
+                    group.addTask {
+                        do {
+                            try Task.checkCancellation()
+                            return (offset, .success(try await suggest(query, session: session).cards))
+                        }
+                        catch { return (offset, .failure(error)) }
+                    }
+                }
+                var results: [(Int, Result<[Suggestions.Card], Error>)] = []
+                for await result in group { results.append(result) }
+                return results.sorted { $0.0 < $1.0 }
+            }
+            try Task.checkCancellation()
+            for (_, result) in foundBatch {
+                switch result {
+                case .failure(let error):
+                    failure = error
+                case .success(let found):
+                    for card in found {
+                        guard year == nil || card.year == nil || card.year == year,
+                              let id = card.subjectID, seenCards.insert(id).inserted else { continue }
+                        cards.append(card)
+                        if cards.count >= 8 { break }
+                    }
                 }
                 if cards.count >= 8 { break }
             }
@@ -167,20 +199,30 @@ public enum DoubanRating {
         let ids = cards.compactMap(\.subjectID)
         if ids.isEmpty, let failure { throw failure }
         var checked = Set<String>()
-        var matches: [(match: Match, creditAgrees: Bool)] = []
-        for id in ids where checked.count < 5 && checked.insert(id).inserted {
-            try Task.checkCancellation()
-            let candidate = try await fetchSubject(id: id, mediaType: mediaType ?? .movie, session: session)
-            guard let candidate, let match = candidate.match(id: id), mediaType == nil || candidate.type == mediaType,
-                  match.season == season, year == nil || candidate.year == year.map(String.init),
-                  candidate.names.contains(where: {
-                      !titleKeys(match.mediaType == .movie ? $0 : seasonTitle($0).core).isDisjoint(with: titles)
-                  }),
-                  year != nil || !candidate.creditNames.isDisjoint(with: credits) else { continue }
-            matches.append((match, !candidate.creditNames.isDisjoint(with: credits)))
+        let candidateIDs = Array(ids.filter { checked.insert($0).inserted }.prefix(5))
+        let matches = try await withThrowingTaskGroup(of: (match: Match, creditAgrees: Bool)?.self,
+                                                      returning: [(match: Match, creditAgrees: Bool)].self) { group in
+            for id in candidateIDs {
+                group.addTask {
+                    try Task.checkCancellation()
+                    let candidate = try await fetchSubject(id: id, mediaType: mediaType ?? .movie, session: session)
+                    guard let candidate, let match = candidate.match(id: id), mediaType == nil || candidate.type == mediaType,
+                          match.season == season, year == nil || candidate.year == year.map(String.init),
+                          candidate.names.contains(where: {
+                              !titleKeys(match.mediaType == .movie ? $0 : seasonTitle($0).core).isDisjoint(with: titles)
+                          }),
+                          year != nil || !candidate.creditNames.isDisjoint(with: credits) else { return nil }
+                    return (match, !candidate.creditNames.isDisjoint(with: credits))
+                }
+            }
+            var results: [(match: Match, creditAgrees: Bool)] = []
+            for try await result in group {
+                if let result { results.append(result) }
+            }
+            return results
         }
-        let candidates = matches.count > 1 ? matches.filter(\.creditAgrees) : matches
-        let match = candidates.count == 1 ? candidates.first?.match : nil
+        let accepted = matches.count > 1 ? matches.filter(\.creditAgrees) : matches
+        let match = accepted.count == 1 ? accepted.first?.match : nil
         try Task.checkCancellation()
         Cache.write(cacheKey, Entry(score: match?.score, date: Date(), lasts: 86_400, match: match))
         if let match { Cache.write("subject-\(match.id)", Entry(score: match.score, date: Date(), lasts: 2 * 86_400, match: match)) }
@@ -343,7 +385,7 @@ public enum DoubanRating {
     }
 
     private struct Suggestions: Decodable {
-        struct Card: Decodable {
+        struct Card: Decodable, Sendable {
             let type: String
             let url: String?
             let title: String?

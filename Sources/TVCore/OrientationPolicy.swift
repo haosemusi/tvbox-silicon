@@ -65,7 +65,7 @@ public struct OrientationPolicy: Sendable, Equatable {
         return .allButUpsideDown
     }
 
-    /// Explicit rotate button, watch-page Full Screen toggle, or Start in Full Screen.
+    /// Watch-page Full Screen toggle, or Start in Full Screen.
     public mutating func set(landscape: Bool) -> Request {
         lockedLandscape = landscape
         return landscape ? .landscape : .portrait

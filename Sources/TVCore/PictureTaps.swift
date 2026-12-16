@@ -110,23 +110,26 @@ public enum PictureAspect: String, CaseIterable, Sendable {
     }
 }
 
-/// What two taps on the picture do (#3360). Play or pause unless chosen otherwise: skipping by accident was the
-/// commoner complaint (#1745). Seek skips on the sides and plays or pauses in the middle, as in YouTube (#3679);
-/// Full Screen switches a video page's player between the page and the whole screen; Off leaves a tap to the
-/// controls alone, with no wait for a second one.
+/// What two taps on the picture do (#3360). Full Screen by default where the video page can switch, Play/Pause
+/// where it can't: skipping by accident was the commoner complaint (#1745). Seek skips on the sides and plays or
+/// pauses in the middle, as in YouTube (#3679); Full Screen switches a video page's player between the page and
+/// the whole screen; Off leaves a tap to the controls alone, with no wait for a second one.
 public enum PictureDoubleTap: String, CaseIterable, Sendable {
     case playPause, seek, fullScreen, off
     public static let key = "player.doubleTap"
     /// The switch this replaced, Double-Tap to Skip: on, it was Seek.
     public static let legacyKey = "player.doubleTapSkips"
 
-    /// Unchosen, what the old switch said.
-    public static func standard(_ defaults: UserDefaults = .standard) -> PictureDoubleTap {
-        defaults.bool(forKey: legacyKey) ? .seek : .playPause
+    /// Unchosen, what the player does: a choice stored by the old switch is still Seek, Full Screen where the
+    /// player can switch, and Play/Pause where it can't.
+    public static func standard(_ defaults: UserDefaults = .standard, canToggleFullScreen: Bool = true) -> PictureDoubleTap {
+        if defaults.bool(forKey: legacyKey) { return .seek }
+        return canToggleFullScreen ? .fullScreen : .playPause
     }
 
-    public static func action(_ stored: String?, _ defaults: UserDefaults = .standard) -> PictureDoubleTap {
-        stored.flatMap(PictureDoubleTap.init(rawValue:)) ?? standard(defaults)
+    public static func action(_ stored: String?, _ defaults: UserDefaults = .standard,
+                              canToggleFullScreen: Bool = true) -> PictureDoubleTap {
+        stored.flatMap(PictureDoubleTap.init(rawValue:)) ?? standard(defaults, canToggleFullScreen: canToggleFullScreen)
     }
 
     /// What two taps do here. A choice that can't apply does nothing rather than pause (#3880): Full Screen on a
@@ -151,7 +154,6 @@ public enum PlayerButtons {
     public static let danmakuKey = "player.button.danmaku"
     /// Subtitles beside Danmaku instead of in the options menu (#3650).
     public static let subtitlesKey = "player.button.subtitles"
-    public static let rotateKey = "player.button.rotate"
     public static let saveFrameKey = "player.button.saveFrame"
     /// The heart on a live channel's picture, which keeps the channel (#6587). On unless turned off (#6916).
     public static let favoriteKey = "player.button.favorite"

@@ -11,13 +11,13 @@ public final class DouyuLiveChat: LiveChat, @unchecked Sendable {
     private let room: Int
     private let link = LiveChatLink()
     private let lock = NSLock()
-    private var handler: LiveChatHandler?
+    private var handler: LiveChatMessageHandler?
     /// When each sender's latest comments arrived, by sender and text: Douyu repeats some every few seconds.
     private var recent: [String: ContinuousClock.Instant] = [:]
 
     public init(room: Int) { self.room = room }
 
-    public func start(_ handler: @escaping LiveChatHandler) {
+    public func start(_ handler: @escaping LiveChatMessageHandler) {
         lock.withLock { self.handler = handler }
         Task {
             var request = URLRequest(url: URL(string: "wss://danmuproxy.douyu.com:8506/")!)
@@ -82,13 +82,13 @@ public final class DouyuLiveChat: LiveChat, @unchecked Sendable {
         for message in Self.messages(data) {
             guard let (text, color) = Self.comment(message) else { continue }
             let now = ContinuousClock.now, key = (message["uid"] ?? "") + "\u{0}" + text
-            let deliver = lock.withLock { () -> LiveChatHandler? in
+            let deliver = lock.withLock { () -> LiveChatMessageHandler? in
                 if let last = recent[key], now - last < .seconds(10) { return nil }
                 if recent.count > 500 { recent = recent.filter { now - $0.value < .seconds(10) } }
                 recent[key] = now
                 return handler
             }
-            deliver?(text, color, .scroll)
+            deliver?(text, color, .scroll, message["nn"])
         }
     }
 }

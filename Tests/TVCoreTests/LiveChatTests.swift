@@ -101,6 +101,7 @@ import Testing
     }
     let comment = HuyaLiveChat.comment(pushed(uri: 1400, notice("666 主播好", color: 0x9AFF02)))
     #expect(comment?.text == "666 主播好")
+    #expect(comment?.sender == "viewer")
     #expect(comment?.color == 0x9AFF02)
     #expect(HuyaLiveChat.comment(pushed(uri: 1400, notice("hi", color: -1)))?.color == 0xFFFFFF)
     #expect(HuyaLiveChat.comment(pushed(uri: 8006, notice("hi", color: 0))) == nil)

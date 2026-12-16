@@ -247,12 +247,14 @@ private struct TVEpisodePlateStyle: ButtonStyle {
         }
     }
 }
-/// The info panel's Channel List (#1010): the list the live channel was picked from, a group at a time, as a strip over
-/// the picture like the Episodes tab.
+/// The info panel's Channel List (#1010): the list the live channel was picked from, with its groups down the left and
+/// two channels across on the right.
 struct TVPlayerChannelsPanel: View {
     let channel: Channel
     @Environment(Store.self) private var store
     @State private var selectedGroup: String?
+    /// The lineup's favorites are showing in place of a group.
+    @State private var showsFavorites = false
     /// The replay strip, shown in place of the channels while open (#2386).
     @State private var replay: ProgrammeCatchupModel?
 
@@ -266,14 +268,19 @@ struct TVPlayerChannelsPanel: View {
         .environment(store.guide(for: playing))
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .accessibilityIdentifier("player.channels.panel")
     }
 
     private func content(_ lineup: LiveLineup) -> some View {
         let playing = playing
         var seen = Set<String>()
         let groups = lineup.channels.map(\.group).filter { seen.insert($0).inserted }
+        let hasFavorites = lineup.channels.contains { store.isFavorite($0) }
         let group = selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? playing.group
-        let items = groups.count > 1 ? lineup.channels.filter { $0.group == group } : lineup.channels
+        let items = showsFavorites
+            ? lineup.channels.filter { store.isFavorite($0) }
+            : groups.count > 1 ? lineup.channels.filter { $0.group == group } : lineup.channels
+        let showsGroupList = groups.count > 1 || hasFavorites
         return VStack(alignment: .leading, spacing: 14) {
             if let live = store.liveChannel(for: playing), let guide = store.guide(for: playing), ProgramCatchup.supports(live) || playing.replay != nil {
                 // The days sit in this row, so the open strip takes only the channels' row: the info panel keeps the
@@ -308,57 +315,117 @@ struct TVPlayerChannelsPanel: View {
             if let replay {
                 TVProgrammeCatchupStrip(model: replay) { store.playing = $0 }
             }
-            if replay == nil, groups.count > 1 {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 14) {
-                            ForEach(groups, id: \.self) { value in
-                                Button { selectedGroup = value } label: {
-                                    Text(value.isEmpty ? L10n.text("Ungrouped") : value).lineLimit(1)
-                                }
-                                .buttonStyle(TVEpisodePlateStyle(selected: value == group, capsule: true))
-                                .id(value)
-                            }
-                        }
-                        .padding(.horizontal, 40).padding(.vertical, 8)
-                    }
-                    .scrollClipDisabled()
-                    .focusSection()
-                    .onAppear { proxy.scrollTo(group, anchor: .center) }
-                }
-            }
             if replay == nil {
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 20) {
-                            ForEach(items) { item in
-                                let current = item.id == playing.id
-                                Button { if !current { store.playing = item } } label: {
-                                    HStack(spacing: 16) {
-                                        ChannelLogo(channel: item, size: 56)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.name).font(.headline).lineLimit(1)
-                                            NowOnText(channel: item).font(.caption).lineLimit(1).opacity(0.7)
-                                        }
-                                        if current { Image(systemName: "speaker.wave.2.fill").font(.caption) }
+                HStack(alignment: .top, spacing: 24) {
+                    if showsGroupList {
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical) {
+                                LazyVStack(alignment: .leading, spacing: 12) {
+                                    if hasFavorites {
+                                        favoritesGroupButton
+                                            .id("player.liveFavorites.group")
                                     }
-                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    ForEach(groups.indices, id: \.self) { index in
+                                        let value = groups[index]
+                                        Button {
+                                            showsFavorites = false
+                                            selectedGroup = value
+                                        } label: {
+                                            Text(value.isEmpty ? L10n.text("Ungrouped") : value)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .buttonStyle(TVEpisodePlateStyle(selected: !showsFavorites && value == group, capsule: false))
+                                        .id(value)
+                                        .accessibilityIdentifier("player.liveGroup.\(index)")
+                                    }
                                 }
-                                .buttonStyle(TVEpisodePlateStyle(selected: current, capsule: false))
-                                .id(item.id)
-                                .accessibilityAddTraits(current ? .isSelected : [])
+                                .padding(.horizontal, 24).padding(.vertical, 10)
+                            }
+                            .frame(width: 230)
+                            .scrollClipDisabled()
+                            .focusSection()
+                            .onAppear { proxy.scrollTo(showsFavorites ? "player.liveFavorites.group" : group, anchor: .center) }
+                            .onChange(of: group) { _, value in
+                                if !showsFavorites { proxy.scrollTo(value, anchor: .center) }
+                            }
+                            .onChange(of: showsFavorites) { _, shows in
+                                proxy.scrollTo(shows ? "player.liveFavorites.group" : group, anchor: .center)
                             }
                         }
-                        .padding(.horizontal, 40).padding(.vertical, 10)
                     }
-                    .scrollClipDisabled()
-                    .focusSection()
-                    .onAppear { proxy.scrollTo(playing.id, anchor: .center) }
-                    .onChange(of: group) { _, _ in if let first = items.first { proxy.scrollTo(first.id, anchor: .leading) } }
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 20),
+                                                GridItem(.flexible(), spacing: 20)],
+                                      alignment: .leading, spacing: 16) {
+                                ForEach(items) { item in
+                                    channelButton(item, current: item.id == playing.id)
+                                        .id(item.id)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 32).padding(.vertical, 10)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .scrollClipDisabled()
+                        .focusSection()
+                        .onAppear { scroll(proxy, to: playing.id) }
+                        .onChange(of: playing.id) { _, id in scroll(proxy, to: id) }
+                        .onChange(of: group) { _, _ in
+                            scroll(proxy, to: items.contains { $0.id == playing.id } ? playing.id : items.first?.id)
+                        }
+                        .onChange(of: showsFavorites) { _, _ in
+                            scroll(proxy, to: items.contains { $0.id == playing.id } ? playing.id : items.first?.id)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+                .frame(height: 360)
+                .padding(.horizontal, 40)
             }
         }
         .padding(.vertical, 20)
+        .onChange(of: playing.id) { _, _ in
+            showsFavorites = false
+            selectedGroup = playing.group
+        }
+        .onChange(of: hasFavorites) { _, has in if !has { showsFavorites = false } }
+    }
+
+    private var favoritesGroupButton: some View {
+        Button { showsFavorites.toggle() } label: {
+            Image(systemName: "heart.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 40)
+        }
+        .buttonStyle(TVEpisodePlateStyle(selected: showsFavorites, capsule: false))
+        .accessibilityLabel(L10n.text("Favorited"))
+        .accessibilityAddTraits(showsFavorites ? [.isSelected] : [])
+        .accessibilityIdentifier("player.liveFavorites")
+    }
+
+    private func channelButton(_ item: Channel, current: Bool) -> some View {
+        Button { if !current { store.playing = item } } label: {
+            HStack(spacing: 16) {
+                ChannelLogo(channel: item, size: 56)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.name).font(.headline).lineLimit(2)
+                    NowOnText(channel: item).font(.caption).lineLimit(1).opacity(0.7)
+                }
+                Spacer(minLength: 8)
+                if current { Image(systemName: "speaker.wave.2.fill").font(.caption) }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(TVEpisodePlateStyle(selected: current, capsule: false))
+        .accessibilityAddTraits(current ? .isSelected : [])
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to id: Channel.ID?) {
+        if let id { proxy.scrollTo(id, anchor: .center) }
     }
 }
 

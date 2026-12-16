@@ -53,6 +53,11 @@ private struct AgentPageFollower: ViewModifier {
 
     static func open(_ section: AppSection, in store: Store) throws {
         guard sections(store).contains(section) else { throw AgentToolError("\(name(section)) isn't available in this app right now.") }
+        // Global Search is a page pushed above the current page now, not a tab of its own.
+        if section == .search {
+            store.presentGlobalSearch()
+            return
+        }
         // RSS lives on the Sources page: Sources opens with RSS pushed, as its row there does.
         if section == .rss {
             Task { try? await push(Route { AnyView(FeedView()) }, in: .sites, store: store) }

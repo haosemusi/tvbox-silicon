@@ -530,7 +530,7 @@ import CoreAudio
     private(set) var openedAt = Date()
     /// The SF Symbol that names the latest failure for the error screen.
     private(set) var errorSymbol = "play.slash.fill"
-    private var liveChatDanmaku: LiveDanmakuFeed?
+    private(set) var liveChatDanmaku: LiveDanmakuFeed?
     var liveDanmaku: LiveDanmakuFeed? {
         guard let feed = liveChatDanmaku, feed.hasComments, !catalogDanmaku.overridesSourceComments else { return nil }
         return feed
@@ -894,16 +894,14 @@ import CoreAudio
 
     /// Shows a live room's chat as danmaku: each comment enters as it arrives.
     private func listen(_ chat: any LiveChat, generation active: UUID) {
+        guard generation == active else { return }
+        self.chat?.stop()
+        liveChatDanmaku?.stop()
         self.chat = chat
         let feed = LiveDanmakuFeed()
         liveChatDanmaku = feed
         feed.setRunning(player.timeControlStatus != .paused)
-        chat.start { text, color, position in
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == active else { return }
-                self.liveChatDanmaku?.receive(text, color: color, position: position, mediaTime: self.player.currentTime().seconds)
-            }
-        }
+        feed.listen(to: chat, player: player)
     }
 
     /// Plays the sound track `id` of a file whose tracks AVFoundation offers no choice between (`audioChoices`).
@@ -1093,6 +1091,10 @@ import CoreAudio
     /// live is playing to refresh, or one is already being fetched.
     @discardableResult
     func refreshLive() -> Bool {
+        if startsFromLivePlaylist, liveRoom == nil, let playing, !loading {
+            open(lines.indices.contains(line) ? lines[line] : playing)
+            return true
+        }
         guard !liveRetrying, let room = liveRoom else { return false }
         liveRetrying = true; loading = true; retrying(via: "live")
         detachItem(); observation = nil

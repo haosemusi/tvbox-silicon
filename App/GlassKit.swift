@@ -807,8 +807,8 @@ enum Layout {
     #elseif os(macOS)
     static let gridSpacing: CGFloat = 18, gridRowSpacing: CGFloat = 22
     #else
-    static var gridSpacing: CGFloat { isPad ? 18 : 10 }
-    static var gridRowSpacing: CGFloat { isPad ? 22 : 18 }
+    static var gridSpacing: CGFloat { isPad ? 18 : (ColorThemes.shared.usesAngelStyle ? 12 : 10) }
+    static var gridRowSpacing: CGFloat { ColorThemes.shared.usesAngelStyle ? (isPad ? 18 : 14) : (isPad ? 22 : 18) }
     #endif
     /// Space between a page's sections, between a section header and its content, and between cards.
     /// The TV needs room for the focus lift, so a focused card never touches its neighbours.
@@ -817,7 +817,7 @@ enum Layout {
     #elseif os(macOS)
     static let sectionSpacing: CGFloat = 40, headerSpacing: CGFloat = 14, cardSpacing: CGFloat = 16
     #else
-    static var sectionSpacing: CGFloat { isPad ? 40 : 32 }
+    static var sectionSpacing: CGFloat { ColorThemes.shared.usesAngelStyle ? (isPad ? 32 : 24) : (isPad ? 40 : 32) }
     static var headerSpacing: CGFloat { isPad ? 14 : 12 }
     static var cardSpacing: CGFloat { isPad ? 16 : 12 }
     #endif
@@ -1256,15 +1256,23 @@ struct StatusNotice: View {
 #if !os(tvOS)
 private struct FilterChipStyle: ButtonStyle {
     let selected: Bool
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(selected ? Brand.onAccent : .primary)
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(minHeight: 44)
-            .glassSurface(selected ? .regular.tint(Brand.accent).interactive() : .regular.interactive(), in: Capsule())
-            .contentShape(Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        let label = configuration.label.foregroundStyle(selected ? Brand.onAccent : .primary)
+        if ColorThemes.shared.usesAngelStyle {
+            label.font(.footnote.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: 32)
+                .background(selected ? Brand.accent : Color.primary.opacity(0.075), in: Capsule())
+                .frame(minHeight: 44).contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.8 : 1)
+        } else {
+            label.font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .glassSurface(selected ? .regular.tint(Brand.accent).interactive() : .regular.interactive(), in: Capsule())
+                .contentShape(Capsule())
+                .opacity(configuration.isPressed ? 0.8 : 1)
+        }
     }
 }
 #endif
@@ -1534,7 +1542,7 @@ struct SectionHeader: View {
         #if os(tvOS)
         .system(size: 30, weight: .semibold)
         #else
-        .title2.weight(.bold)
+        ColorThemes.shared.usesAngelStyle ? .title3.bold() : .title2.weight(.bold)
         #endif
     }
     let title: String
@@ -1777,7 +1785,7 @@ struct PosterImage: View {
     /// landscape card) or much wider (a wide logo on a poster card, #4150) stands whole over a blurred, dimmed fill
     /// of itself instead of being cropped to its middle band.
     var shape: CGFloat? = nil
-    @State private var bitmap: PosterBitmap?
+    @State private var loaded: (request: Request, bitmap: PosterBitmap)?
     #if os(tvOS)
     @Environment(\.coverOverlays) private var overlays
     @Environment(\.displayScale) private var displayScale
@@ -1794,7 +1802,16 @@ struct PosterImage: View {
     @State private var kept = Kept()
     /// The loaded image or, until it arrives, the one the loader already holds for this address (#857).
     private var shown: PosterBitmap? {
-        bitmap ?? kept.bitmap(for: request) ?? resource.flatMap { PosterLoader.shared.cached($0, pixels: pixels, shape: shape) }
+        let request = request
+        guard let resource = request.resource else { return nil }
+        if let loaded, loaded.request == request { return loaded.bitmap }
+        if let cached = kept.bitmap(for: request) ?? PosterLoader.shared.cached(resource, pixels: pixels, shape: shape) {
+            return cached
+        }
+        // Sampling the first covers can change the whole grid's aspect ratio. Keep each image
+        // visible while fitting it to the new frame, but never reuse another title's artwork.
+        if let loaded, loaded.request.resource == resource { return loaded.bitmap }
+        return kept.preview(for: resource)
     }
     private struct Request: Hashable { let resource: PosterResource?, pixels: Int, shape: CGFloat? }
     private var request: Request { Request(resource: resource, pixels: pixels, shape: shape) }
@@ -1804,18 +1821,20 @@ struct PosterImage: View {
         private var bitmap: PosterBitmap?
         func keep(_ bitmap: PosterBitmap, for request: Request) { self.request = request; self.bitmap = bitmap }
         func bitmap(for request: Request) -> PosterBitmap? { self.request == request ? bitmap : nil }
+        func preview(for resource: PosterResource) -> PosterBitmap? { request?.resource == resource ? bitmap : nil }
     }
     var body: some View {
         artwork(previewFrame ?? shown?.image)
         .contentShape(.rect)
         .task(id: request) {
             // Only real changes: each write here evaluates the cover again, and a rail's cards all appear at once.
-            if bitmap != nil { bitmap = nil }
+            if let loaded, loaded.request.resource != resource { self.loaded = nil }
             guard let resource else { return }
             // The loader already holds it, and `shown` drew it in the first frame: nothing to load or to set, only a
             // reference to keep, as the loader may let it go.
             if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape) {
                 kept.keep(cached, for: request)
+                if loaded != nil { loaded = nil }
                 if let aspect, aspect.wrappedValue != cached.aspect { aspect.wrappedValue = cached.aspect }
                 return
             }
@@ -1828,7 +1847,7 @@ struct PosterImage: View {
                     if Task.isCancelled { return }
                 }
                 guard let image = try? await PosterLoader.shared.load(resource, pixels: pixels, shape: shape), !Task.isCancelled else { continue }
-                bitmap = image
+                loaded = (request, image)
                 aspect?.wrappedValue = image.aspect
                 return
             }
@@ -1962,7 +1981,8 @@ struct PosterCard: View {
     @Environment(\.posterTitleRows) private var titleRows
     @State private var titleRow: Int?
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let angel = ColorThemes.shared.usesAngelStyle
+        VStack(alignment: .leading, spacing: angel ? 7 : 10) {
             Color.clear.aspectRatio(shape, contentMode: .fit)
                 .overlay { PosterImage(url: poster, headers: headers, symbol: symbol, aspect: measuredAspect, shape: shape) }
                 .posterClip(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1984,7 +2004,7 @@ struct PosterCard: View {
             // card of a row takes the height of the row's tallest title, so what is under the titles stays level. A
             // title too long for two lines is still cut in the middle, not at the tail: the season number usually sits
             // at the end of the title (#3244). Leading, because a button centres its label's wrapped lines.
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(name).font(angel ? .subheadline.bold() : .subheadline.weight(.semibold)).foregroundStyle(.primary)
                 .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading).cardCaption()
                 .background {
                     if titleRows != nil {
@@ -2452,16 +2472,17 @@ private struct ContentControlStyle: ButtonStyle {
     @Environment(\.controlSize) private var size
     @Environment(\.glassControls) private var glass
     func makeBody(configuration: Configuration) -> some View {
+        let compact = ColorThemes.shared.usesAngelStyle && size != .large
         configuration.label
-            .font(size == .large ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+            .font(compact ? .footnote.weight(.semibold) : (size == .large ? .body.weight(.semibold) : .subheadline.weight(.semibold)))
             .foregroundStyle(prominent ? Brand.onAccent : Color.primary)
             .padding(.horizontal, size == .large ? 20 : 14)
-            .padding(.vertical, 10)
-            .frame(minHeight: 44)
+            .padding(.vertical, compact ? 6 : 10)
+            .frame(minHeight: compact ? 32 : 44)
             // Secondary fill is relative to the page so it stays visible on light and dark canvases.
-            .glassOrFill(glass ? (prominent ? GlassStyle.regular.tint(Brand.accent).interactive() : .regular.interactive()) : nil,
+            .glassOrFill(glass && !compact ? (prominent ? GlassStyle.regular.tint(Brand.accent).interactive() : .regular.interactive()) : nil,
                          prominent ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(Color.primary.opacity(0.08)), in: Capsule())
-            .contentShape(Capsule())
+            .frame(minHeight: 44).contentShape(Capsule())
             .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.38)
     }
 }

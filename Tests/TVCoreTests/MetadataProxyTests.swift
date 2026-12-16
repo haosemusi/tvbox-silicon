@@ -75,6 +75,40 @@ import Testing
         #expect((response as? HTTPURLResponse)?.statusCode == 404)
     }
 
+    /// A slow Worker no longer holds up a host that answers first, while a fast Worker answer still wins.
+    @Test func aSlowWorkerIsRacedByTheHost() async throws {
+        let key = MetadataProxy.key
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key); DelayedProxyProtocol.clear() }
+        UserDefaults.standard.set(true, forKey: key)
+        let worker = MetadataProxy.relayed(URL(string: "https://query.wikidata.org/sparql")!)!.host()!
+        DelayedProxyProtocol.register(worker, .init(status: 200, headers: ["x-yingxia-proxy": "1"], text: "worker", delay: 1.2))
+        DelayedProxyProtocol.register("query.wikidata.org", .init(status: 200, text: "direct"))
+        let session = DelayedProxyProtocol.session()
+        defer { session.invalidateAndCancel() }
+        let request = URLRequest(url: URL(string: "https://query.wikidata.org/sparql?query=x")!)
+        let started = Date()
+        let (data, _) = try await MetadataProxy.data(for: request, session: session)
+        #expect(String(decoding: data, as: UTF8.self) == "direct")
+        #expect(Date().timeIntervalSince(started) < 1.0)
+    }
+
+    /// A block page answering instantly doesn't beat the Worker's real answer.
+    @Test func aBlockPageDoesNotBeatASlowWorker() async throws {
+        let key = MetadataProxy.key
+        let before = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(before, forKey: key); DelayedProxyProtocol.clear() }
+        UserDefaults.standard.set(true, forKey: key)
+        let worker = MetadataProxy.relayed(URL(string: "https://query.wikidata.org/sparql")!)!.host()!
+        DelayedProxyProtocol.register(worker, .init(status: 200, headers: ["x-yingxia-proxy": "1"], text: "worker", delay: 0.8))
+        DelayedProxyProtocol.register("query.wikidata.org", .init(status: 403, text: "blocked"))
+        let session = DelayedProxyProtocol.session()
+        defer { session.invalidateAndCancel() }
+        let request = URLRequest(url: URL(string: "https://query.wikidata.org/sparql?query=x")!)
+        let (data, _) = try await MetadataProxy.data(for: request, session: session)
+        #expect(String(decoding: data, as: UTF8.self) == "worker")
+    }
+
     @Test func requestsKeepTheirMethodHeadersAndBodyAndStayDirectWhenOff() {
         let key = MetadataProxy.key
         let before = UserDefaults.standard.object(forKey: key)
@@ -95,5 +129,67 @@ import Testing
         #expect(routed.httpBody == Data("{}".utf8))
         let video = URL(string: "https://imdb-video.media-imdb.com/vi1/1080p.mp4")!
         #expect(MetadataProxy.route(video) == video)
+    }
+}
+
+private final class DelayedProxyProtocol: URLProtocol, @unchecked Sendable {
+    struct Answer: Sendable {
+        var status: Int
+        var headers: [String: String] = [:]
+        var text: String
+        var delay: TimeInterval = 0
+    }
+
+    private static let handlers = NSLock()
+    nonisolated(unsafe) private static var answers: [String: Answer] = [:]
+
+    private let state = NSLock()
+    private var stopped = false
+    private var work: DispatchWorkItem?
+
+    static func register(_ host: String, _ answer: Answer) {
+        handlers.withLock { answers[host] = answer }
+    }
+
+    static func clear() {
+        handlers.withLock { answers.removeAll() }
+    }
+
+    static func session() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DelayedProxyProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let answer = Self.handlers.withLock({ Self.answers[url.host() ?? ""] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+            return
+        }
+        guard answer.delay > 0 else { deliver(answer, url: url); return }
+        let work = DispatchWorkItem { [weak self] in self?.deliver(answer, url: url) }
+        state.withLock { self.work = work }
+        DispatchQueue.global().asyncAfter(deadline: .now() + answer.delay, execute: work)
+    }
+
+    override func stopLoading() {
+        let work = state.withLock { () -> DispatchWorkItem? in
+            stopped = true
+            let current = self.work
+            self.work = nil
+            return current
+        }
+        work?.cancel()
+    }
+
+    private func deliver(_ answer: Answer, url: URL) {
+        guard state.withLock({ !stopped }) else { return }
+        let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(answer.text.utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

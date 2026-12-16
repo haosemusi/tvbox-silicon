@@ -18,7 +18,6 @@ import TVCore
     let musicBrowse = MusicBrowseModel(sources: MusicBrowseModel.defaultSources() + [MusicExtensionCatalog(), MusicSpiderCatalog()])
     let recommendationModel = RecommendationModel()
     private(set) var watchNow = WatchNowState()
-    private(set) var videoSearchRevision = 0
     /// The profile whose library is open (#1456). Everything below that is a `private(set) var` is that profile's, and
     /// `openProfile(_:)` replaces it with another's.
     private(set) var profile: Profile
@@ -66,6 +65,7 @@ import TVCore
     /// Why a subscription last failed to refresh, by address; its last good copy stays in use.
     var subscriptionErrors: [String: String] = [:]
     /// The last good copy of each subscription, by address.
+    @ObservationIgnored private var originalDocuments: [String: Subscription] = [:]
     private(set) var documents: [String: Subscription] = [:]
     private(set) var favorites: Favorites
     /// The listener's own playlists (#1568).
@@ -82,9 +82,29 @@ import TVCore
     /// iPhone and iPad that alert closed the Add Subscription sheet over it and took the viewer out of the form (#357).
     var importError: String?
     var notice: String?
+    /// Live metadata belongs to this viewing only. A saved channel may have a different address.
+    private(set) var liveRoomListings: [URL: LiveRoom] = [:]
+
+    func watch(_ room: LiveRoom, as channel: Channel, choices: () -> [(Channel, LiveRoom)] = { [] }) {
+        #if os(iOS)
+        // Only build the channel list on selection, never while scrolling the grid.
+        let entries = choices()
+        liveRoomListings = Dictionary(entries.map { ($0.0.url, $0.1) }, uniquingKeysWith: { first, _ in first })
+        liveRoomListings[channel.url] = room
+        if entries.count > 1 {
+            watch(channel, in: LiveLineup(title: L10n.text("Switch Channel"), channels: entries.map { $0.0 }))
+            return
+        }
+        #endif
+        playing = channel
+    }
+
     var playing: Channel? {
         // An episode of a listening source (audiobooks, radio, songs) plays in the music player instead (#289).
         didSet {
+            if !liveRoomListings.isEmpty, playing.flatMap({ liveRoomListings[$0.url] }) == nil {
+                liveRoomListings.removeAll()
+            }
             if let channel = playing {
                 if let context = channel.historyContext { lineFallback.track(context) } else { lineFallback.reset() }
                 if let queue = listeningQueue(for: channel) { playing = nil; listen(queue, from: channel) }
@@ -224,18 +244,8 @@ import TVCore
     /// Episodes this long or shorter (short dramas, clips) have the next one resolved while they play. A longer one's
     /// is resolved 30 seconds before its end for the queue, as before.
     static let nextAheadLength: Double = 10 * 60
-    var section: AppSection = .home {
-        // Leaving Search spends its way back: opened again from the sidebar or its own tab, it has no page to
-        // return to, and its back button clears the words instead of jumping to an old section (#5849).
-        didSet { if oldValue == .search, section != .search { sectionBeforeSearch = nil } }
-    }
-    /// The tab Search was opened from (Watch Now's index cards search in place, #3242). Non-nil only while that
-    /// search was entered from another tab, so an edge swipe can take the viewer back; cleared once it does.
-    var sectionBeforeSearch: AppSection?
-    /// Counts video searches started from code (`searchVideos`). Search's stack goes back to its results on each: a
-    /// player's Change Source, closed over a title's page on that stack, left the page on screen (#3728).
-    private(set) var videoSearches = 0
-    /// A page the assistant opened, waiting for its section's stack to push it (App/Agent/Tools/AgentNavigation.swift).
+    var section: AppSection = .home
+    /// A page requested from outside a view, waiting for its section's stack to push it (App/Agent/Tools/AgentNavigation.swift).
     var agentPage: AgentPageRequest?
     /// A Settings row the assistant opened (`settings_open`): Settings scrolls to it and highlights it, as a search
     /// result does.
@@ -253,10 +263,13 @@ import TVCore
             else { defaults.removeObject(forKey: "launchSection") }
         }
     }
-    /// A saved launch page: RSS, a section until it moved into Sources, opens on Sources.
+    /// A saved launch page: RSS, a section until it moved into Sources, opens on Sources; Global Search is now a
+    /// pushed page from Watch Now, so an old launch selection opens on Watch Now.
     static func savedLaunchSection(_ raw: String?) -> AppSection? {
         let section = AppSection(rawValue: raw ?? "")
-        return section == .rss ? .sites : section
+        if section == .rss { return .sites }
+        if section == .search { return .home }
+        return section
     }
     /// Where the app opens: the launch page, unless it is hidden now (Music before extras, Manga or Novels with no
     /// list), which would open on a tab that isn't there.
@@ -339,16 +352,27 @@ import TVCore
     /// disabled subscription is hidden until that subscription is back on, instead of failing at tap time (#2783).
     /// Display-only, so re-enabling restores the titles. Live, music and cloud favorites have no subscription
     /// source to check and pass through.
-    var visibleFavorites: [FavoriteItem] {
-        // Before a subscription has loaded nothing can be checked: hiding every favorite then flashed "No Favorites Yet".
-        guard let config = subscription else { return favorites.items }
-        // One lookup set per call, not a CatalogClient per favorite: the pages read this several times per update.
-        let present = Set(config.sites.map { "\($0.origin(or: config.origin).absoluteString)|\($0.sourceKey)" })
+    var visibleFavorites: [FavoriteItem] { visibleFavorites(filmsOnly: false) }
+
+    /// Listening sources can save titles and episodes too. Apply the same source verdict as Playback History.
+    func visibleFavorites(filmsOnly: Bool) -> [FavoriteItem] {
+        let verdicts = AudioSourceVerdicts(defaults: playbackDefaults)
+        let present = subscription.map { config in
+            Set(config.sites.compactMap { site -> String? in
+                let id = SourceMediaKinds.id(site, origin: config.origin)
+                if filmsOnly, AudioSources.isCandidate(site, origin: config.origin), !verdicts.showsVideo(sourceID: id) { return nil }
+                return id
+            })
+        }
+        func includes(_ video: FavoriteVideo) -> Bool {
+            if let present { return present.contains(SourceMediaKinds.id(origin: video.origin, sourceKey: video.sourceKey)) }
+            return !filmsOnly || !AudioSources.isCandidate(name: video.sourceName, api: "")
+        }
         return favorites.items.filter { item in
             switch item {
-            case .video(let video): present.contains("\(video.origin.absoluteString)|\(video.sourceKey)")
-            case .episode(let episode): present.contains("\(episode.video.origin.absoluteString)|\(episode.video.sourceKey)")
-            default: true
+            case .video(let video): includes(video)
+            case .episode(let episode): includes(episode.video)
+            default: !filmsOnly
             }
         }
     }
@@ -356,11 +380,6 @@ import TVCore
     var homeFavorites: [FavoriteItem] { visibleFavorites.filter { $0.kind != .music } }
     /// `visibleFavorites`, of one kind.
     func visibleFavorites(_ kind: FavoriteKind) -> [FavoriteItem] { visibleFavorites.filter { $0.kind == kind } }
-    /// The kinds that have visible favorites, for the Favorites page's filter chips (#2783).
-    var visibleKinds: [FavoriteKind] {
-        let present = Set(visibleFavorites.map(\.kind))
-        return FavoriteKind.allCases.filter(present.contains)
-    }
     /// The live playlists among `sources` by the subscription that lists them (#815).
     func livePlaylistGroups(_ sources: [LiveSource]) -> [LivePlaylistGroup] {
         LivePlaylistGroup.make(sources, subscriptions: subscriptions.filter(\.enabled).compactMap { entry in documents[entry.address].map { (entry, $0) } })
@@ -534,7 +553,9 @@ import TVCore
             copies[legacyAddress] = legacy.flatMap { try? JSONDecoder().decode(Subscription.self, from: $0) }
         }
         subscriptions = entries
-        documents = copies
+        originalDocuments = copies
+        documents = [:]
+        for entry in entries { updateDocument(entry) }
         for copy in copies.values { DeveloperServer.shared.follow(copy) }
         subscriptionErrors = [:]
         if persistsChanges, let legacyAddress {
@@ -867,7 +888,7 @@ import TVCore
                 } else { subscriptions.append(entry) }
                 keep(value, for: entry)
                 if persistsChanges { defaults.set(url.absoluteString, forKey: "subscriptionAddress") }
-                notice = L10n.text("Imported sources: %lld · Live playlists: %lld", value.sites.count, value.lives.count)
+                notice = L10n.text("Imported sources: %lld · Live playlists: %lld", documents[entry.address]?.sites.count ?? 0, value.lives.count)
             case .directory(let entries):
                 let added = entries.filter { entry in !subscriptions.contains { $0.address == entry.address } }
                 subscriptions += added
@@ -963,7 +984,7 @@ import TVCore
             }
             copied.append(url)
         }
-        let existing = subscriptions.compactMap { documents[$0.address] }
+        let existing = subscriptions.compactMap { originalDocuments[$0.address] }
         let targets = ImportedFiles.subscriptions(among: copied, existing: existing)
         var failure: String?
         var added = 0
@@ -1062,7 +1083,24 @@ import TVCore
         guard let index = subscriptions.firstIndex(where: { $0.address == entry.address }),
               subscriptions[index].syncsWithICloud != syncs else { return }
         subscriptions[index].syncsWithICloud = syncs
+        cloudSync?.viewingPolicyChanged()
+        updateDocument(subscriptions[index])
         saveSubscriptionList()
+        rebuildSubscription()
+    }
+
+    func setSiteSync(_ site: Site, in address: String, enabled: Bool) {
+        guard profile.isMain, !site.isBuiltIn,
+              let index = subscriptions.firstIndex(where: { $0.address == address && $0.syncsWithICloud }) else { return }
+        subscriptions[index].setSiteSync(site.sourceKey, enabled: enabled)
+        cloudSync?.viewingPolicyChanged()
+        saveSubscriptionList()
+    }
+
+    private func updateDocument(_ entry: SubscriptionEntry) {
+        documents[entry.address] = originalDocuments[entry.address].map {
+            deletedSites.applying(to: entry.visibleDocument($0), at: entry.address)
+        }
     }
 
     /// Sets the viewer's own note on a subscription (#6275); empty clears it.
@@ -1113,8 +1151,9 @@ import TVCore
         var moved = subscriptions[index]
         moved.address = url.absoluteString
         subscriptions[index] = moved
-        documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
+        originalDocuments[entry.address] = nil; documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
         if persistsChanges { try? FileManager.default.removeItem(at: file(for: entry)) }
+        deletedSites.move(from: entry.address, to: moved.address)
         keep(value, for: moved)
         // Another subscription answering from the same place keeps what was saved there.
         if let old, old.absoluteString != value.origin.absoluteString,
@@ -1140,6 +1179,16 @@ import TVCore
         EpisodeSkipSettings.moveOrigin(from: old, to: new, defaults: playbackDefaults)
         TitleSpeed.moveOrigin(from: old, to: new, defaults: playbackDefaults)
     }
+    private var deletedSites: DeletedSubscriptionSites { DeletedSubscriptionSites(defaults: defaults) }
+
+    func deleteSite(_ site: Site, from address: String) {
+        guard !site.isBuiltIn, let copy = documents[address], copy.origin == site.provenance?.origin,
+              copy.sites.contains(where: { $0.sourceKey == site.sourceKey }) else { return }
+        deletedSites.delete(site, from: address)
+        documents[address] = deletedSites.applying(to: copy, at: address)
+        rebuildSubscription()
+    }
+
     func removeSubscription(_ entry: SubscriptionEntry) { removeSubscriptions([entry.address]) }
     /// Removes several subscriptions and their saved copies, then merges what is left once.
     func removeSubscriptions(_ addresses: Set<String>) {
@@ -1148,7 +1197,8 @@ import TVCore
         let removedLiveSources = removed.flatMap { documents[$0.address]?.lives ?? [] }
         subscriptions.removeAll { addresses.contains($0.address) }
         for entry in removed {
-            documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
+            deletedSites.clear(entry.address)
+            originalDocuments[entry.address] = nil; documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
             if persistsChanges { try? FileManager.default.removeItem(at: file(for: entry)); removeImportedFile(entry.address) }
         }
         saveSubscriptionList()
@@ -1293,7 +1343,8 @@ import TVCore
         rebuildSubscription(resetting: false)
     }
     private func keep(_ value: Subscription, for entry: SubscriptionEntry) {
-        documents[entry.address] = value
+        originalDocuments[entry.address] = value
+        updateDocument(subscriptions.first { $0.address == entry.address } ?? entry)
         subscriptionErrors[entry.address] = nil
         DeveloperServer.shared.follow(value)
         if persistsChanges, let data = try? JSONEncoder().encode(value) { try? Self.save(data, to: file(for: entry)) }
@@ -1315,13 +1366,11 @@ import TVCore
         let playlists = playlists
         sync.register("musicPlaylists", content: .music, current: { playlists.syncValues() }, apply: { playlists.adopt($0) })
         playlists.onChange = { [weak sync] in sync?.changed("musicPlaylists") }
-        sync.register("favorites", content: .favorites, current: { favorites.syncValues }, apply: { favorites.adopt($0) })
         sync.register("favoriteLiveAreas", content: .favorites, current: { favorites.liveAreaSyncValues }, apply: { favorites.adoptLiveAreas($0) })
-        sync.register("followedShows", content: .following, current: { followed.syncValues }, apply: { followed.adopt($0) })
-        sync.register("followedTitles", content: .following, current: { titles.syncValues }, apply: { titles.adopt($0) })
-        sync.register("history", content: .history, delay: .seconds(30), modifiedAt: { $0.updatedAt },
-                      current: { Dictionary(history.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) },
-                      apply: { history.adopt($0.map(\.value)) })
+        sync.registerViewingActivity(history: history, favorites: favorites, shows: followed, titles: titles) { [weak self] in
+            guard let self else { return ViewingSyncPolicy([]) }
+            return ViewingSyncPolicy(self.subscriptions) { self.originalDocuments[$0]?.origin }
+        }
         sync.register("subscriptions", content: .subscriptions, current: { [weak self] in self?.syncedSubscriptions ?? [:] }, apply: { [weak self] in self?.adoptSubscriptions($0) })
         // After the list, so a file arrives in the same merge as the subscription that names it (#1235).
         sync.register(
@@ -1329,14 +1378,24 @@ import TVCore
             current: { [weak self] () -> [String: String] in
                 guard let self else { return [:] }
                 let synced = self.subscriptions.lazy.filter(\.syncsWithICloud).map(\.address)
-                return ImportedFiles.syncedTexts(for: Array(synced), excluding: self.localOnlyImportedFileNames, budget: self.importedFilesSyncBudget)
+                var excluded: [String: Set<String>] = [:]
+                for entry in self.subscriptions { excluded[entry.address] = entry.excludedSiteIDs }
+                return ImportedFiles.syncedTexts(for: Array(synced), excluding: self.localOnlyImportedFileNames, excludedSites: excluded, budget: self.importedFilesSyncBudget)
             },
             apply: { [weak self] items in
                 guard let self else { return }
-                let kept = self.localOnlyImportedFileNames
+                var kept = self.localOnlyImportedFileNames
+                for entry in self.subscriptions where entry.keepsLocalSites && ImportedFiles.isImported(entry.address) {
+                    if let name = URL(string: entry.address)?.lastPathComponent { kept.insert(name) }
+                }
                 let texts = Dictionary(items.filter { !kept.contains($0.id) }.map { ($0.id, $0.value) },
                                        uniquingKeysWith: { first, _ in first })
                 guard ImportedFiles.adopt(texts) else { return }
+                for entry in self.subscriptions where ImportedFiles.isImported(entry.address) {
+                    guard let url = URL(string: entry.address), texts[url.lastPathComponent] != nil else { continue }
+                    self.originalDocuments[entry.address] = nil
+                    self.documents[entry.address] = nil
+                }
                 Task { await self.restoreSubscriptionWhenIdle() }
             }
         )
@@ -1510,18 +1569,13 @@ import TVCore
     var importedFilesSyncBudget: Int {
         ImportedFiles.syncBudget(room: cloudSync?.room(for: "importedFiles"))
     }
-    private var syncedImportedFiles: [String: String] {
-        ImportedFiles.syncedTexts(for: subscriptions.map(\.address), budget: importedFilesSyncBudget)
-    }
     private var syncedSubscriptions: [String: SyncedSubscription] {
         var synced: [String: SyncedSubscription] = [:], rank = 0
         for entry in subscriptions {
             guard entry.syncsWithICloud else { continue }
             // The setting itself stays local: only subscriptions that do sync go up, and never carrying a
             // "do not sync" flag another device would have to interpret.
-            var item = entry
-            item.syncsWithICloud = true
-            synced[entry.address] = SyncedSubscription(entry: item, rank: rank)
+            synced[entry.address] = SyncedSubscription(entry: entry.cloudEntry, rank: rank)
             rank += 1
         }
         return synced
@@ -1539,14 +1593,16 @@ import TVCore
         guard next != subscriptions else { return }
         let kept = Set(next.map(\.address))
         for entry in subscriptions where !kept.contains(entry.address) {
-            documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
+            deletedSites.clear(entry.address)
+            originalDocuments[entry.address] = nil; documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
             try? FileManager.default.removeItem(at: file(for: entry))
             removeImportedFile(entry.address)
         }
         subscriptions = next
+        for entry in next { updateDocument(entry) }
         saveSubscriptionList()
+        rebuildSubscription()
         if subscriptions.contains(where: { $0.enabled && documents[$0.address] == nil }) { Task { await restoreSubscriptionWhenIdle() } }
-        else { rebuildSubscription() }
     }
     // MARK: Backup & Restore (#3020, #3057, #2918, #3049, #2914)
 
@@ -1568,7 +1624,7 @@ import TVCore
         "player.keepControlsVisible": .bool, "player.controlsHideDelay": .double, "player.lockSide": .string, "player.backgroundSound": .bool,
         "player.doubleTap": .string, "player.holdSpeed": .double, "player.skipSeconds": .double, "player.slidesLevels": .bool,
         "player.scrubThumbnails": .bool, "player.button.pictureSize": .bool, "player.button.pictureAspect": .bool, "player.button.danmaku": .bool, "player.button.subtitles": .bool,
-        "player.button.rotate": .bool, "player.button.saveFrame": .bool, "player.button.favorite": .bool,
+        "player.button.saveFrame": .bool, "player.button.favorite": .bool,
         // Danmaku
         "danmakuArea": .int, "danmakuFontSize": .double, "danmakuOpacity": .double, "danmakuSpeed": .double,
         "danmakuLineSpacing": .double, "danmakuDensity": .int, "danmakuScroll": .bool, "danmakuTop": .bool,
@@ -1750,11 +1806,13 @@ import TVCore
         guard next != subscriptions else { return }
         let kept = Set(next.map(\.address))
         for entry in subscriptions where !kept.contains(entry.address) {
-            documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
+            deletedSites.clear(entry.address)
+            originalDocuments[entry.address] = nil; documents[entry.address] = nil; subscriptionErrors[entry.address] = nil
             try? FileManager.default.removeItem(at: file(for: entry))
             removeImportedFile(entry.address)
         }
         subscriptions = next
+        for entry in next { updateDocument(entry) }
         saveSubscriptionList()
         rebuildSubscription()
     }
@@ -1844,12 +1902,14 @@ import TVCore
 
     func searchVideos(_ title: String, acrossSources: Bool = false) {
         guard startVideoSearch(title, acrossSources: acrossSources) else { return }
-        videoSearchRevision += 1
-        // Remember where this search came from so Global Search's edge swipe can go back (#3242).
-        if section != .search { sectionBeforeSearch = section }
-        videoSearches += 1
-        section = .search
+        presentGlobalSearch()
     }
+
+    /// Shows Global Search above the page on screen, so Back returns to it.
+    func presentGlobalSearch() {
+        agentPage = AgentPageRequest(section: AgentNavigator.currentStack(self), route: Route { AnyView(GlobalSearchView()) })
+    }
+
     /// Adds a video search to Recent Searches: Global Search's, which a source's own search shares (#3854).
     /// Incognito (#3021): searched, but not added.
     func rememberVideoSearch(_ text: String) {

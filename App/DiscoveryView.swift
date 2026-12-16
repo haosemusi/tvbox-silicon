@@ -120,19 +120,11 @@ struct SearchPoster: Identifiable, Sendable {
 
 struct GlobalSearchView: View {
     @Environment(Store.self) private var store
-    /// The sections the phone's tab bar leaves to More (`RootView`): when Search itself is one of them, this
-    /// page is pushed onto More's stack and the stack's own back button returns (#5877).
-    @Environment(\.sectionsInMore) private var sectionsInMore
-    /// As a tab's root page. A detail page pushes its own copy, whose Back button returns there instead.
-    var isTabRoot = true
     @FocusState private var inputFocused: Bool
     @State private var showFailures = false
     /// `SearchSourcesEditor`: which sources searches ask (#1552).
     @State private var editingSearchSources = false
     @State private var scopeRevisionAtOpen = 0
-    /// The tab Search was opened from, taken from the Store on appear (#3242). It stays in the Store so
-    /// returning from a result and opening this page again still has a way back (#3382).
-    @State private var swipeBackTo: AppSection?
     /// The sources being searched right now, under the summary; folded away unless asked for.
     @AppStorage("searchShowsActivity") private var showsActivity = false
     /// With this on, the chosen source chip is the whole search: the other sources are never asked (#3307).
@@ -337,14 +329,10 @@ struct GlobalSearchView: View {
         @Bindable var model = model
         #if os(tvOS)
         searchResults
-            // A field beside the sidebar button rather than the system keyboard across the top of the page, so the
-            // results get the screen (#415). Selecting it opens the keyboard on a screen of its own.
-            .modifier(BesideSidebarButton(isTabRoot: isTabRoot) {
-                HStack(spacing: 12) {
-                    searchField
-                    searchFilterButton.searchAction(selected: store.searchSources.isLimited)
-                }
-            })
+            .safeAreaInset(edge: .top, spacing: 0) {
+                TVPageActionRow { searchField }.padding(.horizontal, Layout.gutter)
+            }
+            .screenTitle(AppSection.search.title)
             .screenBackdrop()
             .fullScreenCover(isPresented: $entering) { searchEntry }
             .sheet(isPresented: $showFailures) { failureDetails }
@@ -381,31 +369,13 @@ struct GlobalSearchView: View {
             .screenTitle(L10n.text("Global Search"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
-            // A tab's root page has no system back button, so search opened in place from another tab
-            // showed no way back but the tab bar and a hidden edge swipe (#3349). The edge swipe's return
-            // (#3242) already exists and is accepted — this only makes it visible, as a chevron with the
-            // tab it returns to. Hidden when search was opened from its own tab.
-            .toolbar {
-                if let back = swipeBackTo {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button { store.section = back } label: {
-                            Label(back.title, systemImage: "chevron.left")
-                        }
-                        .accessibilityIdentifier("search.back")
-                    }
-                }
-            }
             #elseif os(macOS)
             .toolbar {
                 if #available(macOS 26, *) {
                     DefaultToolbarItem(kind: .search, placement: .primaryAction)
                 }
-                ToolbarItem(placement: .primaryAction) { searchFilterButton }
             }
             .pageSearchable(text: $model.draft, prompt: L10n.text("Search videos"))
-            .searchBackButton(isTabRoot && (!model.keyword.isEmpty || swipeBackTo != nil)) {
-                if let back = swipeBackTo { store.section = back } else { model.draft = ""; model.reset() }
-            }
             .searchFieldFocused($inputFocused)
             .onSearchSubmit { if let config = store.subscription { submit(config) } }
             #endif
@@ -418,51 +388,16 @@ struct GlobalSearchView: View {
             .onChange(of: exactTitles) { _, exact in if exact { othersShownFor = nil } }
             .sheet(isPresented: $editingSearchSources, onDismiss: resubmitIfScopeChanged) { searchSourcesSheet }
             .onAppear {
-                // Not on iPhone and iPad: the keyboard would cover the tab bar, and a tab's root page has no back
-                // button, so there would be no way to leave without searching.
                 #if os(macOS)
                 if model.keyword.isEmpty { inputFocused = true }
                 #endif
-                if isTabRoot {
-                    swipeBackTo = (store.section == .more || sectionsInMore.contains(.search)) ? nil : store.sectionBeforeSearch
-                }
                 if let config = store.subscription { model.resumeSuspended(config: config) }
             }
             .onDisappear { endVisible = false; model.suspend() }
-            #if os(iOS)
-            // Search opened in place from Watch Now has no pushed page to swipe back to (#3242).
-            .background {
-                if isTabRoot {
-                    SearchTabEdgeSwipe(canBegin: { swipeBackTo != nil }) {
-                        if let back = swipeBackTo { store.section = back }
-                    }
-                }
-            }
-            #endif
             #if DEBUG
             .task(id: store.subscription?.origin) { qaSearch() }
             #endif
         #endif
-    }
-
-    private var searchFilterButton: some View {
-        let title = L10n.text("Sources to Search")
-        let limited = store.searchSources.isLimited
-        return Button {
-            inputFocused = false
-            editingSearchSources = true
-        } label: {
-            Image(systemName: limited ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                #if os(iOS)
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .background(Color.primary.opacity(0.07), in: Circle())
-                .contentShape(.rect)
-                #endif
-        }
-        .accessibilityLabel(title).help(title)
-        .accessibilityIdentifier("search.sources.filter")
-        .disabled(store.subscription == nil)
     }
 
     private var searchSourcesSheet: some View {
@@ -472,12 +407,9 @@ struct GlobalSearchView: View {
 
     #if os(iOS)
     private var searchInputRow: some View {
-        HStack(spacing: 8) {
-            searchInputField
-            searchFilterButton.buttonStyle(.borderless)
-        }
-        .padding(.horizontal, Layout.gutter)
-        .padding(.vertical, 4)
+        searchInputField
+            .padding(.horizontal, Layout.gutter)
+            .padding(.vertical, 4)
     }
 
     private var searchInputField: some View {
@@ -746,11 +678,6 @@ struct GlobalSearchView: View {
 
     private var tvSearchLanding: some View {
         HStack(alignment: .top, spacing: 32) {
-            if #available(tvOS 26, *), isTabRoot {
-                // The search row starts outside the safe area. Line up the panels with its field inside the page.
-                TVSidebarLabelSpace(section: .search)
-                    .padding(.leading, DiscoverLayout.gutter - max(80, (1920 - Layout.maxWidth) / 2) - Layout.gutter)
-            }
             VStack(spacing: 24) {
                 let recent = tvSearchHistory
                 tvSearchPanel(L10n.text("Recent Searches")) {
@@ -1619,34 +1546,6 @@ private struct SearchActivityList: View {
 }
 
 #if os(tvOS)
-/// Puts the search field beside the collapsed sidebar on the Global Search tab.
-private struct BesideSidebarButton<Field: View>: ViewModifier {
-    let isTabRoot: Bool
-    @ViewBuilder let field: Field
-    func body(content: Content) -> some View {
-        if !isTabRoot {
-            content
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    TVPageActionRow { field }.padding(.horizontal, Layout.gutter)
-                }
-                .screenTitle(AppSection.search.title)
-        } else if #available(tvOS 26, *) {
-            content.overlay(alignment: .topLeading) {
-                TVPageActionRow(spacing: 32) {
-                    TVSidebarLabelSpace(section: .search)
-                    field.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.leading, DiscoverLayout.gutter)
-                .padding(.trailing, Layout.gutter + max(80, (1920 - Layout.maxWidth) / 2))
-                .padding(.top, Layout.topControlInset)
-                .ignoresSafeArea()
-            }
-        } else {
-            content.toolbar { ToolbarItem(placement: .topBarLeading) { field } }
-        }
-    }
-}
-
 /// The search's progress, drawn rather than a linear `ProgressView`. On tvOS that is a UIProgressView, and setting
 /// its progress makes UIKit's accessibility ask SwiftUI for the focused element in the middle of a view update.
 /// With the remote moving through the results as sources answer, AttributeGraph then loops on the cycle with the
@@ -1703,7 +1602,7 @@ private extension View {
     }
 
     struct CategoryRequest: Hashable {
-        let sourceRequest: String
+        let sourceRequest: RecommendationRequestID
         let category: String
         let filters: [String: String]
     }
@@ -1717,7 +1616,7 @@ private extension View {
     var settled = false
     var selection: Tab?
     var filters: [String: String]?
-    private(set) var sourceRequestID: String?
+    private(set) var sourceRequestID: RecommendationRequestID?
     private var categoryRequest: CategoryRequest?
     private var browser: CatalogBrowser?
     @ObservationIgnored private var cachedCategories: [CategoryRequest: CachedCategory] = [:]
@@ -1726,7 +1625,7 @@ private extension View {
     @ObservationIgnored private var categoryTask: Task<Void, Never>?
     @ObservationIgnored private var refreshing = false
 
-    func loadSource(_ client: CatalogClient?, subscriptionDate: Date, requestID: String, model: RecommendationModel) {
+    func loadSource(_ client: CatalogClient?, subscriptionDate: Date, requestID: RecommendationRequestID, model: RecommendationModel) {
         guard sourceRequestID != requestID else { return }
         sourceRequestID = requestID
         sourceTask?.cancel()
@@ -1832,7 +1731,6 @@ struct RecommendationsView: View {
     @State private var bilibiliCookie = BilibiliAccount.load().cookie
     #if os(tvOS)
     @FocusState private var focusedControl: WatchNowTVControl?
-    @StoredSetting(AgentSettings.enabledKey) private var assistantEnabled = false
     #endif
     private var watchNow: WatchNowState { store.watchNow }
     @State private var covers = CoverShapes()
@@ -1845,12 +1743,11 @@ struct RecommendationsView: View {
         sites.first(where: { $0.key == sourceKey })
             ?? sites.first(where: { !SourceHealth.shared.paused($0, origin: config.origin) }) ?? sites.first
     }
-    private var requestID: String { requestID(for: site, in: config) }
+    private var requestID: RecommendationRequestID { requestID(for: site, in: config) }
 
-    /// A subscription rebuild resets the model and drops the previous load, even if the source is still selected.
-    private func requestID(for site: Site?, in config: Subscription) -> String {
-        let accountID = site?.isBilibili == true ? bilibiliCookie.hashValue : 0
-        return "\(config.origin)|\(config.importedAt)|\(site?.key ?? "")|\(accountID)|\(model.resets)"
+    private func requestID(for site: Site?, in config: Subscription) -> RecommendationRequestID {
+        RecommendationRequestID(site: site, subscription: config,
+                                accountID: site?.isBilibili == true ? bilibiliCookie.hashValue : nil, resets: model.resets)
     }
 
     private func loadSource(_ site: Site?, in config: Subscription) {
@@ -1923,11 +1820,6 @@ struct RecommendationsView: View {
         #if os(tvOS)
         .glassPill()
         .focused($focusedControl, equals: .source)
-        .onMoveCommand { direction in
-            if direction == .right, tvSections != nil {
-                focusedControl = assistantEnabled ? .assistant : .history
-            }
-        }
         #else
         .buttonStyle(.plain)
         .help(L10n.text("Recommendation Source"))
@@ -1939,7 +1831,7 @@ struct RecommendationsView: View {
 
     private func pickSource(_ current: Site) {
         if let openRoute {
-            openRoute(Route { AnyView(RecommendationSourcePicker(picked: current.key, pick: choose)) })
+            openRoute(Route { AnyView(SitesView(pick: choose, picked: current.key)) })
         } else {
             showsSourcePicker = true
         }
@@ -1963,7 +1855,13 @@ struct RecommendationsView: View {
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
             #if !os(tvOS)
-            if let site { sourceNameButton(site) }
+            HStack(spacing: 10) {
+                if let site { sourceNameButton(site) }
+                Spacer(minLength: 0)
+                WatchNowHistoryButton()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+            }
             #endif
             if !categories.isEmpty || showsBilibiliRecommendations {
                 categoryChips.tvFocusSection()
@@ -2071,8 +1969,7 @@ struct RecommendationsView: View {
         return Group {
             #if os(tvOS)
             if let tvSections, let posterSize {
-                WatchNowTVPage(config: config, sections: tvSections, posterSize: posterSize,
-                               sourceAvailable: site != nil, controlFocus: $focusedControl) {
+                WatchNowTVPage(config: config, sections: tvSections, posterSize: posterSize, controlFocus: $focusedControl) {
                     if let site { sourceNameButton(site) }
                 } recommendations: {
                     grid
@@ -2110,7 +2007,7 @@ struct RecommendationsView: View {
         }
         .sheet(isPresented: $showsSourcePicker) {
             if let site {
-                NavigationStack { RecommendationSourcePicker(picked: site.key, pick: choose) }
+                NavigationStack { SitesView(pick: choose, picked: site.key) }
                 #if os(tvOS)
                 .frame(width: 1100, height: 800)
                 #endif
@@ -2403,6 +2300,7 @@ struct SourceStrip: View {
         var dot: Color? = nil
         /// Pinned at the row's front with a long press: the chip leads with a pin.
         var pinned = false
+        var identifier: String? = nil
     }
     let items: [Item]
     let selection: String
@@ -2502,7 +2400,10 @@ private struct StripChip: View, Equatable {
 
     var body: some View {
         let chip = SourceChip(name: item.name, count: item.count, dot: item.dot, pinned: item.pinned, selected: selected) { select(item.id) }
-        if let actions { chip.contextMenu { actions(item.id) } } else { chip }
+        Group {
+            if let actions { chip.contextMenu { actions(item.id) } } else { chip }
+        }
+        .accessibilityIdentifier(item.identifier ?? "")
     }
 }
 
@@ -2803,71 +2704,4 @@ private struct GridScrollMargins: ViewModifier {
     }
 }
 
-/// A swipe from the left edge that returns from Global Search to the tab that opened it. Search is a tab root, not a
-/// pushed page, so it has no system swipe back; this mirrors DiscoverSearchEdgeSwipe but only reports the gesture's
-/// end (there is no view to drag aside). It sits on the window to get the edge touch before the sideways-scrolling
-/// source chips, and fires only while Search is the topmost page and was entered from another tab (#3242).
-private struct SearchTabEdgeSwipe: UIViewRepresentable {
-    var canBegin: () -> Bool
-    var goBack: @MainActor () -> Void
-
-    func makeUIView(context: Context) -> Anchor {
-        // Only a place to find the window from: the swipe lives on the window, and taps behind the results
-        // must reach them, not this view.
-        let view = Anchor()
-        view.isUserInteractionEnabled = false
-        view.coordinator = context.coordinator
-        return view
-    }
-    func updateUIView(_ view: Anchor, context: Context) { context.coordinator.parent = self }
-    static func dismantleUIView(_ view: Anchor, coordinator: Coordinator) { coordinator.detach() }
-    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
-
-    final class Anchor: UIView {
-        weak var coordinator: Coordinator?
-        override func didMoveToWindow() { super.didMoveToWindow(); coordinator?.attach(self) }
-    }
-
-    @MainActor final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var parent: SearchTabEdgeSwipe
-        private weak var anchor: UIView?
-        private var pan: UIScreenEdgePanGestureRecognizer?
-        init(parent: SearchTabEdgeSwipe) { self.parent = parent }
-
-        func attach(_ anchor: UIView) {
-            guard anchor.window !== pan?.view else { return }
-            detach()
-            guard let window = anchor.window else { return }
-            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            pan.edges = .left
-            pan.delegate = self
-            pan.name = "searchTab.edgeSwipe"
-            window.addGestureRecognizer(pan)
-            self.pan = pan
-            self.anchor = anchor
-        }
-
-        func detach() {
-            if let pan { pan.view?.removeGestureRecognizer(pan) }
-            pan = nil
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard let anchor, let window = anchor.window, touch.location(in: window).x < 40, parent.canBegin() else { return false }
-            var top = window.rootViewController
-            while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
-            return top.map { anchor.isDescendant(of: $0.view) } ?? false
-        }
-
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer && other !== pan
-        }
-
-        @objc private func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
-            guard pan.state == .ended, let view = pan.view else { return }
-            let distance = pan.translation(in: view).x, speed = pan.velocity(in: view).x
-            if distance > 80 || (distance > 20 && speed > 400) { parent.goBack() }
-        }
-    }
-}
 #endif

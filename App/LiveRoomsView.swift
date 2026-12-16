@@ -456,7 +456,7 @@ private struct LiveBannerCard: View {
     @State private var loaded: CGFloat?
 
     var body: some View {
-        Button { if let room = banner.room { store.playing = room.channel } } label: {
+        Button { if let room = banner.room { store.watch(room, as: room.channel) } } label: {
             Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay { PosterImage(url: banner.room?.cover, headers: [:]) }
                 .overlay { PosterImage(url: banner.image, headers: [:], aspect: $loaded).opacity(loaded == nil ? 0 : 1) }
@@ -540,7 +540,10 @@ struct LiveRoomGrid: View {
         var seen = Set<String>()
         let unique = rooms.filter { seen.insert($0.id).inserted }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.gridRowSpacing) {
-            ForEach(unique) { room in LiveRoomCard(room: room).onAppear { appeared(room) } }
+            ForEach(unique) { room in
+                LiveRoomCard(room: room, choices: { unique.map { ($0.channel, $0) } })
+                    .onAppear { appeared(room) }
+            }
         }
     }
 }
@@ -648,6 +651,8 @@ struct LiveRoomCard: View {
     let room: LiveRoom
     var savedChannel: Channel?
     var previewRevision: UUID?
+    var compactPreview = false
+    var choices: () -> [(Channel, LiveRoom)] = { [] }
     @State private var previewFrame: CGImage?
     private var channel: Channel { savedChannel ?? room.channel }
 
@@ -662,36 +667,60 @@ struct LiveRoomCard: View {
 
     private var playButton: some View {
         let subtitle = (savedChannel == nil ? [] : [room.platform.name]) + [room.host, room.area]
-        return Button { store.playing = channel } label: {
-            VStack(alignment: .leading, spacing: 8) {
+        let title = ContentText.display(room.title.isEmpty ? room.host : room.title)
+        let detail = ContentText.display(subtitle.filter { !$0.isEmpty }.joined(separator: " · "))
+        return Button { store.watch(room, as: channel, choices: choices) } label: {
+            if compactPreview {
                 Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }
-                    .posterClip(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .coverOverlay(alignment: .bottomTrailing) {
-                        if room.online > 0 {
-                            Label(room.online.formatted(.number.notation(.compactName)), systemImage: "person.2.fill")
-                                .font(.caption2.weight(.semibold)).foregroundStyle(.white).labelStyle(.titleAndIcon)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
-                        }
+                    .overlay {
+                        LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
                     }
-                    .coverOverlay(alignment: .bottomLeading) {
-                        if savedChannel != nil, previewFrame == nil, room.cover != nil {
-                            Text(L10n.text("Cover")).font(.caption2.weight(.semibold)).foregroundStyle(.white)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(LiveBannerMetrics.titleFont)
+                            Text(detail).font(LiveBannerMetrics.detailFont).foregroundStyle(.white.opacity(0.85))
                         }
+                        .foregroundStyle(.white).lineLimit(1)
+                        .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                        .padding(LiveBannerMetrics.padding)
                     }
-                Text(ContentText.display(room.title.isEmpty ? room.host : room.title)).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    .lineLimit(1).truncationMode(.tail).cardCaption()
-                Text(ContentText.display(subtitle.filter { !$0.isEmpty }.joined(separator: " · "))).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .cardCaption()
+                    .posterClip(RoundedRectangle(cornerRadius: LiveBannerMetrics.radius, style: .continuous))
+            } else {
+                gridLabel(title: title, detail: detail)
             }
-            // Cards in a row share its height; a one-line title leaves the space below, not between.
-            .frame(maxHeight: .infinity, alignment: .top)
         }
         .cardButton()
         .accessibilityLabel("\(room.host), \(room.title)")
+    }
+
+    private func gridLabel(title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }
+                .posterClip(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .coverOverlay(alignment: .bottomTrailing) {
+                    if room.online > 0 {
+                        Label(room.online.formatted(.number.notation(.compactName)), systemImage: "person.2.fill")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.white).labelStyle(.titleAndIcon)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
+                    }
+                }
+                .coverOverlay(alignment: .bottomLeading) {
+                    if savedChannel != nil, previewFrame == nil, room.cover != nil {
+                        Text(L10n.text("Cover")).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 7).padding(.vertical, 3)
+                            .glassSurface(.regular.tint(.black.opacity(0.45)), in: Capsule()).padding(8)
+                    }
+                }
+            Text(title).font(ColorThemes.shared.usesAngelStyle ? .subheadline.bold() : .subheadline.weight(.semibold)).foregroundStyle(.primary)
+                .lineLimit(1).truncationMode(.tail).cardCaption()
+            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .cardCaption()
+        }
+        // Cards in a row share its height; a one-line title leaves the space below, not between.
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -733,163 +762,217 @@ extension LivePlatform {
     }
 }
 
-/// A room each built-in platform is showing now, for its card: the busiest room with a cover in the
-/// first of its areas that has one (a signed-out "Following" list is empty), asked again after ten
-/// minutes on card appearance, and on every visit to the Live tab. The fetch outlives the card's appearance:
-/// a slow platform would otherwise never finish.
-@MainActor @Observable final class LivePreviews {
-    static let shared = LivePreviews()
-    private(set) var rooms: [LivePlatform: LiveRoom] = [:]
-    @ObservationIgnored private var asked: [LivePlatform: Date] = [:]
-    @ObservationIgnored private var loading: [LivePlatform: Task<Void, Never>] = [:]
-
-    @discardableResult func load(_ platform: LivePlatform, force: Bool = false) -> Task<Void, Never>? {
-        if let task = loading[platform] { return task }
-        if !force, let date = asked[platform], Date.now.timeIntervalSince(date) < 600 { return nil }
-        asked[platform] = .now
-        let task = Task {
-            defer { loading[platform] = nil }
-            let areas = (try? await LiveCatalog.areas(platform)) ?? []
-            for area in areas.prefix(3) {
-                let found = (try? await LiveCatalog.rooms(platform, area: area, page: 1)) ?? []
-                if let room = found.filter({ $0.cover != nil }).max(by: { $0.online < $1.online }) {
-                    rooms[platform] = room
-                    return
-                }
-            }
-            // Nothing to show: ask again next time the card shows.
-            rooms[platform] = nil
-            asked[platform] = nil
-        }
-        loading[platform] = task
-        return task
-    }
-
-    func refresh(_ platforms: [LivePlatform]) async {
-        let tasks = platforms.compactMap { load($0, force: true) }
-        for task in tasks { await task.value }
-    }
-}
-
-/// A built-in platform as a 16:9 card: its mark and name over a room it is showing now, or over its
-/// brand colour until that loads. Use with `tileButton()`: on tvOS the card draws its own focus ring.
+/// A platform’s logo and name on the same pastel backdrop AngelLive gives its platform cards.
 struct LivePlatformCard: View {
     let platform: LivePlatform
-    @Environment(\.isFocused) private var isFocused
-    #if os(tvOS)
-    private var focused: Bool { isFocused }
-    private let mark: CGFloat = 56, padding: CGFloat = 22, radius: CGFloat = 26
-    private let titleFont = Font.system(size: 30, weight: .bold), detailFont = Font.system(size: 22, weight: .medium)
-    #else
-    private let focused = false
-    private var mark: CGFloat {
-        #if os(iOS)
-        Layout.isPad ? 40 : 28
-        #else
-        28
-        #endif
-    }
-    private var padding: CGFloat {
-        #if os(iOS)
-        Layout.isPad ? 16 : 10
-        #else
-        10
-        #endif
-    }
-    private let radius: CGFloat = 16
-    private var titleFont: Font {
-        #if os(iOS)
-        Layout.isPad ? .headline.weight(.semibold) : .subheadline.weight(.semibold)
-        #else
-        .subheadline.weight(.semibold)
-        #endif
-    }
-    private var detailFont: Font {
-        #if os(iOS)
-        Layout.isPad ? .caption : .caption2
-        #else
-        .caption2
-        #endif
-    }
-    #endif
-    private var room: LiveRoom? { LivePreviews.shared.rooms[platform] }
-    #if os(iOS)
-    private static var compact: Bool { !Layout.isPad }
-    #else
-    private static let compact = false
-    #endif
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
-            // A cover fills the card and runs past it (some are portrait); clipping hides that but still lets it
-            // take clicks, so on the Mac the card above a portrait cover didn't open.
-            .background { backdrop.allowsHitTesting(false) }
-            // Shade under the caption so white text reads on any cover.
-            .overlay { LinearGradient(stops: [.init(color: .black.opacity(0.15), location: 0), .init(color: .clear, location: 0.3), .init(color: .black.opacity(0.85), location: 1)], startPoint: .top, endPoint: .bottom) }
-            .overlay(alignment: .topTrailing) { if room != nil { badge.padding(padding) } }
-            .overlay(alignment: .bottomLeading) { caption.padding(padding) }
-            .clipShape(shape)
-            .contentShape(shape)
-            .overlay { shape.strokeBorder(.white.opacity(focused ? 0.95 : 0.1), lineWidth: focused ? 4 : 1) }
-            .animation(.easeOut(duration: 0.3), value: room)
-            .onAppear { LivePreviews.shared.load(platform) }
+        LivePlatformSurface { LivePlatformBrandLabel(platform: platform) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(platform.name)
     }
+}
 
-    @ViewBuilder private var backdrop: some View {
-        ZStack {
-            platform.color
-            LinearGradient(colors: [.white.opacity(0.18), .black.opacity(0.35)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            if platform.split {
-                RadialGradient(colors: [Color(red: 0.15, green: 0.96, blue: 0.94).opacity(0.35), .clear], center: .topTrailing, startRadius: 0, endRadius: 260)
-                RadialGradient(colors: [Color(red: 1.0, green: 0.17, blue: 0.33).opacity(0.35), .clear], center: .bottomLeading, startRadius: 0, endRadius: 260)
+/// A favorite live category in the same pastel card style as a platform card.
+struct LiveCategoryCard: View {
+    let platform: LivePlatform?
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        LivePlatformSurface {
+            LivePlatformBrandLabel(platform: platform, title: title, subtitle: subtitle)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
+    }
+}
+
+private struct LivePlatformSurface<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.isFocused) private var isFocused
+    #if os(tvOS)
+    private var focused: Bool { isFocused }
+    private let radius: CGFloat = 26
+    #else
+    private let focused = false
+    private let radius: CGFloat = 16
+    #endif
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .background {
+                Image("LivePlatformBackdrop")
+                    .resizable()
+                    .scaledToFill()
+                    .allowsHitTesting(false)
             }
-            if let cover = room?.cover {
-                AsyncImage(url: cover) { phase in
-                    if let image = phase.image { image.resizable().scaledToFill().transition(.opacity) }
-                }
+            .overlay { content.allowsHitTesting(false) }
+            .clipShape(shape)
+            .contentShape(shape)
+            .overlay {
+                shape.strokeBorder(Color.primary.opacity(focused ? 0.7 : 0.08), lineWidth: focused ? 4 : 1)
+                    .allowsHitTesting(false)
             }
+    }
+}
+
+private enum LivePlatformBrand: Equatable {
+    case huya, douyu, douyin, hongguo, bilibili, generic
+
+    init(_ platform: LivePlatform) {
+        guard platform.plugin == nil else { self = .generic; return }
+        let id = platform.id.lowercased()
+        let scheme = platform.scheme.lowercased()
+        if platform.mark == "bilibili" || id.contains("bilibili") || scheme.hasPrefix("bilibili") {
+            self = .bilibili
+        } else if id.contains("huya") || scheme.hasPrefix("huya") {
+            self = .huya
+        } else if id.contains("douyu") || scheme.hasPrefix("douyu") {
+            self = .douyu
+        } else if id.contains("douyin") || scheme.hasPrefix("douyin") {
+            self = .douyin
+        } else if id.contains("hongguo") || scheme.hasPrefix("hongguo") {
+            self = .hongguo
+        } else {
+            self = .generic
         }
     }
 
-    private var caption: some View {
-        HStack(spacing: padding * 0.7) {
-            LivePlatformMark(platform: platform, size: mark)
-            details
+    var tagline: String? {
+        switch self {
+        case .huya: "huya.com"
+        case .douyu: "DOUYU.COM"
+        default: nil
         }
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(platform.name).font(titleFont).lineLimit(1)
-            HStack(spacing: 10) {
-                if let room {
-                    // A phone's card has room for the audience only.
-                    if !Self.compact || room.online == 0 { Text(ContentText.display(room.host.isEmpty ? room.title : room.host)).lineLimit(1) }
-                    if room.online > 0 {
-                        Label(room.online.formatted(.number.notation(.compactName)), systemImage: "person.2.fill")
-                            .labelStyle(.titleAndIcon).lineLimit(1).layoutPriority(1)
-                    }
-                } else {
-                    Text(platform.plugin != nil ? L10n.text("Plugin") : L10n.text("Recommended"))
-                }
+    var markScale: CGFloat {
+        switch self {
+        case .huya: 0.25
+        case .douyu: 0.31
+        case .douyin: 0.30
+        case .hongguo: 0.26
+        case .bilibili: 0.28
+        case .generic: 0.30
+        }
+    }
+}
+
+private struct LivePlatformBrandLabel: View {
+    let platform: LivePlatform?
+    private let title: String?
+    private let subtitle: String?
+
+    init(platform: LivePlatform?, title: String? = nil, subtitle: String? = nil) {
+        self.platform = platform
+        self.title = title
+        self.subtitle = subtitle
+    }
+
+    private var brand: LivePlatformBrand? { platform.map(LivePlatformBrand.init) }
+    private var displayedTitle: String {
+        if let title, !title.isEmpty { return title }
+        guard let platform else { return "" }
+        switch LivePlatformBrand(platform) {
+        case .bilibili: return L10n.text("Bilibili")
+        case .douyin: return L10n.text("Douyin")
+        default: return platform.name
+        }
+    }
+    private var displayedSubtitle: String? {
+        if let subtitle { return subtitle.isEmpty ? nil : subtitle }
+        return brand?.tagline
+    }
+    private var markScale: CGFloat {
+        guard let platform else { return 0.30 }
+        return LivePlatformBrand(platform).markScale
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width, height = proxy.size.height
+            let markHeight = min(max(height * markScale, 18), 78)
+            let titleSize = max(13, min(width * 0.08, 36))
+            let subtitleSize = max(7.5, min(width * 0.038, 16))
+            let spacing = max(5, min(width * 0.032, 14))
+            HStack(spacing: spacing) {
+                mark(height: markHeight)
+                label(titleSize: titleSize, subtitleSize: subtitleSize)
             }
-            .font(detailFont).foregroundStyle(.white.opacity(0.8))
+            .frame(width: width * 0.84, alignment: .center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .accessibilityHidden(true)
     }
 
-    private var badge: some View {
-        HStack(spacing: 5) {
+    @ViewBuilder private func mark(height: CGFloat) -> some View {
+        if let platform {
+            switch LivePlatformBrand(platform) {
+            case .huya:
+                Image("LivePlatformHuya").resizable().interpolation(.high).scaledToFit().frame(height: height)
+            case .douyu:
+                Image("LivePlatformDouyu").resizable().interpolation(.high).scaledToFit().frame(height: height)
+            case .hongguo:
+                Image("LivePlatformHongguo").resizable().interpolation(.high).scaledToFit().frame(width: height, height: height)
+            case .douyin:
+                DouyinMark(size: height)
+            case .bilibili:
+                Image("BilibiliLogo")
+                    .resizable().renderingMode(.template).scaledToFit()
+                    .foregroundStyle(BilibiliMark.blue)
+                    .frame(width: height, height: height)
+            case .generic:
+                LivePlatformMark(platform: platform, size: height)
+            }
+        } else {
             Image(systemName: "dot.radiowaves.left.and.right")
-            Text(L10n.text("LIVE"))
+                .font(.system(size: height * 0.45, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: height, height: height)
+                .background(Brand.accent.gradient, in: RoundedRectangle(cornerRadius: height * 0.26, style: .continuous))
         }
-        .font(.caption2.weight(.bold)).foregroundStyle(.white)
-        .padding(.horizontal, 8).padding(.vertical, 4)
-        .background(Brand.rose, in: Capsule())
+    }
+
+    private func label(titleSize: CGFloat, subtitleSize: CGFloat) -> some View {
+        let titleColor: Color = brand == .douyu ? Color(red: 1.0, green: 0.36, blue: 0.12) : .primary
+        let subtitleOpacity = brand == .huya ? 0.72 : 0.9
+        return VStack(alignment: .leading, spacing: subtitleSize * 0.12) {
+            Text(displayedTitle)
+                .font(.system(size: titleSize, weight: .bold))
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            if let displayedSubtitle {
+                Text(displayedSubtitle)
+                    .font(.system(size: subtitleSize, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.primary.opacity(subtitleOpacity))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+    }
+}
+
+private struct DouyinMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        let shift = size * 0.045
+        ZStack {
+            note.foregroundStyle(Color(red: 0.15, green: 0.93, blue: 0.93)).offset(x: -shift, y: shift)
+            note.foregroundStyle(Color(red: 1.0, green: 0.18, blue: 0.33)).offset(x: shift, y: -shift)
+            note.foregroundStyle(Color.primary)
+        }
+        .frame(width: size, height: size)
+    }
+
+    private var note: some View {
+        Image("LivePlatformDouyin")
+            .resizable()
+            .renderingMode(.template)
+            .scaledToFit()
+            .padding(size * 0.08)
     }
 }
 

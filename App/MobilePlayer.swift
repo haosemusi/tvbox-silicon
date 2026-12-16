@@ -39,7 +39,6 @@ struct MobilePlayerView: View {
     @Environment(Store.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.scenePhase) private var scenePhase
     /// A live stream was left playing while the app went to the background. Its address may have expired, so the
     /// first play from the centre button asks for a fresh one instead of resuming the stale player item.
@@ -88,6 +87,12 @@ struct MobilePlayerView: View {
     @State private var showsChannels = false
     /// The live channel's program guide (#4170).
     @State private var showsGuide = false
+    @State private var liveExpanded = false
+    @AppStorage(IconStyle.key) private var liveIconStyle = IconStyle.kubai
+    /// The group chosen in the live channel list under the picture.
+    @State private var liveGroup: String?
+    /// The live channel list under the picture is showing the lineup's favorites.
+    @State private var liveShowsFavorites = false
     private var waitingWithLines: PlaybackWaitContent? {
         guard var content = waiting else { return nil }
         let episodes = $showsEpisodes, channels = $showsChannels, inChannelList = content.linesInChannelList
@@ -175,8 +180,9 @@ struct MobilePlayerView: View {
     @StoredSetting(ScrubPreview.thumbnailsKey) private var scrubThumbnails = true
     /// Sliding up or down: the brightness on the left, the volume on the right, from where the slide began.
     @StoredSetting(PictureLevel.key) private var slidesLevels = true
-    /// What two taps do (#3360): play or pause as it starts (#1745), so the sides don't skip.
-    @StoredSetting(PictureDoubleTap.key) private var doubleTapChoice = PictureDoubleTap.standard()
+    /// What two taps do (#3360): Full Screen by default where there is a video page to switch, Play/Pause elsewhere.
+    @StoredSetting(PictureDoubleTap.key) private var doubleTapChoice = PictureDoubleTap.standard(
+        canToggleFullScreen: PlayerOrientation.available)
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     /// The double tap's action here: Full Screen only where there is a page to go back to, Seek only with a timeline
     /// (not live TV); otherwise none, so a double tap never pauses unless Play/Pause is chosen (#3880).
@@ -192,7 +198,6 @@ struct MobilePlayerView: View {
     @StoredSetting(PlayerButtons.pictureAspectKey) private var showsPictureAspectButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
     @StoredSetting(PlayerButtons.subtitlesKey) private var showsSubtitlesButton = true
-    @StoredSetting(PlayerButtons.rotateKey) private var showsRotateButton = true
     @StoredSetting(PlayerButtons.saveFrameKey) private var showsSaveFrameButton = false
     @StoredSetting(PlayerButtons.favoriteKey) private var showsFavoriteButton = true
     /// Leaving the app keeps the sound playing instead of floating the picture (#2968).
@@ -294,7 +299,7 @@ struct MobilePlayerView: View {
         #if DEBUG
         // `-qaLockedBoost <rate>`: four seconds in, plays at that speed kept, as sliding down during a hold does (#4328).
         .task {
-            // `-qaPlayerLandscape 1`: turned to landscape, as the rotate button does, for screenshots.
+            // `-qaPlayerLandscape 1`: turned to landscape, as Full Screen does, for screenshots.
             if UserDefaults.standard.bool(forKey: "qaPlayerLandscape"), PlayerOrientation.available { PlayerOrientation.set(landscape: true) }
             let rate = UserDefaults.standard.double(forKey: "qaLockedBoost")
             guard rate > 0 else { return }
@@ -357,11 +362,15 @@ struct MobilePlayerView: View {
             GeometryReader { geometry in
                 let size = geometry.size
                 let portrait = size.height > size.width
-                let pictureHeight = PictureShape.height(forWidth: size.width, picture: session.subtitles.pictureSize)
-                VStack(spacing: 0) {
-                    playbackContent(pinnedAtTop: portrait)
-                        .frame(width: size.width, height: portrait ? pictureHeight : size.height)
-                    if portrait { liveDetails }
+                let side = !portrait && size.width >= 960 && horizontalSizeClass == .regular
+                let detail = !liveExpanded && (portrait || side)
+                let width = size.width - (detail && side ? 360 : 0)
+                let height = PictureShape.height(forWidth: width, picture: session.subtitles.pictureSize)
+                let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                layout {
+                    playbackContent(pinnedAtTop: detail)
+                        .frame(width: width, height: detail && portrait ? min(height, size.height * 0.62) : size.height)
+                    if detail { liveDetails }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
@@ -371,72 +380,114 @@ struct MobilePlayerView: View {
     }
 
     private var liveDetails: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 12) {
-                Text(channel.name)
-                    .font(.title3.weight(.bold))
-                    .fixedSize(horizontal: false, vertical: true)
+        let room = store.liveRoomListings[channel.url]
+        let title = room.flatMap { $0.title.isEmpty ? nil : $0.title } ?? channel.name
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text(ContentText.display(title))
+                    .font(.headline).lineLimit(1).truncationMode(.tail)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("player.liveTitle")
                 Spacer(minLength: 0)
-                if showsStatus && chromeVisible && !locked { PlayerStatusBadge(grouped: false) }
-                if hasLiveTitleActions {
-                    HStack(spacing: 0) {
-                        liveStepButtons
-                        liveFavoriteButton
-                    }
-                    .chromeGroup(inset: 2)
-                    .allowsHitTesting(!locked)
-                }
+                if showsStatus && chromeVisible && !locked { PlayerStatusBadge(grouped: false).fixedSize() }
             }
-            if chromeVisible && !locked && showsTransport && !scrubbingBar { infoRow }
-            if !locked { liveChannelGrid }
+            .frame(minHeight: 22)
+            if isLiveRoom || session.liveChatDanmaku != nil {
+                liveHostRow(room)
+                LiveChatPanel(feed: session.liveChatDanmaku) {
+                    liveChannelPicker
+                }
+                .id(session.liveChatDanmaku?.id)
+                .allowsHitTesting(!locked)
+            } else {
+                HStack(spacing: 8) {
+                    ChannelLogo(channel: channel, size: 36).clipShape(Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(channel.group).font(.subheadline.weight(.medium)).lineLimit(1)
+                        NowOnText(channel: channel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    liveChannelPicker
+                    if showsFavoriteButton { liveFollowButton }
+                }.allowsHitTesting(!locked)
+                if !locked { liveChannelGrid }
+            }
         }
         .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16).padding(.top, 14)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, 16).padding(.top, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(LinearGradient(colors: [Color(white: 0.105), Color(white: 0.055)], startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea(edges: .bottom))
     }
 
-    /// Previous Channel, Channel List and Next Channel, beside the title so they stay put while the controls fade.
-    @ViewBuilder private var liveStepButtons: some View {
-        if let previous = store.step(back: true, from: channel, session: session) {
-            Button { previous.go() } label: {
-                Image(systemName: "backward.end.fill")
+    private func liveHostRow(_ room: LiveRoom?) -> some View {
+        let platform = room?.platform.name ?? LiveCatalog.room(channel.url)?.platform.name
+        let host = room.flatMap { $0.host.isEmpty ? nil : $0.host } ?? platform ?? channel.group
+        return HStack(spacing: 8) {
+            if let avatar = room?.avatar ?? room?.cover ?? channel.logo {
+                PosterImage(url: avatar, headers: [:], symbol: "person.fill")
+                    .frame(width: 40, height: 40).clipShape(Circle())
+            } else {
+                Image(systemName: "person.fill").frame(width: 40, height: 40)
+                    .background(.white.opacity(0.12), in: Circle())
             }
-            .buttonStyle(PlayerCircleStyle(size: 32))
-            .disabled(previous.busy)
-            .accessibilityLabel(previous.title(back: true))
-            .accessibilityIdentifier("player.previousChannel")
-            .help(previous.name)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(host).font(.subheadline.weight(.medium)).lineLimit(1)
+                HStack(spacing: 8) {
+                    if let room, room.online > 0 {
+                        Label(room.online.formatted(), systemImage: "person.2.fill")
+                            .labelStyle(.titleAndIcon).accessibilityIdentifier("player.liveAudience")
+                    }
+                    if let platform, host != platform { Text(platform) }
+                    else if !channel.group.isEmpty && channel.group != host { Text(channel.group) }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            liveFollowButton.allowsHitTesting(!locked)
         }
+    }
+
+    private var liveFollowButton: some View {
+        let favorite = store.isFavorite(channel)
+        return Button { store.toggleFavorite(channel) } label: {
+            HStack(spacing: 4) {
+                if !favorite { Image(systemName: "heart.fill") }
+                Text(L10n.text(favorite ? "Favorited" : "Favorite"))
+            }
+            .font(.footnote.weight(.semibold)).lineLimit(1)
+            .padding(.horizontal, 10).frame(minWidth: 76, minHeight: 32)
+            .background(favorite ? Color.white.opacity(0.09) : ThemePalette.angelAccent, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
+        .accessibilityAddTraits(favorite ? .isSelected : [])
+        .accessibilityIdentifier(isLiveRoom ? "player.liveFavorite" : "player.favorite")
+    }
+
+    @ViewBuilder private var liveChannelPicker: some View {
+        PlayerGuideButton(channel: channel, isPresented: $showsGuide) {
+            Image(systemName: "calendar").liveDetailPill()
+        }.buttonStyle(.plain)
         PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
-            Image(systemName: PlayerChannelsSheet.symbol)
-        }
-        .buttonStyle(PlayerCircleStyle(size: 32))
-        if let next = store.step(back: false, from: channel, session: session) {
-            Button { next.go() } label: {
-                Image(systemName: "forward.end.fill")
-            }
-            .buttonStyle(PlayerCircleStyle(size: 32))
-            .disabled(next.busy)
-            .accessibilityLabel(next.title(back: false))
-            .accessibilityIdentifier("player.nextChannel")
-            .help(next.name)
-        }
+            Label(L10n.text("Switch Channel"), systemImage: "square.stack.3d.up")
+                .labelStyle(.titleAndIcon).lineLimit(1).liveDetailPill()
+        }.buttonStyle(.plain)
     }
 
-    private var hasLiveTitleActions: Bool {
-        LiveCatalog.isRoomAddress(channel.url)
-            || store.step(back: true, from: channel, session: session) != nil
-            || store.step(back: false, from: channel, session: session) != nil
-            || PlayerChannelsSheet.offered(for: channel, session: session, in: store)
-    }
-
-    /// The channels of the list this one was picked from, two across under the title: a quick switch without a sheet.
+    /// The channels of the list this one was picked from: their groups on the left, two across on the right.
     @ViewBuilder private var liveChannelGrid: some View {
         let playing = store.playing ?? channel
         if let lineup = store.lineup(for: playing) {
+            var seen = Set<String>()
+            let groups = lineup.channels.map(\.group).filter { seen.insert($0).inserted }
+            let hasFavorites = lineup.channels.contains { store.isFavorite($0) }
+            let group = liveGroup.flatMap { groups.contains($0) ? $0 : nil } ?? playing.group
+            let items = liveShowsFavorites
+                ? lineup.channels.filter { store.isFavorite($0) }
+                : groups.count > 1 ? lineup.channels.filter { $0.group == group } : lineup.channels
+            let showsGroupList = groups.count > 1 || hasFavorites
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(L10n.text("Channel List")).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.6))
@@ -444,26 +495,115 @@ struct MobilePlayerView: View {
                     Text(lineup.channels.count.formatted())
                         .font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.4))
                 }
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                            ForEach(lineup.channels) { item in
-                                liveChannelButton(item, current: item.id == playing.id).id(item.id)
+                HStack(alignment: .top, spacing: 10) {
+                    if showsGroupList {
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical, showsIndicators: false) {
+                                LazyVStack(alignment: .leading, spacing: 6) {
+                                    if hasFavorites {
+                                        liveFavoritesButton(selected: liveShowsFavorites)
+                                            .id("player.liveFavorites.group")
+                                    }
+                                    ForEach(groups.indices, id: \.self) { index in
+                                        liveGroupButton(groups[index], selected: !liveShowsFavorites && groups[index] == group, index: index)
+                                            .id(groups[index])
+                                    }
+                                }
+                                .padding(.bottom, 24)
+                            }
+                            .frame(width: 84)
+                            .onAppear { proxy.scrollTo(group, anchor: .center) }
+                            .onChange(of: group) { _, value in
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(value, anchor: .center) }
+                            }
+                            .onChange(of: liveShowsFavorites) { _, shows in
+                                let id = shows ? "player.liveFavorites.group" : group
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
                             }
                         }
-                        .padding(.bottom, 24)
                     }
-                    .onAppear { proxy.scrollTo(playing.id, anchor: .center) }
-                    .onChange(of: playing.id) { _, id in
-                        withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(id, anchor: .center) }
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                                      alignment: .leading, spacing: 8) {
+                                ForEach(items) { item in
+                                    liveChannelButton(item, current: item.id == playing.id).id(item.id)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 24)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .onAppear { scrollLiveChannelList(proxy, items: items, playing: playing) }
+                        .onChange(of: playing.id) { _, _ in
+                            liveShowsFavorites = false
+                            liveGroup = playing.group
+                            scrollLiveChannelList(proxy, items: items, playing: playing)
+                        }
+                        .onChange(of: group) { _, _ in
+                            if items.contains(where: { $0.id == playing.id }) {
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(playing.id, anchor: .center) }
+                            } else if let first = items.first {
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(first.id, anchor: .top) }
+                            }
+                        }
+                        .onChange(of: liveShowsFavorites) { _, _ in
+                            if items.contains(where: { $0.id == playing.id }) {
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(playing.id, anchor: .center) }
+                            } else if let first = items.first {
+                                withAnimation(.easeInOut(duration: 0.2)) { proxy.scrollTo(first.id, anchor: .top) }
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity)
                 }
             }
             .environment(store.guide(for: playing))
             .padding(.top, 8)
             .frame(maxHeight: .infinity, alignment: .top)
             .accessibilityIdentifier("player.liveChannelList")
+            .onChange(of: hasFavorites) { _, has in if !has { liveShowsFavorites = false } }
         }
+    }
+
+    private func scrollLiveChannelList(_ proxy: ScrollViewProxy, items: [Channel], playing: Channel) {
+        guard items.contains(where: { $0.id == playing.id }) else { return }
+        proxy.scrollTo(playing.id, anchor: .center)
+    }
+
+    private func liveGroupButton(_ group: String, selected: Bool, index: Int) -> some View {
+        Button { liveGroup = group } label: {
+            Text(group.isEmpty ? L10n.text("Ungrouped") : ContentText.display(group))
+                .font(.caption.weight(selected ? .semibold : .medium))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(selected ? Brand.accent.opacity(0.34) : Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("player.liveGroup.\(index)")
+    }
+
+    private func liveFavoritesButton(selected: Bool) -> some View {
+        Button { liveShowsFavorites.toggle() } label: {
+            Image(systemName: "heart.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(selected ? Brand.accent.opacity(0.34) : Color.white.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("Favorited"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("player.liveFavorites")
     }
 
     private func liveChannelButton(_ item: Channel, current: Bool) -> some View {
@@ -477,7 +617,7 @@ struct MobilePlayerView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.displayName)
                         .font(.caption.weight(current ? .semibold : .regular))
-                        .foregroundStyle(.white).lineLimit(1)
+                        .foregroundStyle(.white).lineLimit(2)
                     NowOnText(channel: item).font(.caption2).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
                 }
                 Spacer(minLength: 0)
@@ -494,6 +634,7 @@ struct MobilePlayerView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(current ? .isSelected : [])
+        .accessibilityIdentifier("player.liveChannel.\(item.id)")
     }
 
     private func playbackContent(pinnedAtTop: Bool) -> some View {
@@ -562,6 +703,7 @@ struct MobilePlayerView: View {
                     WaitSpinner(status: waiting.state).transition(PlaybackWaitContent.transition)
                 }
             }
+            if pip.supported { PictureInPictureFeedChoice(session: session, pip: pip, showsDanmaku: showsDanmaku) }
             if pip.active { pipPlaceholder.playerBleed(bleeds) }
             if playingOn != nil { Color.black.playerBleed(bleeds) }
             // A tap on the picture shows or hides the controls; a tap on a control keeps them up (see `rows`).
@@ -1321,24 +1463,23 @@ struct MobilePlayerView: View {
             }
             .playerBleed(!compact)
             .allowsHitTesting(false)
-            controlRows(pinnedAtTop: pinnedAtTop)
-            if rotatesLivePicture {
-                GeometryReader { geometry in
-                    rotationButton.position(liveRotationCenter(in: geometry))
-                }
+            if isLivePlayback && !inline {
+                liveControls(detail: pinnedAtTop)
+            } else {
+                controlRows
+                if showsTransport { centerRow(compact: compact).opacity(scrubbingBar ? 0 : 1).animation(.easeOut(duration: 0.15), value: scrubbingBar) }
             }
-            if showsTransport { centerRow(compact: compact).opacity(scrubbingBar ? 0 : 1).animation(.easeOut(duration: 0.15), value: scrubbingBar) }
         }
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
 
-    private func controlRows(pinnedAtTop: Bool) -> some View {
+    private var controlRows: some View {
         VStack(spacing: 0) {
-            topRow(pinnedAtTop: pinnedAtTop)
+            topRow
             Spacer(minLength: 0)
             if showsTransport {
-                if !inline && !pinnedAtTop {
+                if !inline {
                     infoRow
                         .opacity(scrubbingBar ? 0 : 1).animation(.easeOut(duration: 0.15), value: scrubbingBar)
                 }
@@ -1360,7 +1501,7 @@ struct MobilePlayerView: View {
 
     /// One row when it fits; on a phone held upright, Back and the buttons share the first row and the title has the
     /// next one to itself, as in YouTube's player.
-    @ViewBuilder private func topRow(pinnedAtTop: Bool) -> some View {
+    @ViewBuilder private var topRow: some View {
         if inline {
             HStack(spacing: 8) {
                 Button(action: close) { Image(systemName: "chevron.backward").font(.playerGlyph).frame(width: 24, height: 24) }
@@ -1371,27 +1512,125 @@ struct MobilePlayerView: View {
                 HStack(spacing: 0) { toolbar(); optionsMenu }.chromeGroup()
             }
             .simultaneousGesture(TapGesture().onEnded { keepChrome() })
-        } else if pinnedAtTop {
-            pinnedLiveTopRow
         } else {
             screenTopRow
         }
     }
 
-    private var pinnedLiveTopRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                screenBackButton
+    private func liveControls(detail: Bool) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    Button {
+                        if liveExpanded { toggleLiveScreen(detail: detail) } else { close() }
+                    } label: {
+                        Image(systemName: "chevron.backward").font(.system(size: 18, weight: .semibold))
+                            .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
+                            .frame(width: 44, height: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                    .accessibilityLabel(L10n.text("Back")).accessibilityIdentifier("player.close")
+                    if !detail {
+                        Text(channel.name).font(.headline).lineLimit(1).shadow(radius: 3)
+                        if showsStatus { PlayerStatusBadge(grouped: false).padding(.leading, 8) }
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 0) {
+                        castControls
+                        if pip.supported && allowsPictureInPicture {
+                            Button { pip.toggle() } label: { Image(systemName: "pip.enter") }
+                                .chromeButton().disabled(!pip.possible)
+                                .accessibilityLabel(L10n.text("Picture in Picture"))
+                                .accessibilityIdentifier("player.livePip")
+                        }
+                        optionsMenu
+                    }.chromeGroup()
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
                 Spacer(minLength: 0)
-                HStack(spacing: 0) { toolbar(showsLiveFavorite: false); optionsMenu }.chromeGroup().fixedSize()
+                if !detail && showsTransport { infoRow }
+                HStack(spacing: 8) {
+                    HStack(spacing: 0) {
+                        Button { togglePlaybackFromCenter() } label: {
+                            liveSymbol(session.paused ? "play.fill" : "pause.fill")
+                        }
+                        .chromeButton().disabled(!showsTransport)
+                        .accessibilityLabel(L10n.text(session.paused ? "Play" : "Pause"))
+                        .accessibilityIdentifier("player.playPause")
+                        liveRefreshButton
+                    }.chromeGroup()
+                    Spacer(minLength: 0)
+                    HStack(spacing: 0) {
+                        if !detail {
+                            if isLiveRoom || showsFavoriteButton { liveFavoriteButton }
+                            PlayerChannelsButton(channel: channel, session: session, isPresented: $showsChannels) {
+                                Image(systemName: PlayerChannelsSheet.symbol)
+                            }.chromeButton()
+                            PlayerGuideButton(channel: channel, isPresented: $showsGuide) {
+                                Image(systemName: "calendar")
+                            }.chromeButton()
+                        }
+                        if showsDanmakuButton && (isLiveRoom || session.liveChatDanmaku != nil) {
+                            Button { showsDanmaku.toggle() } label: {
+                                liveSymbol(showsDanmaku ? "text.bubble" : "bubble.left")
+                                    .opacity(showsDanmaku ? 1 : 0.65)
+                            }
+                            .chromeButton().accessibilityLabel(L10n.text("Show Danmaku"))
+                            .accessibilityAddTraits(showsDanmaku ? .isSelected : [])
+                            .accessibilityIdentifier("player.liveDanmaku")
+                        }
+                        liveQuality
+                        Button { toggleLiveScreen(detail: detail) } label: {
+                            Image(systemName: detail ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                        }
+                        .chromeButton()
+                        .accessibilityLabel(L10n.text(detail ? "Full Screen" : "Exit Full Screen"))
+                        .accessibilityIdentifier("player.fullScreen")
+                    }.chromeGroup()
+                }
             }
-            HStack(alignment: .top, spacing: 8) {
-                screenBackButton
-                FlowLayout(spacing: 0) { toolbar(showsLiveFavorite: false); optionsMenu }
+            .padding(16)
+            if showsTransport && session.paused {
+                Button { togglePlaybackFromCenter() } label: { Image(systemName: "play.fill") }
+                    .buttonStyle(PlayerCircleStyle(size: 56))
+                    .accessibilityLabel(L10n.text("Play"))
             }
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
+    }
+
+    private func toggleLiveScreen(detail: Bool) {
+        let turn = PlayerOrientation.available && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
+        if !detail {
+            liveExpanded = false
+            if turn { PlayerOrientation.set(landscape: false) }
+        } else {
+            liveExpanded = true
+            if turn && PictureShape.landscape(session.subtitles.pictureSize) != false {
+                PlayerOrientation.set(landscape: true)
+            }
+        }
+    }
+
+    private func liveSymbol(_ symbol: String) -> some View {
+        (liveIconStyle == .kubai ? MenuIcon.image(symbol) : Image(systemName: symbol))
+            .font(.system(size: 19, weight: .semibold))
+    }
+
+    @ViewBuilder private var liveQuality: some View {
+        if PlayerQualityItems.offered(channel, session) || session.lines.count > 1 {
+            let label = channel.quality ?? session.qualities.first(where: { $0.id == session.quality })?.label
+            Menu {
+                PlayerQualityItems(channel: channel, session: session)
+                if session.lines.count > 1 { liveLines }
+            } label: {
+                Text(label ?? L10n.text(session.lines.count > 1 ? "Lines" : "Quality"))
+                    .font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, 6).frame(minWidth: 44, maxWidth: 86, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .tint(.white).accessibilityIdentifier("player.liveQuality")
+        }
     }
 
     private var screenBackButton: some View {
@@ -1413,46 +1652,17 @@ struct MobilePlayerView: View {
                 if titleStatus { Spacer(minLength: 0); PlayerStatusBadge(grouped: false) }
             }
             .shadow(color: .black.opacity(0.6), radius: 4)
-            // An iPhone's full-screen video leaves the picture shortcuts to Options (`phoneFullScreenVideo`). Other
-            // layouts compute the room from the known 44pt button width rather than `ViewThatFits`, which evaluated
-            // three copies of `toolbar` (including `AVRoutePickerView`, `Menu`, and glass effects) inside a custom
-            // `Layout` and froze the main thread when entering full screen on iOS 27 (#5636, #5787, #5857).
-            if phoneFullScreenVideo {
-                screenButtons(.none)
-            } else {
-                screenButtons(upright ? uprightShortcuts : .both)
-            }
+            screenButtons()
         }
         .simultaneousGesture(TapGesture().onEnded { keepChrome() })
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topRowHeight = $0 }
     }
 
-    /// Which picture shortcuts fit beside Back in upright full screen without overflowing the top row.
-    private var uprightShortcuts: PictureShortcuts {
-        let rowWidth = pictureArea.width > 0 ? pictureArea.width - 32 : 358
-        // Back button (44pt) + bar spacing (12pt) + capsule padding (~8pt).
-        let maxButtons = max(1, Int((rowWidth - 64) / 44))
-        var base = 1 // optionsMenu
-        if showsAirPlayButton || !tvBrowser.receivers.isEmpty || !CastController.shared.devices.isEmpty { base += 1 }
-        if session.isLive { base += 1 }
-        if pip.supported && allowsPictureInPicture { base += 1 }
-        if showsDanmakuButton { base += 1 }
-        if showsSubtitlesButton { base += 1 }
-        if !inline && showsRotateButton && PlayerOrientation.available
-            && (horizontalSizeClass == .compact || verticalSizeClass == .compact) { base += 1 }
-        if session.isLive && (menuFreeze?.qualities ?? (session.qualities.count > 1)) { base += 1 }
-        let sizeExtra = showsPictureSizeButton ? 1 : 0
-        let aspectExtra = showsPictureAspectButton ? 1 : 0
-        if base + sizeExtra + aspectExtra <= maxButtons { return .both }
-        if base + sizeExtra <= maxButtons { return .size }
-        return .none
-    }
-
-    /// The full-screen buttons in their capsule, with these picture shortcuts among them.
-    private func screenButtons(_ shortcuts: PictureShortcuts) -> some View {
+    /// The full-screen buttons in their capsule.
+    private func screenButtons() -> some View {
         HStack(spacing: 0) {
             if statusBadge { PlayerStatusBadge() }
-            toolbar(shortcuts); optionsMenu
+            toolbar(); optionsMenu
         }
         .chromeGroup()
     }
@@ -1478,118 +1688,103 @@ struct MobilePlayerView: View {
         .padding(.bottom, 2)
     }
 
-    /// The one-tap Picture Size button and the Picture Aspect Ratio menu among the full-screen buttons.
-    private enum PictureShortcuts { case none, size, both }
-
-    /// The favorite button beside the live room's title, and in the player's toolbar where the title is not below it.
-    @ViewBuilder private var liveFavoriteButton: some View {
-        if LiveCatalog.isRoomAddress(channel.url) {
-            let favorite = store.isFavorite(channel)
-            Button { store.toggleFavorite(channel); poke() } label: {
-                Image(systemName: favorite ? "heart.fill" : "heart").font(.headline)
-                    .foregroundStyle(favorite ? Brand.rose : Color.white)
-                    .frame(width: 22, height: 22)
-            }
-            .chromeButton()
-            .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
-            .accessibilityIdentifier("player.liveFavorite")
+    private var liveFavoriteButton: some View {
+        let favorite = store.isFavorite(channel)
+        return Button { store.toggleFavorite(channel); poke() } label: {
+            Image(systemName: favorite ? "heart.fill" : "heart").font(.headline)
+                .foregroundStyle(favorite ? Brand.rose : Color.white)
         }
+        .chromeButton()
+        .accessibilityLabel(L10n.text(favorite ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
+        .accessibilityIdentifier(isLiveRoom ? "player.liveFavorite" : "player.favorite")
+    }
+
+    @ViewBuilder private var castControls: some View {
+        // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay. Hiding the AirPlay button
+        // (#3358) leaves that menu: it is how a video reaches those devices.
+        if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
+            if showsAirPlayButton {
+                AirPlayButton()
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+        } else {
+            PlayOnButton(channel: channel, session: session, browser: tvBrowser) { receiver in
+                session.pausePlayback()
+                playingOn = receiver
+            }
+        }
+    }
+
+    private var liveRefreshButton: some View {
+        Button { session.refreshLive() } label: { liveSymbol("arrow.clockwise") }
+            .chromeButton()
+            .disabled(session.loading || !session.isLive)
+            .accessibilityLabel(L10n.text("Refresh"))
+            .accessibilityIdentifier("player.liveRefresh")
+    }
+
+    private var liveLines: some View {
+        Menu {
+            Picker(L10n.text("Lines"), selection: Binding(get: { session.line }, set: { session.choose(line: $0) })) {
+                ForEach(session.lines.indices, id: \.self) { index in
+                    Text(L10n.text("Line %@", "\(index + 1)")).tag(index)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: { Label(L10n.text("Lines"), menuIcon: "arrow.triangle.branch") }
+        .accessibilityIdentifier("player.lines")
+    }
+
+    private var danmakuItems: some View {
+        Group {
+            Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
+            // A room's comments come from its platform's chat, not a VOD source's danmaku index.
+            if !isLiveRoom {
+                Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), menuIcon: "slider.horizontal.3") }
+            }
+            Picker(selection: $danmakuArea) {
+                ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
+            } label: { Label(L10n.text("Danmaku Area"), menuIcon: "rectangle.tophalf.inset.filled") }
+            .pickerStyle(.menu)
+            DanmakuStyleSnapshotPickers(fontSize: frozenStyleFontSize, opacity: frozenStyleOpacity)
+            PlayerDanmakuListButton(session: session, frozenEmpty: menuFreeze?.danmakuEmpty) { showsDanmakuList = true }
+        }
+        .onAppear { freezeMenus() }
+        .onDisappear { menuFreeze = nil }
     }
 
     /// The buttons share one glass capsule with the options menu (`chromeGroup`), so none has glass of its own.
     ///
     /// Boxed, with its larger groups boxed inside: as one type, the row's buttons made a generic type deep enough that a
     /// Debug build on an iPhone ran out of its 1 MB main-thread stack building it, and playing anything crashed.
-    private func toolbar(_ shortcuts: PictureShortcuts = .both, showsLiveFavorite: Bool = true) -> AnyView {
+    private func toolbar() -> AnyView {
         AnyView(HStack(spacing: 0) {
-            if showsLiveFavorite { liveFavoriteButton }
-            // With Yingxia found on an Apple TV or Mac, one menu holds those and AirPlay. Hiding the AirPlay button
-            // (#3358) leaves that menu: it is how a video reaches those devices.
-            if tvBrowser.receivers.isEmpty && CastController.shared.devices.isEmpty {
-                if showsAirPlayButton {
-                    AirPlayButton()
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+            castControls
+            if showsPictureSizeButton {
+                Button { videoFill = videoFill.nextSize } label: {
+                    Image(systemName: videoFill.symbol).font(.playerGlyph).frame(width: 24, height: 24)
                 }
-            } else {
-                PlayOnButton(channel: channel, session: session, browser: tvBrowser) { receiver in
-                    session.pausePlayback()
-                    playingOn = receiver
-                }
+                .chromeButton()
+                .accessibilityLabel(L10n.text("Picture Size"))
+                .accessibilityValue(videoFill.title)
+                .accessibilityIdentifier("player.videoFillButton")
             }
-            // A live room the stream dropped out of keeps playing silence or a frozen frame until a failure is
-            // reported; one button asks its platform for a fresh address right now, the way the automatic retry
-            // does (`refreshLive`). Only a live room: a video's refresh is its timeline's scrub or Retry.
-            if session.isLive {
-                Button {
-                    session.refreshLive()
+            if showsPictureAspectButton {
+                Menu {
+                    pictureAspectPicker
                 } label: {
-                    Image(systemName: "arrow.clockwise").font(.playerGlyph).frame(width: 24, height: 24)
+                    Image(systemName: "aspectratio").font(.playerGlyph).frame(width: 24, height: 24)
                 }
+                .menuOrder(.fixed)
                 .chromeButton()
-                .disabled(session.loading)
-                .accessibilityLabel(L10n.text("Refresh"))
-                .accessibilityIdentifier("player.liveRefresh")
+                .accessibilityLabel(L10n.text("Picture Aspect Ratio"))
+                .accessibilityValue(pictureAspect.title)
+                .accessibilityIdentifier("player.pictureAspectButton")
             }
-            // A live channel can be kept from the picture itself (#6587): the heart was only in the channel list, a
-            // screen away from what is being watched, and a viewer who finds a channel worth keeping is watching it.
-            if session.isLive && showsFavoriteButton {
-                Button { store.toggleFavorite(channel) } label: {
-                    Image(systemName: store.isFavorite(channel) ? "heart.fill" : "heart")
-                        .font(.playerGlyph).frame(width: 24, height: 24)
-                }
-                .chromeButton()
-                .accessibilityLabel(L10n.text(store.isFavorite(channel) ? "Remove %@ from favorites" : "Add %@ to favorites", channel.name))
-                .accessibilityIdentifier("player.favorite")
-                .accessibilityAddTraits(store.isFavorite(channel) ? [.isSelected] : [])
-            }
-            // Keep the shortcuts on full-screen players, upright included: a portrait short left in Fill is
-            // cropped, and the one-tap switch back to Fit was only reachable after turning the phone sideways.
-            // Both menus stay available in Options too. Upright they give way when the row is full (`screenTopRow`).
-            // A live player keeps them all in Options: Fill and aspect are available there, and rotation is beside
-            // the middle of the picture. Repeating them on the crowded top row pushed its buttons off screen.
-            // An iPhone's full-screen video leaves them to Options: the row keeps its room for AirPlay,
-            // danmaku, subtitles and the options menu, where it was running out on smaller phones.
-            if !inline, !isLivePlayback, shortcuts != .none, !phoneFullScreenVideo { AnyView(Group {
-                if showsPictureSizeButton {
-                    Button { videoFill = videoFill.nextSize } label: {
-                        Image(systemName: videoFill.symbol).font(.playerGlyph).frame(width: 24, height: 24)
-                    }
-                    .chromeButton()
-                    .accessibilityLabel(L10n.text("Picture Size"))
-                    .accessibilityValue(videoFill.title)
-                    .accessibilityIdentifier("player.videoFillButton")
-                }
-                if shortcuts == .both && showsPictureAspectButton {
-                    Menu {
-                        pictureAspectPicker
-                    } label: {
-                        Image(systemName: "aspectratio").font(.playerGlyph).frame(width: 24, height: 24)
-                    }
-                    .menuOrder(.fixed)
-                    .chromeButton()
-                    .accessibilityLabel(L10n.text("Picture Aspect Ratio"))
-                    .accessibilityValue(pictureAspect.title)
-                    .accessibilityIdentifier("player.pictureAspectButton")
-                }
-            }) }
             if showsDanmakuButton, showsDanmakuControl { AnyView(Group {
                 Menu {
-                    Group {
-                        Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
-                        // A room's comments come from its platform's chat, not a VOD source's danmaku index.
-                        if !isLiveRoom {
-                            Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), menuIcon: "slider.horizontal.3") }
-                        }
-                        Picker(selection: $danmakuArea) {
-                            ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
-                        } label: { Label(L10n.text("Danmaku Area"), menuIcon: "rectangle.tophalf.inset.filled") }
-                        .pickerStyle(.menu)
-                        DanmakuStyleSnapshotPickers(fontSize: frozenStyleFontSize, opacity: frozenStyleOpacity)
-                        PlayerDanmakuListButton(session: session, frozenEmpty: menuFreeze?.danmakuEmpty) { showsDanmakuList = true }
-                    }
-                    .onAppear { freezeMenus() }
-                    .onDisappear { menuFreeze = nil }
+                    danmakuItems
                 } label: {
                     // A wide, tall mark: a size down it sits level with AirPlay and the options beside it.
                     // Scrolling text, not a speech bubble: beside Subtitles' captions bubble the two read as one button
@@ -1607,53 +1802,8 @@ struct MobilePlayerView: View {
         })
     }
 
-    /// The iPhone's full-screen video player: Fill and the aspect ratio live in Options, the phone turns by
-    /// itself, and the top row's room goes to the rest.
-    private var phoneFullScreenVideo: Bool {
-        !inline && !isLivePlayback && PlayerOrientation.available
-    }
-
-    // Only on a phone-sized screen: iPhone Duo's inner display (regular both ways) ignores orientations.
-    private var canRotate: Bool {
-        !inline && showsRotateButton && PlayerOrientation.available && (horizontalSizeClass == .compact || verticalSizeClass == .compact)
-    }
     /// Whether the options have the smoothing, upscaling or SDR to HDR switches (iPhone and iPad on OS 26).
     private var pictureSwitches: Bool { VideoEnhancement.offered }
-
-    private var rotatesLivePicture: Bool { canRotate && isLivePlayback }
-
-    private var rotationButton: some View {
-        let landscape = verticalSizeClass == .compact
-        return Button {
-            keepChrome()
-            decidedCacheOrientation = true
-            PlayerOrientation.set(landscape: !landscape)
-        } label: {
-            Image(systemName: landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate")
-                .frame(width: 22, height: 22)
-        }
-        .chromeButton()
-        .accessibilityLabel(L10n.text(landscape ? "Rotate to Portrait" : "Rotate to Landscape"))
-        .accessibilityIdentifier("player.rotate")
-    }
-
-    private func liveRotationCenter(in geometry: GeometryProxy) -> CGPoint {
-        let safe = geometry.safeAreaInsets
-        let isLeftToRight = layoutDirection == .leftToRight
-        let left = isLeftToRight ? safe.leading : safe.trailing
-        let lockOnRight = (LockButtonSide.side(lockSide) == .right) == isLeftToRight
-        let width = geometry.size.width
-        let viewport = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
-                              height: geometry.size.height + safe.top + safe.bottom)
-        let picture = session.subtitles.videoRect(in: viewport, fills: videoFill == .fill,
-                                                  stretches: presentation.stretchesToScreen, aspectRatio: pictureAspect.ratio)
-        let edgeInset: CGFloat = 34
-        let playButtonClearance: CGFloat = 60
-        let x = lockOnRight
-            ? min(max(picture.minX - left, 0) + edgeInset, width / 2 - playButtonClearance)
-            : max(min(picture.maxX - left, width) - edgeInset, width / 2 + playButtonClearance)
-        return CGPoint(x: x, y: geometry.size.height / 2)
-    }
 
     /// The picture, sound and subtitle settings in one menu: what AVKit's ⋯ menu held, and the stream's quality.
     /// Its switches leave the menu open, so several can be changed in one go (#2913); a tap outside closes it.
@@ -1714,15 +1864,7 @@ struct MobilePlayerView: View {
             // further than the rest of what the picture offers, though switching a line is the first thing a viewer
             // reaches for when one stalls.
             if session.lines.count > 1 {
-                Menu {
-                    Picker(L10n.text("Lines"), selection: Binding(get: { session.line }, set: { session.choose(line: $0) })) {
-                        ForEach(session.lines.indices, id: \.self) { index in
-                            Text(L10n.text("Line %@", "\(index + 1)")).tag(index)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                } label: { Label(L10n.text("Lines"), menuIcon: "arrow.triangle.branch") }
-                .accessibilityIdentifier("player.lines")
+                liveLines
             }
             // A file whose sound tracks AVFoundation offers no complete choice between (#428, #1694), else the
             // item's audible media selection group.
@@ -1766,6 +1908,10 @@ struct MobilePlayerView: View {
 
     private var menuPartC: AnyView {
         AnyView(Group {
+            if isLivePlayback && (isLiveRoom || session.liveChatDanmaku != nil) {
+                Menu { danmakuItems } label: { Label(L10n.text("Danmaku"), menuIcon: "text.bubble") }
+                    .accessibilityIdentifier("player.danmakuMenu")
+            }
             SleepTimerMenu(item: .episode, offersEnd: !session.isLive)
             Menu {
                 ForEach(VideoFill.allCases, id: \.self) { size in
@@ -2129,7 +2275,7 @@ private struct PictureInPictureFeedChoice: View {
     var body: some View {
         let source = PictureInPictureSource.choose(mpv: session.mpv != nil,
                                                    appSubtitles: session.subtitles.needsClock || session.secondarySubtitles.needsClock,
-                                                   danmaku: showsDanmaku && !session.danmaku.isEmpty)
+                                                   danmaku: showsDanmaku && session.hasDanmaku)
         Color.clear.frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -2306,6 +2452,104 @@ struct WaitSpinner: View {
     }
 }
 
+private extension View {
+    func liveDetailPill() -> some View {
+        font(.footnote.weight(.semibold)).padding(.horizontal, 12)
+            .frame(minWidth: 36, minHeight: 32)
+            .background(.white.opacity(0.085), in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle())
+    }
+}
+
+/// Isolate high-frequency updates from the image and controls. Hold a bounded snapshot while
+/// reading older messages, even if the live window has already rolled past those messages.
+private struct LiveChatPanel<Actions: View>: View {
+    let feed: LiveDanmakuFeed?
+    @ViewBuilder let actions: () -> Actions
+    @State private var reading: [LiveDanmakuFeed.Row]?
+
+    var body: some View {
+        let rows = reading ?? feed?.rows ?? []
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(L10n.text("Live Chat")).font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                actions()
+                Menu {
+                    Button {
+                        reading = nil
+                        feed?.clearRows()
+                    } label: { Label(L10n.text("Clear Danmaku"), menuIcon: "trash") }
+                    .disabled(rows.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis").liveDetailPill()
+                }
+                .accessibilityLabel(L10n.text("More"))
+                .accessibilityIdentifier("player.liveChatMenu")
+            }
+            if rows.isEmpty {
+                Text(L10n.text("No danmaku yet.")).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                messages(rows)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("player.liveChat")
+        .accessibilityValue(String(rows.count))
+    }
+
+    private func messages(_ rows: [LiveDanmakuFeed.Row]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(rows) { row in
+                        LiveChatBubble(row: row)
+                    }
+                }
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .defaultScrollAnchor(.bottom)
+            .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { value in
+                if reading == nil && value.translation.height > 8 { reading = rows }
+            })
+            .onChange(of: rows.last?.id) { _, last in
+                if reading == nil, let last { proxy.scrollTo(last, anchor: .bottom) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if reading != nil {
+                    Button {
+                        reading = nil
+                        if let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
+                    } label: {
+                        Label(L10n.text("Latest"), systemImage: "arrow.down").labelStyle(.titleAndIcon)
+                            .font(.footnote.bold()).padding(.horizontal, 14).frame(height: 36)
+                            .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("player.liveChatLatest")
+                }
+            }
+        }
+    }
+}
+
+private struct LiveChatBubble: View {
+    let row: LiveDanmakuFeed.Row
+    private static let colors: [Color] = [.mint, .cyan, ThemePalette.angelAccent, .yellow, .pink]
+
+    var body: some View {
+        let color = Self.colors[Int(UInt(bitPattern: row.sender.hashValue) % UInt(Self.colors.count))]
+        let sender = Text(row.sender.isEmpty ? "" : row.sender + "  ").fontWeight(.semibold).foregroundColor(color)
+        Text("\(sender)\(row.text)")
+            .font(.caption).foregroundStyle(.white.opacity(0.92))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(.black.opacity(0.33), in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.09), lineWidth: 0.5) }
+    }
+}
+
 /// Where the iPhone and iPad player is drawn.
 enum MobilePlayerLayout {
     /// A screen of its own (the full-screen player).
@@ -2334,7 +2578,12 @@ struct WatchPlayback {
 struct PlayerScheme: ViewModifier {
     let ownsScreen: Bool
     func body(content: Content) -> some View {
-        if ownsScreen { content.preferredColorScheme(.dark) } else { content.environment(\.colorScheme, .dark) }
+        if ownsScreen {
+            // The player draws its own black background. Reveal the presenting page during a live swipe.
+            content.preferredColorScheme(.dark).presentationBackground(.clear)
+        } else {
+            content.environment(\.colorScheme, .dark)
+        }
     }
 }
 

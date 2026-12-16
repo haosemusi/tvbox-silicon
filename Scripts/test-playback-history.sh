@@ -8,8 +8,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 PLATFORM="${1:?Expected macOS, iOS or tvOS}"
 case "$PLATFORM" in
-  macOS) DESTINATION='platform=macOS'; DEPLOYMENT=15.0 ;;
-  iOS|tvOS) DESTINATION="platform=$PLATFORM Simulator,id=${2:?Expected simulator UUID}"; DEPLOYMENT=17.0 ;;
+  macOS) DESTINATION='platform=macOS'; DEPLOYMENT=15.0; CACHE_PLATFORM=mac ;;
+  iOS|tvOS)
+    DESTINATION="platform=$PLATFORM Simulator,id=${2:?Expected simulator UUID}"
+    DEPLOYMENT=17.0
+    CACHE_PLATFORM=$([ "$PLATFORM" = iOS ] && echo ios || echo tvos)
+    ;;
   *) echo "Unknown platform: $PLATFORM" >&2; exit 1 ;;
 esac
 OUT="build/PlaybackHistory-$PLATFORM"
@@ -149,6 +153,6 @@ SIGNING=(CODE_SIGNING_ALLOWED=NO)
 if [[ "$PLATFORM" == macOS ]]; then SIGNING=(CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO); fi
 TEST_ARGS=()
 if [[ -n "${PLAYBACK_ONLY_TESTING:-}" ]]; then TEST_ARGS=("-only-testing:$PLAYBACK_ONLY_TESTING"); fi
-xcodebuild -project "$OUT/PlaybackHistoryQA.xcodeproj" -scheme PlaybackHistory \
-  -destination "$DESTINATION" -derivedDataPath "$OUT/DerivedData" \
+Scripts/derived-data.sh xcodebuild debug "$CACHE_PLATFORM" -project "$OUT/PlaybackHistoryQA.xcodeproj" -scheme PlaybackHistory \
+  -destination "$DESTINATION" \
   "${SIGNING[@]}" ${TEST_ARGS[@]+"${TEST_ARGS[@]}"} -parallel-testing-enabled NO -collect-test-diagnostics never test

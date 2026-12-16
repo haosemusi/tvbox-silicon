@@ -144,3 +144,38 @@ private func site(_ key: String, _ name: String, type: Int, api: String) -> [Str
         try subscription(["code": 1, "msg": "ok"], origin: URL(string: "https://d.example/api")!)
     }
 }
+
+@Test func deletedSubscriptionSiteStaysRemovedAfterReloadAndRefresh() throws {
+    let suite = "deleted-sites-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let a = try subscription(["sites": [site("vod", "A", type: 1, api: "./a")]], origin: first)
+    let b = try subscription(["sites": [site("vod", "B", type: 1, api: "./b")]], origin: second)
+    let merged = try #require(Subscription.merge([a, b]))
+    let address = second.absoluteString
+    DeletedSubscriptionSites(defaults: defaults).delete(merged.sites[1], from: address)
+    let restored = DeletedSubscriptionSites(defaults: try #require(UserDefaults(suiteName: suite)))
+    #expect(restored.applying(to: b, at: address).sites.isEmpty)
+    #expect(restored.applying(to: a, at: first.absoluteString).sites.count == 1)
+    let updated = try subscription(["sites": [site("vod", "Renamed", type: 1, api: "./updated"),
+                                               site("new", "New", type: 1, api: "./new")],
+                                    "lives": [["url": "./live.m3u"]]], origin: second)
+    let filtered = restored.applying(to: updated, at: address)
+    #expect(filtered.sites.map(\.key) == ["new"])
+    #expect(filtered.lives.count == 1)
+    restored.move(from: address, to: "mirror")
+    #expect(restored.applying(to: b, at: "mirror").sites.isEmpty)
+    restored.clear("mirror")
+    #expect(restored.applying(to: b, at: "mirror").sites.count == 1)
+}
+
+@Test func deletedSubscriptionSiteDoesNotReturnThroughSharedOrigin() throws {
+    let a = try subscription(["sites": [site("keep", "A", type: 1, api: "./a")]], origin: first)
+    let b = try subscription(["sites": [site("other", "B", type: 1, api: "./b")]], origin: first)
+    let merged = try #require(Subscription.merge([a, b]))
+    let groups = SourceGroups.make(entries: [SubscriptionEntry(address: "a"), SubscriptionEntry(address: "b")],
+                                   documents: ["a": a, "b": b], builtIns: [], builtInOrigin: first,
+                                   mergedSites: merged.sites, pinOrder: [], userHidden: { _ in false },
+                                   includeHidden: true, jarURL: nil)
+    #expect(groups.map { $0.sites.map(\.sourceKey) } == [["keep"], ["other"]])
+}

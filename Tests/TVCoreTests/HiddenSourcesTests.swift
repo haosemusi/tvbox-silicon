@@ -182,3 +182,63 @@ private let builtIns = [Site(key: "builtin.bilibili", name: "Bilibili", type: 3,
     #expect(make(api: "csp_Douban", ext: .string("")).duplicateKey(origin: one) == make(api: "csp_Douban", ext: nil).duplicateKey(origin: two))
     #expect(make(api: " ", ext: nil).duplicateKey(origin: one) == nil)
 }
+
+@Test func duplicateKeyDistinguishesEnginesAndSettings() {
+    func plugin(_ key: String, jar: String? = nil) -> Site {
+        Site(key: key, name: key, type: 3, api: "csp_Shared", raw: jar.map { ["jar": .string($0)] } ?? [:])
+    }
+    let first = URL(string: "https://one.example/spider.jar")!
+    let second = URL(string: "https://two.example/spider.jar")!
+    let site = plugin("a")
+    let identity = site.duplicateKey(origin: origin, spider: first)
+    #expect(identity != nil)
+    #expect(identity != site.duplicateKey(origin: origin, spider: second))
+    #expect(identity != plugin("b").duplicateKey(origin: origin, spider: first))
+    #expect(identity == plugin("a", jar: "./spider.jar").duplicateKey(origin: origin, spider: second))
+    let api = source("a").api
+    #expect(source("a").duplicateKey(origin: origin) != Site(key: "b", name: "B", type: 4, api: api, raw: [:]).duplicateKey(origin: origin))
+    #expect(source("a").duplicateKey(origin: origin) != Site(key: "b", name: "B", type: 1, api: api, raw: ["header": .string("different")]).duplicateKey(origin: origin))
+}
+
+@Test @MainActor func duplicatesToHideProtectsSharedScopesAndSkipsHiddenGroups() throws {
+    let suite = "hide.duplicates." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let hidden = HiddenSources(defaults: defaults)
+    let pinned = source("a")
+    let copy = Site(key: "copy", name: "Alias", type: 1, api: pinned.api, raw: [:])
+    let repeated = (0..<100).map { source("shared-\($0)") }
+    let groups: [SourceGroup] = [
+        .pinned([pinned]),
+        .init(kind: .subscription("first"), title: "First", sites: repeated + [copy]),
+        .init(kind: .subscription("second"), title: "Second", sites: repeated),
+        .init(kind: .hidden, title: "Hidden", sites: [pinned])
+    ]
+    let duplicates = SourceGroups.duplicatesToHide(in: groups, origin: origin, spider: nil) { _ in true }
+    #expect(duplicates == [copy])
+    hidden.setHidden(duplicates, origin: origin, hidden: true)
+    #expect(hidden.contains(copy, origin: origin))
+    #expect(!hidden.contains(pinned, origin: origin))
+    #expect(repeated.allSatisfy { !hidden.contains($0, origin: origin) })
+}
+
+@Test @MainActor func duplicatesToHideIgnoresDisabledSourcesInEitherPosition() throws {
+    let suite = "duplicates.disabled." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let search = SearchSources(defaults: defaults)
+    let active = source("active")
+    let off = Site(key: "off", name: "Off", type: 1, api: active.api, raw: [:])
+    let hidden = Site(key: "hidden", name: "Hidden", type: 1, api: active.api, raw: [:])
+    search.set([off], origin: origin, included: false)
+    for sites in [[off, active], [active, off]] {
+        let groups: [SourceGroup] = [
+            .init(kind: .hidden, title: "Hidden", sites: [hidden]),
+            .init(kind: .subscription("enabled"), title: "Enabled", sites: sites)
+        ]
+        let duplicates = SourceGroups.duplicatesToHide(in: groups, origin: origin, spider: nil) {
+            search.includes($0, origin: origin)
+        }
+        #expect(duplicates.isEmpty)
+    }
+}

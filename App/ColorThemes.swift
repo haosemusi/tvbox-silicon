@@ -15,6 +15,7 @@ import UIKit
 
 /// A colour theme the app ships with.
 enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
+    case angelLive = "AngelLive"
     case classic = "Classic", violet = "Violet", ocean = "Ocean", lagoon = "Lagoon", forest = "Forest", amber = "Amber"
     case sunset = "Sunset", rose = "Rose", crimson = "Crimson", orchid = "Orchid", graphite = "Graphite"
     // Mixed: as in an editor theme, each part of the window in a colour of its own (title bar, sidebar, canvas, status
@@ -27,7 +28,9 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
     /// The themes the picker offers here.
     static var choices: [ColorTheme] {
         #if os(tvOS)
-        allCases.filter { $0 != .custom }
+        allCases.filter { $0 != .custom && $0 != .angelLive }
+        #elseif os(macOS)
+        allCases.filter { $0 != .angelLive }
         #else
         allCases
         #endif
@@ -36,6 +39,7 @@ enum ColorTheme: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .angelLive: "AngelLive"
         case .classic: L10n.text("Classic")
         case .violet: L10n.text("Violet")
         case .ocean: L10n.text("Ocean")
@@ -167,7 +171,13 @@ struct ThemePalette: Sendable {
 
     private static func rgb(_ red: Double, _ green: Double, _ blue: Double) -> Color { Color(red: red, green: green, blue: blue) }
 
+    static let angelAccent = Color(red: 1, green: 129.0 / 255, blue: 94.0 / 255)
     static let all: [ColorTheme: ThemePalette] = [
+        .angelLive: ThemePalette(accentLight: Color(red: 0.85, green: 0.29, blue: 0.16), accentDark: angelAccent,
+                                 onAccentLight: .white, onAccentDark: Color(white: 0.08),
+                                 backdropLight: Color(white: 0.967), backdropDark: Color(white: 0.055),
+                                 surfaceLight: .white, surfaceDark: Color(white: 0.115),
+                                 tvSurface: Color(white: 0.115), tvRaised: Color(white: 0.2)),
         // The original colours (before themes), unchanged.
         .classic: ThemePalette(accentLight: Color(white: 0.12), accentDark: Color(white: 0.92), onAccentLight: .white, onAccentDark: Color(white: 0.06),
                                backdropLight: Color(red: 0.955, green: 0.965, blue: 0.985), backdropDark: Color(red: 0.020, green: 0.035, blue: 0.090),
@@ -362,6 +372,7 @@ struct ThemeRGB: Equatable, Sendable {
     static let shared = ColorThemes()
     static let key = "colorTheme"
     static let customKey = "colorThemeCustom"
+    var usesAngelStyle: Bool { current == .angelLive }
 
     private(set) var current: ColorTheme
     /// Custom's colours by element, as picked; the rest are Violet's.
@@ -409,8 +420,14 @@ struct ThemeRGB: Equatable, Sendable {
         return (customColor(.canvasTop).luminance + customColor(.canvasBottom).luminance) / 2 > 0.18 ? .light : .dark
     }
 
+    var previousTheme: ColorTheme {
+        let saved = UserDefaults.standard.string(forKey: "colorTheme.beforeAngelLive").flatMap(ColorTheme.init(rawValue:))
+        return saved == .angelLive ? .standard : saved ?? .standard
+    }
+
     func choose(_ theme: ColorTheme) {
         guard theme != current else { return }
+        if theme == .angelLive { UserDefaults.standard.set(current.rawValue, forKey: "colorTheme.beforeAngelLive") }
         current = theme
         if theme == .standard { UserDefaults.standard.removeObject(forKey: Self.key) }
         else { UserDefaults.standard.set(theme.rawValue, forKey: Self.key) }

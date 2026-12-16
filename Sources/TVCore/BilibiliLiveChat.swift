@@ -7,7 +7,7 @@ import Foundation
 /// (operation 2) every 30 seconds; messages (operation 5) arrive zlib-compressed (version 2), several
 /// packets to one, and comments are their `DANMU_MSG` commands.
 public final class BilibiliLiveChat: LiveChat, @unchecked Sendable {
-    public typealias Handler = LiveChatHandler
+    public typealias Handler = LiveChatMessageHandler
     private let room: Int
     private let session = URLSession(configuration: .default)
     private var socket: URLSessionWebSocketTask?
@@ -120,6 +120,8 @@ public final class BilibiliLiveChat: LiveChat, @unchecked Sendable {
         let mode = meta.count > 1 ? (meta[1] as? NSNumber)?.intValue ?? 1 : 1
         let color = meta.count > 3 ? (meta[3] as? NSNumber)?.uint32Value ?? 0xFFFFFF : 0xFFFFFF
         let position: Danmaku.Position = mode == 4 ? .bottom : mode == 5 ? .top : .scroll
-        lock.withLock { handler }?(text, color & 0xFFFFFF, position)
+        let viewer = info.count > 2 ? info[2] as? [Any] : nil
+        let nickname = viewer.flatMap { $0.count > 1 ? $0[1] as? String : nil }
+        lock.withLock { handler }?(text, color & 0xFFFFFF, position, nickname)
     }
 }

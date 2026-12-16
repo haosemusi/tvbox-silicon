@@ -45,10 +45,11 @@ enum DiscoverFollowing {
 struct DiscoverFollowButton: View {
     @Environment(Store.self) private var store
     let item: TMDBCatalog.Item
+    var source: ViewingSource? = nil
     var body: some View {
         let following = store.followedShows.contains(item.id)
         DiscoverRoundToggle(on: following, symbol: following ? "calendar.badge.checkmark" : "calendar.badge.plus") {
-            DiscoverFollowing.toggle(item, in: store)
+            DiscoverFollowing.toggle(item, in: store, source: source)
         }
         .help(L10n.text(following ? "Unfollow Show" : "Follow Show"))
         .accessibilityLabel(L10n.text(following ? "Following Show" : "Follow Show"))
@@ -62,10 +63,11 @@ struct DiscoverFollowButton: View {
 struct DiscoverFavoriteButton: View {
     @Environment(Store.self) private var store
     let item: TMDBCatalog.Item
+    var source: ViewingSource? = nil
     var body: some View {
         let favorited = store.followedTitles.contains(item.id)
         DiscoverRoundToggle(on: favorited, symbol: favorited ? "star.fill" : "star") {
-            DiscoverFollowing.toggleFavorite(item, in: store)
+            DiscoverFollowing.toggleFavorite(item, in: store, source: source)
         }
         .help(L10n.text(favorited ? "Remove from Favorites" : "Add to Favorites"))
         .accessibilityLabel(L10n.text(favorited ? "Favorited" : "Favorite"))
@@ -121,17 +123,17 @@ struct DiscoverAirCalendarRow: View {
 
 extension DiscoverFollowing {
     /// Follows or unfollows a series and says so in a toast: the title page's button, the calendar's, the TV's.
-    @MainActor static func toggle(_ item: TMDBCatalog.Item, in store: Store) {
+    @MainActor static func toggle(_ item: TMDBCatalog.Item, in store: Store, source: ViewingSource? = nil) {
         let following = !store.followedShows.contains(item.id)
-        withAnimation(.snappy(duration: 0.2)) { store.followedShows.toggle(item) }
+        withAnimation(.snappy(duration: 0.2)) { store.followedShows.toggle(item, source: source) }
         // Following a series is the moment to ask about new-episode alerts (#1186): the intent is plainest here.
         if following { FollowNotifications.requestAuthorizationIfNeeded() }
         DiscoverToast.shared.show(following: following)
     }
 
     /// Favorites or unfavorites a movie: the title page's button on the phone and on the TV (#2782).
-    @MainActor static func toggleFavorite(_ item: TMDBCatalog.Item, in store: Store) {
-        withAnimation(.snappy(duration: 0.2)) { store.followedTitles.toggle(item) }
+    @MainActor static func toggleFavorite(_ item: TMDBCatalog.Item, in store: Store, source: ViewingSource? = nil) {
+        withAnimation(.snappy(duration: 0.2)) { store.followedTitles.toggle(item, source: source) }
     }
 
     @MainActor static func unfavorite(_ id: Int, in store: Store) {
@@ -252,22 +254,23 @@ struct DiscoverAirCalendarPresentation: ViewModifier {
     @Binding var isPresented: Bool
     let schedule: AirSchedule?
     let show: TMDBCatalog.Item
+    let source: ViewingSource?
     func body(content: Content) -> some View {
         #if os(tvOS)
         content.fullScreenCover(isPresented: $isPresented) {
-            if let schedule { DiscoverAirCalendarView(schedule: schedule, show: show).environment(store) }
+            if let schedule { DiscoverAirCalendarView(schedule: schedule, show: show, source: source).environment(store) }
         }
         #elseif os(iOS)
         content.fullScreenCover(isPresented: $isPresented) {
             if let schedule {
-                DiscoverAirCalendarCard(schedule: schedule, show: show, isPresented: $isPresented).environment(store)
+                DiscoverAirCalendarCard(schedule: schedule, show: show, source: source, isPresented: $isPresented).environment(store)
                     .presentationBackground(.clear)
             }
         }
         #else
         content.overlay {
             if isPresented, let schedule {
-                DiscoverAirCalendarCard(schedule: schedule, show: show, isPresented: $isPresented).environment(store)
+                DiscoverAirCalendarCard(schedule: schedule, show: show, source: source, isPresented: $isPresented).environment(store)
             }
         }
         #endif
@@ -281,6 +284,7 @@ struct DiscoverAirCalendarCard: View {
     @Environment(Store.self) private var store
     let schedule: AirSchedule
     let show: TMDBCatalog.Item
+    let source: ViewingSource?
     @Binding var isPresented: Bool
     @State private var shown = false
     @State private var month: Int
@@ -289,9 +293,10 @@ struct DiscoverAirCalendarCard: View {
     private let today = DiscoverFollowing.today
     private static let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
-    init(schedule: AirSchedule, show: TMDBCatalog.Item, isPresented: Binding<Bool>) {
+    init(schedule: AirSchedule, show: TMDBCatalog.Item, source: ViewingSource?, isPresented: Binding<Bool>) {
         self.schedule = schedule
         self.show = show
+        self.source = source
         _isPresented = isPresented
         let today = DiscoverFollowing.today
         let months = DiscoverAirMonth.months(schedule, today: today)
@@ -423,7 +428,7 @@ struct DiscoverAirCalendarCard: View {
     private var bar: some View {
         let following = store.followedShows.contains(show.id)
         return HStack(spacing: 12) {
-            Button { DiscoverFollowing.toggle(show, in: store) } label: {
+            Button { DiscoverFollowing.toggle(show, in: store, source: source) } label: {
                 HStack(spacing: 8) {
                     Image(systemName: following ? "calendar.badge.minus" : "calendar.badge.plus").font(.system(size: 16, weight: .semibold))
                     Text(L10n.text(following ? "Unfollow Show" : "Follow Show")).font(.system(size: 15, weight: .semibold))
@@ -454,6 +459,7 @@ struct DiscoverAirCalendarView: View {
     @Environment(Store.self) private var store
     let schedule: AirSchedule
     let show: TMDBCatalog.Item
+    let source: ViewingSource?
     private let today = DiscoverFollowing.today
 
     var body: some View {
@@ -475,7 +481,7 @@ struct DiscoverAirCalendarView: View {
                         Text(L10n.text("%@ of %@ aired", String(schedule.aired(today: today)), String(schedule.total)))
                             .font(.system(size: 26, design: .rounded)).monospacedDigit().opacity(0.75)
                     }
-                    Button { DiscoverFollowing.toggle(show, in: store) } label: {
+                    Button { DiscoverFollowing.toggle(show, in: store, source: source) } label: {
                         Label(L10n.text(following ? "Unfollow Show" : "Follow Show"), systemImage: following ? "calendar.badge.minus" : "calendar.badge.plus")
                             .frame(maxWidth: .infinity)
                     }

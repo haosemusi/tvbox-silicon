@@ -104,6 +104,27 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
     }
 }
 
+/// The inputs that can change Watch Now's catalog. A launch update can advance the merged
+/// subscription date without changing this source. Keep its in-flight load and visible grid then.
+public struct RecommendationRequestID: Hashable, Sendable {
+    private let site: Site?
+    private let origin: URL
+    private let spider: URL?
+    private let runtime: SourceRuntime?
+    private let accountID: Int?
+    private let resets: Int
+
+    public init(site: Site?, subscription: Subscription, accountID: Int?, resets: Int) {
+        self.site = site
+        // Site equality compares the key and raw fields, excluding provenance and detected runtime.
+        origin = site?.origin(or: subscription.origin) ?? subscription.origin
+        spider = site?.spider(or: subscription.spiderURL)
+        runtime = site?.detectedRuntime
+        self.accountID = accountID
+        self.resets = resets
+    }
+}
+
 @MainActor @Observable public final class RecommendationModel {
     public private(set) var items: [Recommendation] = []
     /// The source's own categories, browsable beside its recommendations.

@@ -78,6 +78,6 @@ schemes:
       targets: [TVUITests]
 YAML
 xcodegen generate --spec "$OUT/project.yml"
-xcodebuild -project "$OUT/TVUI.xcodeproj" -scheme TVAcceptance \
+Scripts/derived-data.sh xcodebuild debug tvos -project "$OUT/TVUI.xcodeproj" -scheme TVAcceptance \
   -destination "platform=tvOS Simulator,id=$SIMULATOR_ID" \
-  -derivedDataPath "$OUT/DerivedData" CODE_SIGNING_ALLOWED=NO -collect-test-diagnostics never test "$@"
+  CODE_SIGNING_ALLOWED=NO -collect-test-diagnostics never test "$@"

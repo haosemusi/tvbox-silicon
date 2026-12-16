@@ -955,7 +955,7 @@ struct FormLabel: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title)
+                Text(title).font(ColorThemes.shared.usesAngelStyle ? .subheadline.weight(.medium) : nil)
                 if let subtitle, !subtitle.isEmpty {
                     HStack(spacing: 6) {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -2461,7 +2461,7 @@ private extension FormSettingsView {
         add(.playbackRow("backgroundSound"), title: L10n.text("Play Sound in Background"), section: secPlayback,
             keywords: ["background", "audio", "sound", "后台", "音频", "声音"])
         add(.playbackRow("buttonAirPlay"), title: L10n.text("Player Buttons"), section: secPlayback,
-            keywords: ["buttons", "airplay", "picture size", "rotate", "screenshot", "save frame", "favorite", "heart", "按钮", "投屏", "画面尺寸", "旋转", "截图", "收藏"])
+            keywords: ["buttons", "airplay", "picture size", "screenshot", "save frame", "favorite", "heart", "按钮", "投屏", "画面尺寸", "截图", "收藏"])
         add(.playbackRow("keepControls"), title: L10n.text("Keep Controls Visible"), section: secPlayback,
             keywords: ["controls", "visible", "控制", "常显"])
         add(.playbackRow("controlsHideDelay"), title: L10n.text("Controls Hide After"), section: secPlayback,
@@ -2711,7 +2711,8 @@ struct PlaybackSettingsView: View {
     @StoredSetting(PictureLevel.key) private var slidesLevels = true
     @StoredSetting(ScrubPreview.thumbnailsKey) private var scrubThumbnails = true
     @StoredSetting(PlayerControlsStyle.key) private var controlsStyle = PlayerControlsStyle.glass.rawValue
-    @StoredSetting(PictureDoubleTap.key) private var doubleTap = PictureDoubleTap.standard()
+    @StoredSetting(PictureDoubleTap.key) private var doubleTap = PictureDoubleTap.standard(
+        canToggleFullScreen: UIDevice.current.userInterfaceIdiom == .phone)
     @StoredSetting(BackgroundSound.key) private var playsSoundInBackground = false
     @StoredSetting(PlayerStartMuted.key) private var startsMuted = false
     @StoredSetting(PlayerButtons.airPlayKey) private var showsAirPlayButton = true
@@ -2719,7 +2720,6 @@ struct PlaybackSettingsView: View {
     @StoredSetting(PlayerButtons.pictureAspectKey) private var showsPictureAspectButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
     @StoredSetting(PlayerButtons.subtitlesKey) private var showsSubtitlesButton = true
-    @StoredSetting(PlayerButtons.rotateKey) private var showsRotateButton = true
     @StoredSetting(PlayerButtons.saveFrameKey) private var showsSaveFrameButton = false
     @StoredSetting(PlayerButtons.favoriteKey) private var showsFavoriteButton = true
     @StoredSetting(LockButtonSide.key) private var lockSide = LockButtonSide.left.rawValue
@@ -3012,14 +3012,6 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.button.subtitles")
                 .settingsAnchor(.playbackRow("buttonSubtitles"))
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    Toggle(isOn: $showsRotateButton) {
-                        FormLabel(symbol: "rectangle.landscape.rotate", tint: .orange, title: L10n.text("Rotate"))
-                    }
-                    .settingsSwitch()
-                    .accessibilityIdentifier("settings.button.rotate")
-                    .settingsAnchor(.playbackRow("buttonRotate"))
-                }
                 Toggle(isOn: $showsSaveFrameButton) {
                     FormLabel(symbol: "camera.fill", tint: .green, title: L10n.text("Save Frame"))
                 }
@@ -3149,6 +3141,47 @@ struct PlaybackSettingsView: View {
 // form's own, moved here so it stays a short list of places; a search result opens this page and
 // scrolls to its row, as it does on the Playback page (#3098).
 #if os(iOS)
+private struct AppearanceStylePicker: View {
+    private let themes = ColorThemes.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            choice(themes.usesAngelStyle ? themes.previousTheme : themes.current, title: "JustSee")
+            choice(.angelLive, title: "AngelLive")
+        }.padding(.vertical, 6)
+    }
+
+    private func choice(_ theme: ColorTheme, title: String) -> some View {
+        let selected = theme == themes.current
+        let palette = theme.palette
+        let angel = theme == .angelLive
+        return Button { themes.choose(theme) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "play.fill")
+                        .font(.caption.bold()).foregroundStyle(palette.onAccent)
+                        .frame(width: angel ? 44 : 32, height: 32)
+                        .background(palette.accent, in: Capsule())
+                    Image(systemName: "heart").font(.subheadline.weight(.medium))
+                        .frame(width: 32, height: 32)
+                        .background(.primary.opacity(0.08), in: Circle())
+                }
+                HStack(spacing: 4) {
+                    Text(title).font(angel ? .subheadline.bold() : .headline).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? palette.accent : Color.secondary.opacity(0.45))
+                }
+            }
+            .padding(12).background(palette.canvas, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.5) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings.theme." + title)
+    }
+}
+
 struct AppearanceSettingsView: View {
     @Environment(Store.self) private var store
     @StoredSetting("app.appearance") private var appearance = "system"
@@ -3160,6 +3193,9 @@ struct AppearanceSettingsView: View {
     @State private var language = AppLanguage.launched
     var body: some View {
         SettingsPage(title: L10n.text("Appearance & Tab Bar"), symbol: "paintpalette.fill", glassCards: true) {
+            SettingsGroup(title: L10n.text("Theme")) {
+                AppearanceStylePicker()
+            }
             SettingsGroup {
                 if AppIcons.isAvailable {
                     FormLink(symbol: "paintpalette.fill", tint: .pink, title: L10n.text("App Icon"), value: AppIcons.shared.title) { AppIconSettingsView() }
@@ -3251,7 +3287,6 @@ struct AppearanceSettingsView: View {
 struct AddSubscriptionSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @FocusState private var focused: Bool
     @State private var choosesFile = false
     private var canAdd: Bool { !store.importing && !store.subscriptionAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -3265,7 +3300,6 @@ struct AddSubscriptionSheet: View {
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never).keyboardType(.URL)
                         .submitLabel(.done)
-                        .focused($focused)
                         .onSubmit(add)
                     TextField(L10n.text("Name (optional)"), text: $store.subscriptionName, prompt: Text(L10n.text("Name (optional)")))
                         .labelsHidden()
@@ -3301,17 +3335,15 @@ struct AddSubscriptionSheet: View {
                 }
             }
         }
-        // Full height only (#2146): with [.medium, .large] the sheet opened half-screen, then the
-        // keyboard (raised at once by the autofocus below) forced it up to .large, so it visibly
-        // jumped. Autofocus stays: it is what makes the paste-address flow work.
         .presentationDetents([.large])
-        .onAppear { store.importError = nil; focused = true }
-        .copyingFileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
-            // A failed pick says why instead of vanishing (#3683), through the same path as the Sources page's picker, so
-            // it is also in the error report; a cancelled picker is not an error.
+        .onAppear { store.importError = nil }
+        .sourceFileImporter(isPresented: $choosesFile) { result in
             Task {
                 await store.importSubscriptionFiles(result)
-                if store.importError == nil, case .success = result { dismiss() }
+                if store.importError == nil, case .success(let files) = result {
+                    SourceFileLocation.remember(files)
+                    dismiss()
+                }
             }
         }
     }
@@ -3360,7 +3392,37 @@ enum SubscriptionFile {
 }
 
 #if !os(tvOS)
+enum SourceFileLocation {
+    private static let key = "sources.lastImportDirectory"
+    static var directory: URL? { UserDefaults.standard.url(forKey: key) }
+
+    static func remember(_ files: [URL]) {
+        guard let file = files.first, file.isFileURL else { return }
+        let folder = file.deletingLastPathComponent()
+        // A picker forced into copy mode only reveals a temporary Inbox.
+        #if os(iOS)
+        guard !file.path.hasPrefix(NSTemporaryDirectory()), folder.lastPathComponent != "Inbox" else { return }
+        #endif
+        UserDefaults.standard.set(folder, forKey: key)
+    }
+}
+
 extension View {
+    func sourceFileImporter(isPresented: Binding<Bool>,
+                            onCompletion: @escaping (Result<[URL], Error>) -> Void) -> some View {
+        #if os(iOS)
+        sheet(isPresented: isPresented) {
+            CopyingDocumentPicker(types: SubscriptionFile.types, multiple: true, isPresented: isPresented,
+                                  picked: onCompletion, rememberSourceDirectory: true)
+                .ignoresSafeArea()
+        }
+        #else
+        fileDialogDefaultDirectory(SourceFileLocation.directory)
+            .fileImporter(isPresented: isPresented, allowedContentTypes: SubscriptionFile.types,
+                          allowsMultipleSelection: true, onCompletion: onCompletion)
+        #endif
+    }
+
     /// `fileImporter`, except that on iPhone and iPad the picker hands over copies of the files rather than the files
     /// in place. A sideloaded app run inside another one (LiveContainer) can't open files in place: the picker greyed
     /// the files out, or Open did nothing (#3608, #3683). LiveContainer's own Fix File Picker switch forces copies for
@@ -3381,15 +3443,21 @@ extension View {
 #endif
 
 #if os(iOS)
-/// The system file picker, handing over copies (`asCopy`). A cancel reports nothing, as `fileImporter` does.
+/// Only source imports need original URLs. Other imports always request copies.
 private struct CopyingDocumentPicker: UIViewControllerRepresentable {
     let types: [UTType]
     let multiple: Bool
     let isPresented: Binding<Bool>
     let picked: (Result<[URL], Error>) -> Void
 
+    var rememberSourceDirectory = false
+
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        // LiveContainer runs its guest bundle inside a data container and needs copies (#3608).
+        let hosted = Bundle.main.bundleURL.path.contains("/Documents/Applications/")
+            || ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: !rememberSourceDirectory || hosted)
+        if rememberSourceDirectory { picker.directoryURL = SourceFileLocation.directory }
         picker.allowsMultipleSelection = multiple
         picker.delegate = context.coordinator
         return picker
@@ -5432,6 +5500,7 @@ struct ICloudSyncSection: View {
     @ViewBuilder private var switchRow: some View {
         #if os(tvOS)
         TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
+            .accessibilityIdentifier("settings.iCloudSwitch")
             .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
         #else
         Toggle(isOn: $syncsWithICloud) {
@@ -5469,7 +5538,7 @@ struct ICloudSyncSection: View {
     private func measure() {
         guard syncsWithICloud, let sync = store.cloudSync else { used = nil; unsynced = []; return }
         used = sync.usedBytes
-        unsynced = ImportedFiles.unsyncedNames(for: store.subscriptions.map(\.address), budget: store.importedFilesSyncBudget)
+        unsynced = ImportedFiles.unsyncedNames(for: store.subscriptions.filter(\.syncsWithICloud).map(\.address), budget: store.importedFilesSyncBudget)
     }
 
     private var footer: String {

@@ -62,7 +62,7 @@ enum WatchNowTVSize: String {
 
 /// Watch Now on Apple TV.
 enum WatchNowTVControl: Hashable {
-    case source, assistant, history, posterSize, retry
+    case source, history, assistant, posterSize, search, retry
 }
 
 struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
@@ -70,15 +70,13 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
     let config: Subscription
     let sections: Set<HomeSection>
     @Binding var posterSize: WatchNowTVSize
-    let sourceAvailable: Bool
     let controlFocus: FocusState<WatchNowTVControl?>.Binding
     @ViewBuilder let sourceControl: () -> SourceControl
     @ViewBuilder let recommendations: () -> Recommendations
 
     var body: some View {
         VStack(spacing: 0) {
-            WatchNowTVHeader(size: $posterSize, sourceAvailable: sourceAvailable, controlFocus: controlFocus,
-                             sourceControl: sourceControl)
+            WatchNowTVHeader(size: $posterSize, controlFocus: controlFocus, sourceControl: sourceControl)
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 30) { rows }
@@ -115,46 +113,31 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
 
 struct WatchNowTVHeader<SourceControl: View>: View {
     @Binding var size: WatchNowTVSize
-    var sourceAvailable = false
     var controlFocus: FocusState<WatchNowTVControl?>.Binding? = nil
     @ViewBuilder let sourceControl: () -> SourceControl
-    @StoredSetting(AgentSettings.enabledKey) private var assistantEnabled = false
     @FocusState private var localFocus: WatchNowTVControl?
 
-    private var focus: FocusState<WatchNowTVControl?>.Binding { controlFocus ?? $localFocus }
-
     var body: some View {
-        TVPageActionRow {
-            HStack(spacing: 16) {
+        let focus = controlFocus ?? $localFocus
+        // Keep horizontal focus in this row until its leading edge, where Left opens the floating sidebar.
+        ScrollView(.horizontal) {
+            TVPageActionRow {
                 if TVBack.usesFloatingSidebar { TVSidebarLabelSpace(section: .home) }
                 sourceControl()
                 Spacer(minLength: 0)
-            }
-            .focusSection()
-            HStack(spacing: 16) {
-                Spacer(minLength: 0)
+                WatchNowHistoryButton().glassPill().fixedSize()
+                    .focused(focus, equals: .history)
                 AssistantTVButton()
                     .focused(focus, equals: .assistant)
-                    .onMoveCommand { direction in
-                        if direction == .left, sourceAvailable { focus.wrappedValue = .source }
-                        if direction == .right { focus.wrappedValue = .history }
-                    }
-                WatchNowHistoryButton().glassPill()
-                    .focused(focus, equals: .history)
-                    .onMoveCommand { direction in
-                        if direction == .left, assistantEnabled || sourceAvailable {
-                            focus.wrappedValue = assistantEnabled ? .assistant : .source
-                        }
-                        if direction == .right { focus.wrappedValue = .posterSize }
-                    }
                 WatchNowTVSizeButton(size: $size)
                     .focused(focus, equals: .posterSize)
-                    .onMoveCommand { direction in
-                        if direction == .left { focus.wrappedValue = .history }
-                    }
+                WatchNowSearchButton().glassPill()
+                    .focused(focus, equals: .search)
             }
-            .focusSection()
+            .containerRelativeFrame(.horizontal)
         }
+        .scrollClipDisabled()
+        .scrollIndicators(.hidden)
         .padding(.horizontal, DiscoverLayout.gutter)
         .padding(.top, TVBack.usesFloatingSidebar ? Layout.topControlInset : 0)
         .padding(.bottom, 8)

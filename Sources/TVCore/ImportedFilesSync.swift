@@ -24,11 +24,16 @@ extension ImportedFiles {
     /// what is left of the budget — otherwise the config arrives on another device without its script (#4651).
     /// Names in `excluding` are subscriptions the viewer kept on this device, so neither they nor scripts only
     /// they name go up.
-    @MainActor public static func syncedTexts(for addresses: [String], excluding excluded: Set<String> = [], budget: Int = syncBudget) -> [String: String] {
+    @MainActor public static func syncedTexts(for addresses: [String], excluding excluded: Set<String> = [], excludedSites: [String: Set<String>] = [:], budget: Int = syncBudget) -> [String: String] {
         var texts: [String: String] = [:], used = 0
         for address in addresses {
             guard let url = URL(string: address), let file = file(for: url), texts[file.lastPathComponent] == nil,
-                  !excluded.contains(file.lastPathComponent), let entry = syncEntry(file) else { continue }
+                  !excluded.contains(file.lastPathComponent), var entry = syncEntry(file) else { continue }
+            if let ids = excludedSites[address], !ids.isEmpty {
+                guard let text = filteredConfig(entry.text, excluding: ids),
+                      let packed = try? (Data(text.utf8) as NSData).compressed(using: .lzfse) else { continue }
+                entry = (text, packed.length)
+            }
             guard used + entry.compressed <= budget else { continue }
             used += entry.compressed
             texts[file.lastPathComponent] = entry.text
@@ -58,6 +63,19 @@ extension ImportedFiles {
             guard synced[name] == nil, seen.insert(name).inserted else { return nil }
             return name
         }
+    }
+
+    // Filter before discovering companion scripts. Never fall back to sending an unfiltered file.
+    static func filteredConfig(_ text: String, excluding ids: Set<String>) -> String? {
+        guard var raw = try? SubscriptionDocument.decode(Data(text.utf8)),
+              let sites = raw["sites"]?.array else { return nil }
+        raw["sites"] = .array(sites.filter { site in
+            guard let key = site.object?["key"]?.string else { return false }
+            return !ids.contains(SubscriptionEntry.siteID(key))
+        })
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(raw)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Whether `text` holds the UTF-8 bytes of `name`.

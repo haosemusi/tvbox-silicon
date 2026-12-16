@@ -10,6 +10,7 @@ public struct FollowedShow: Codable, Hashable, Sendable, Identifiable {
     public var overview: String
     public var poster: URL?
     public var backdrop: URL?
+    public var viewingSource: ViewingSource?
     public var key: String { "tv:\(id)" }
 
     public init(id: Int, name: String, originalName: String = "", year: Int? = nil, overview: String = "", poster: URL? = nil, backdrop: URL? = nil) {
@@ -48,10 +49,12 @@ public struct FollowedShow: Codable, Hashable, Sendable, Identifiable {
     public func contains(_ id: Int) -> Bool { shows.contains { $0.id == id } }
 
     /// Follows a series once: following it again keeps its place and only refreshes its name and artwork.
-    public func follow(_ item: TMDBCatalog.Item) {
+    public func follow(_ item: TMDBCatalog.Item, source: ViewingSource? = nil) {
         guard item.mediaType == .tv else { return }
-        let show = FollowedShow(item: item)
+        var show = FollowedShow(item: item)
+        show.viewingSource = source
         if let index = shows.firstIndex(where: { $0.id == item.id }) {
+            show.viewingSource = shows[index].viewingSource ?? source
             guard shows[index] != show else { return }
             shows[index] = show
         } else {
@@ -68,8 +71,8 @@ public struct FollowedShow: Codable, Hashable, Sendable, Identifiable {
         onChange?()
     }
 
-    public func toggle(_ item: TMDBCatalog.Item) {
-        if contains(item.id) { unfollow(item.id) } else { follow(item) }
+    public func toggle(_ item: TMDBCatalog.Item, source: ViewingSource? = nil) {
+        if contains(item.id) { unfollow(item.id) } else { follow(item, source: source) }
     }
 
     /// Every show by its key, as iCloud sync compares them.

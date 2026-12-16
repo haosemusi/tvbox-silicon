@@ -148,26 +148,42 @@ import Observation
     }
 }
 
+extension SourceGroups {
+    /// One hide affects every listing with the same subscription and original source key.
+    /// Leave shared scopes alone, even if two subscriptions list the same source twice.
+    public static func duplicatesToHide(in groups: [SourceGroup], origin: URL, spider: URL?,
+                                        isEnabled: (Site) -> Bool) -> [Site] {
+        let visible = groups.filter { $0.kind != .hidden }.flatMap(\.sites).filter {
+            !$0.hidden && !$0.isBuiltIn && isEnabled($0)
+        }
+        let scopes = visible.map { SourceFolders.key($0, origin: origin) }
+        var unique = Set<String>()
+        var shared = Set<String>()
+        for scope in scopes where !unique.insert(scope).inserted { shared.insert(scope) }
+
+        var seen = Set<String>()
+        var later: [Site] = []
+        for (site, scope) in zip(visible, scopes) {
+            guard !shared.contains(scope),
+                  let key = site.duplicateKey(origin: site.origin(or: origin), spider: spider) else { continue }
+            if !seen.insert(key).inserted { later.append(site) }
+        }
+        return later
+    }
+}
+
 extension Site {
-    /// Identity "hide duplicate sources" compares: the actual api and ext,
-    /// with relative addresses resolved against the subscription that
-    /// offered the source. Two subscriptions can spell the same relative
-    /// rule (`./js/rule.js`) for different files, and one subscription
-    /// can run many rules through one shared engine api, so neither the
-    /// raw api nor the raw ext alone tells a repeat from a neighbour
-    /// (#6116). With no ext the api alone is the identity, and an empty
-    /// api names nothing, so it is never a repeat. An ext that cannot
-    /// be resolved or encoded is never a repeat either.
-    public func duplicateKey(origin: URL) -> String? {
+    /// Compare resolved addresses and configuration. Plugins can dispatch on the original
+    /// source key, and identically named classes can come from unrelated archives.
+    public func duplicateKey(origin: URL, spider: URL? = nil) -> String? {
         let trimmedAPI = api.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedAPI.isEmpty else { return nil }
         let resolvedAPI: String
-        if trimmedAPI.hasPrefix("./") || trimmedAPI.hasPrefix("../") || trimmedAPI.hasPrefix("//") {
-            // An address that can't be resolved names no file to compare: never a repeat.
+        if runtime == .jar || (runtime == .python && trimmedAPI.hasPrefix("py_")) {
+            resolvedAPI = trimmedAPI
+        } else {
             guard let resolved = try? WebAddress.resolve(trimmedAPI, relativeTo: origin) else { return nil }
             resolvedAPI = resolved.absoluteString
-        } else {
-            resolvedAPI = trimmedAPI
         }
         let resolvedExt: JSONValue?
         do {
@@ -177,11 +193,25 @@ extension Site {
         } catch {
             return nil
         }
-        guard let ext = resolvedExt, !ext.isBlank else { return resolvedAPI }
+        var settings = raw
+        settings.removeValue(forKey: "name")
+        settings["key"] = native ? nil : .string(sourceKey)
+        settings["type"] = .number(Double(type))
+        settings["api"] = .string(resolvedAPI)
+        settings["ext"] = resolvedExt?.isBlank == false ? resolvedExt : nil
+        if runtime == .jar {
+            if let jar = raw["jar"]?.string, !jar.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let path = jar.components(separatedBy: ";md5;").first,
+                      let url = try? WebAddress.resolve(path, relativeTo: origin) else { return nil }
+                settings["jar"] = .string(url.absoluteString + String(jar.dropFirst(path.count)))
+            } else {
+                settings["jar"] = self.spider(or: spider).map { .string($0.absoluteString) }
+            }
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(ext), let text = String(data: data, encoding: .utf8) else { return nil }
-        return resolvedAPI + "\n" + text
+        guard let data = try? encoder.encode(settings) else { return nil }
+        return String(runtime.rawValue) + "\n" + String(decoding: data, as: UTF8.self)
     }
 }
 

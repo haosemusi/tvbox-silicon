@@ -8,15 +8,6 @@
 	<string>JustSee</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
-	<key>CFBundleIcons</key>
-	<dict>
-		<key>CFBundleAlternateIcons</key>
-		<array>
-			<string>AppIcon-SealMusic</string>
-			<string>AppIcon-ShibaManga</string>
-			<string>AppIcon-CatCinema</string>
-		</array>
-	</dict>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>

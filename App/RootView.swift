@@ -127,7 +127,7 @@ struct RootView: View {
         // The iPad's sidebar, in the order set in Settings > Edit Tab Bar (#427).
         return PhoneTabs.sidebar(stored: storedTabs, hiding: store.hiddenSections)
         #else
-        let sections = [AppSection.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
+        let sections = [AppSection.home, .discover, .live, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
             .filter { !store.hiddenSections.contains($0) }
         #if os(tvOS)
         // Where the remote already goes to change section, so the song is one move away from anywhere.
@@ -194,7 +194,6 @@ struct RootView: View {
                 // section picked in the sidebar, which showed only after Back (#3692; macOS 26 pops it either way).
                 NSApp.keyWindow?.makeFirstResponder(nil)
             }
-            .onChange(of: store.videoSearchRevision) { detailPath.wrappedValue = NavigationPath() }
             .onChange(of: store.hidesSidebar) { _, hide in
                 if hide { columnsBefore = columns }
                 withAnimation(.smooth(duration: 0.3)) { columns = hide ? .detailOnly : columnsBefore }
@@ -222,9 +221,6 @@ struct RootView: View {
             // collapses extra sections into More, which a hand-built bar imitated poorly.
             platformTabs.assistantHost()
             #endif
-        }
-        .onChange(of: store.section) { _, section in
-            if section != .search { store.searchModel.suspend() }
         }
         // A Baidu or Aliyun line waiting for its plugin's sign-in code to be scanned.
         .sheet(item: Binding(get: { PluginSignIn.shared.prompt }, set: { if $0 == nil { PluginSignIn.shared.dismiss() } })) {
@@ -399,10 +395,7 @@ struct RootView: View {
     }
     #endif
 
-    /// The tab view's selection: a section kept in More selects More. Search for a video from a page in More set
-    /// `store.section` to Global Search for one update before it was moved into More's stack; a selection with no tab
-    /// detached the More tab's pages from the app's environment, and the next page pushed there stopped the app
-    /// ("No Observable object of type Store found", #2793, #3845).
+    /// Keep More selected while its stack opens a section without a tab, so the stack keeps the app environment (#3845).
     private var tabSelection: Binding<AppSection> {
         Binding(get: { [tabs, store] in
             tabs.contains(store.section) || !tabs.contains(.more) ? store.section : .more
@@ -475,7 +468,7 @@ struct RootView: View {
             }
             #if os(iOS)
             // iOS 17's classic tab bar crashes (SIGTRAP inside SwiftUI) on the first tap of a tab that the tab bar
-            // editor moved to another place, such as Global Search dragged to the front or Discover after Watch Now
+            // editor moved to another place, such as Discover dragged to the front or Live TV after Watch Now
             // left the bar (#1231). A new tab bar for each tab set has nothing stale to tap. The set changes only
             // when the viewer edits it, a section is hidden or shown, or the size class changes.
             .id(tabs)
@@ -499,7 +492,7 @@ struct RootView: View {
             }
             #endif
         } else {
-            RouteStack(section: item, stack: sectionPaths.path(for: item), reset: item == .search ? store.videoSearchRevision : 0) { content(item).tvDefaultControls() }
+            RouteStack(section: item, stack: sectionPaths.path(for: item)) { content(item).tvDefaultControls() }
                 #if os(iOS)
                 .environment(\.watchNowScrollRequest, item == .home ? watchNowScrollRequest : 0)
                 #endif
@@ -813,7 +806,7 @@ private struct MacSidebar: View {
     /// The section on screen was chosen again: setting the same section changes nothing, so the pushed pages stayed.
     let reselect: () -> Void
     private var groups: [(title: String, items: [AppSection])] {
-        let groups: [(title: String, items: [AppSection])] = [(L10n.text("Browse"), [.home, .discover, .search, .live, .music, .manga, .novels, .sites, .files]),
+        let groups: [(title: String, items: [AppSection])] = [(L10n.text("Browse"), [.home, .discover, .live, .music, .manga, .novels, .sites, .files]),
                                                              (L10n.text("Library"), [.history, .favorites, .downloads, .incognito, .settings])]
         #if DEBUG
         // QA: `-qaAllSections 1` lists every section the sidebar can show (Cloud Files is never listed), for screenshots.
@@ -1134,25 +1127,19 @@ extension EnvironmentValues {
 /// A tab's stack. Its path is owned by RootView's `SectionPaths`, not by this view's `@State`: `TabView`
 /// rebuilds its pages when the tab set changes, which dropped the path on the way back from a video.
 private struct RouteStack<Root: View>: View {
-    @Environment(Store.self) private var store
     @Bindable var stack: RoutePath
     /// The tab's section, whose pages the assistant opens here (`agentPages`).
     private let section: AppSection
-    private let reset: Int
     private let root: Root
-    init(section: AppSection, stack: RoutePath, reset: Int = 0, @ViewBuilder root: () -> Root) {
+    init(section: AppSection, stack: RoutePath, @ViewBuilder root: () -> Root) {
         self.section = section
         self.stack = stack
-        self.reset = reset
         self.root = root()
     }
     var body: some View {
         NavigationStack(path: $stack.path) { stackRoot }
             .environment(\.openRoute, stack.opener)
-            .onChange(of: reset) { stack.path = NavigationPath() }
             .agentPages(accepts: { [section] in $0 == section }) { stack.path.append($0) }
-            // A search for a video shows its results, not a page left pushed on Search's stack (`Store.videoSearches`).
-            .onChange(of: store.videoSearches) { if section == .search { stack.path = NavigationPath() } }
     }
 
     @ViewBuilder private var stackRoot: some View {
@@ -1491,9 +1478,9 @@ enum IPadTopBar {
 
     @available(iOS 18, *)
     static func customization(_ stored: String, order: [String]) -> TabViewCustomization {
-        // An order saved while RSS was a section of its own still matches without it: RSS moved into Sources.
+        // Orders saved while RSS and Global Search were sections still match without them.
         guard let saved = try? JSONDecoder().decode(Saved.self, from: Data(stored.utf8)),
-              saved.order.filter({ $0 != AppSection.rss.rawValue }) == order else { return TabViewCustomization() }
+              saved.order.filter({ $0 != AppSection.rss.rawValue && $0 != AppSection.search.rawValue }) == order else { return TabViewCustomization() }
         return saved.customization
     }
 

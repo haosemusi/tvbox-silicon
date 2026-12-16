@@ -111,6 +111,44 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Backup Two"].exists)
         XCTAssertFalse(app.buttons["Primary Two"].exists)
     }
+
+    /// Douban comments open below the picture on the phone watch page, and the video keeps playing underneath.
+    @MainActor func testWatchPageDoubanCommentsStayInlineWhilePlaying() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-douban", extra: [
+            "-qaTMDB", "http://127.0.0.1:8776/v1/",
+            "-watchPage.autoPlay", "1", "-watchPage.startsFullScreen", "0",
+            "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+
+        let position = app.staticTexts["player.qa.position"]
+        wait(position, "value.doubleValue >= %@.doubleValue", "1")
+        let douban = app.buttons["detail.douban"]
+        XCTAssertTrue(douban.waitForExistence(timeout: 20))
+        XCTAssertEqual(douban.label, "豆瓣 8.6")
+        douban.tap()
+
+        let comments = app.buttons["detail.douban.comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 10))
+        comments.tap()
+        XCTAssertTrue(app.staticTexts["这是一条用于检查观看页内嵌评论的测试短评"].waitForExistence(timeout: 10))
+
+        let back = app.buttons["watch.douban.back"]
+        XCTAssertTrue(back.exists)
+        let before = Double(position.value as? String ?? "") ?? 0
+        wait(position, "value.doubleValue >= %@.doubleValue", String(before + 1))
+        XCTAssertEqual(app.staticTexts["player.qa.paused"].value as? String, "false")
+
+        back.tap()
+        XCTAssertTrue(app.buttons["detail.favorite"].waitForExistence(timeout: 5))
+        XCTAssertFalse(back.exists)
+        let after = Double(position.value as? String ?? "") ?? 0
+        XCTAssertGreaterThan(after, before)
+    }
     #endif
 
     @MainActor private func launch(_ section: String = "history", page: String? = "play-source:qa-standard", extra: [String] = []) -> XCUIApplication {
@@ -192,6 +230,36 @@ final class LibraryUITests: XCTestCase {
         app.buttons["cache.clear"].tap(); app.buttons["cache.confirmClear"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["单集弹幕：0"].waitForExistence(timeout: 10))
     }
+    #if os(iOS)
+    @MainActor func testSourceGroupChecksFromBrowseAndRecommendations() {
+        continueAfterFailure = false
+        let address = "http://127.0.0.1:8776/config.json"
+        for recommendations in [false, true] {
+            let app = recommendations
+                ? launch("home", page: nil, extra: ["-recommendationSource", "qa-standard", "-homeShows.recommendations", "1"])
+                : launch("sites", page: nil, extra: ["-qaBrowseSources", "1"])
+            if recommendations {
+                let picker = app.buttons["recommendations.source"]
+                XCTAssertTrue(picker.waitForExistence(timeout: 20))
+                picker.tap()
+            }
+            let tab = app.buttons[(recommendations ? "recommendations.group." : "sources.group.") + address]
+            XCTAssertTrue(tab.waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["sources.edit"].exists)
+            let check = app.buttons["sources.checkAll"]
+            XCTAssertFalse(check.exists)
+            tab.press(forDuration: 0.8)
+            XCTAssertTrue(check.waitForExistence(timeout: 5))
+            XCTAssertEqual(check.label, "全部测速")
+            check.tap()
+            XCTAssertTrue(check.waitForNonExistence(timeout: 5))
+            tab.press(forDuration: 0.8)
+            XCTAssertTrue(app.buttons["sources.checkResults"].waitForExistence(timeout: 5))
+            app.terminate()
+        }
+    }
+    #endif
+
     @MainActor func testWatchNowOpensPinnedSourcesFromSourcePicker() {
         continueAfterFailure = false
         var app = launch("sites", page: "site:qa-standard")
@@ -244,13 +312,82 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(title.exists)
         XCTAssertTrue(app.descendants(matching: .any)["player.liveChannelList"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["player.channels"].firstMatch.waitForExistence(timeout: 5))
+        let groups = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveGroup."))
+        XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(groups.count, 3)
+        XCTAssertFalse(app.buttons["player.previousChannel"].exists)
+        XCTAssertFalse(app.buttons["player.nextChannel"].exists)
+        let channels = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveChannel."))
+        XCTAssertTrue(channels.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(channels.count, 2)
+        if channels.count >= 2 {
+            XCTAssertEqual(channels.element(boundBy: 0).frame.midY, channels.element(boundBy: 1).frame.midY, accuracy: 2)
+            XCTAssertGreaterThan(channels.element(boundBy: 1).frame.minX, channels.element(boundBy: 0).frame.minX)
+        }
         XCTAssertFalse(app.buttons["player.danmakuMenu"].exists)
         XCTAssertFalse(app.buttons["player.subtitlesMenu"].exists)
         XCTAssertFalse(app.buttons["player.liveMore"].exists)
 
         let videoTop = back.frame.midY - 38
-        XCTAssertEqual(playPause.frame.midY, videoTop + app.frame.width * 9 / 32, accuracy: 4)
+        XCTAssertEqual(playPause.frame.midY, videoTop + app.frame.width * 9 / 16 - 38, accuracy: 4)
+        XCTAssertLessThan(playPause.frame.midX, app.buttons["player.liveRefresh"].frame.midX)
+        XCTAssertGreaterThan(app.buttons["player.fullScreen"].frame.midX, app.frame.midX)
         XCTAssertGreaterThan(title.frame.minY, videoTop + app.frame.width * 9 / 16)
+    }
+
+    @MainActor func testLiveChatIsBoundedAndIndependentOfOverlay() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("live", page: nil, extra: ["-qaPlayChannel", "0", "-qaFakeChat", "60"])
+        let chat = app.otherElements["player.liveChat"]
+        wait(chat, "value == %@", "100")
+        let toggle = app.buttons["player.liveDanmaku"]
+        XCTAssertTrue(toggle.isHittable)
+        toggle.tap()
+        XCTAssertTrue(chat.exists)
+        XCTAssertEqual(chat.value as? String, "100")
+        XCTAssertGreaterThan(chat.frame.minY, app.staticTexts["player.liveTitle"].frame.maxY)
+        chat.swipeDown()
+        let latest = app.buttons["player.liveChatLatest"]
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        latest.tap()
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(chat.value as? String, "100")
+        let full = app.buttons["player.fullScreen"]
+        full.tap()
+        XCTAssertTrue(chat.waitForNonExistence(timeout: 5))
+        full.tap()
+        XCTAssertTrue(chat.waitForExistence(timeout: 8))
+    }
+
+    @MainActor func testAngelAppearanceAndIconStyle() {
+        continueAfterFailure = false
+        let app = launch("settings", page: "appearance")
+        let angel = app.buttons["settings.theme.AngelLive"]
+        XCTAssertTrue(angel.waitForExistence(timeout: 20))
+        let original = app.buttons["settings.theme.JustSee"]
+        let wasAngel = angel.isSelected
+        original.tap()
+        XCTAssertTrue(original.isSelected)
+        angel.tap()
+        XCTAssertTrue(angel.isSelected)
+        XCTAssertTrue(app.descendants(matching: .any)["settings.iconStyle"].exists)
+        if !wasAngel { original.tap() }
+    }
+
+    @MainActor func testLivePlayerEdgeSwipeCancelsThenDismisses() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("live", page: nil, extra: ["-qaPlayChannel", "0"])
+        let title = app.staticTexts["player.liveTitle"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.998, dy: 0.55))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -42, dy: 0)),
+                    withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(title.isHittable)
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -220, dy: 0)))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["live.search"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testDoubleTappingWatchNowTabScrollsToTop() throws {
@@ -301,18 +438,50 @@ final class LibraryUITests: XCTestCase {
         XCTAssertFalse(app.buttons["history.resume.2"].exists)
     }
 
+    @MainActor func testWatchNowSearchOpensGlobalSearch() {
+        continueAfterFailure = false
+        let app = launch("home", page: nil, extra: [
+            "-qaNoCloudSources", "1", "-homeShows.recommendations", "1", "-recommendationSource", "qa-standard",
+            "-phoneTabOrder", "Watch Now,Global Search,Discover,Live TV|Music,Playback History,Favorites"
+        ])
+        let picker = app.buttons["recommendations.source"]
+        let history = app.buttons["watchnow.history"]
+        let search = app.buttons["watchnow.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(picker.waitForExistence(timeout: 20))
+        XCTAssertTrue(history.exists)
+        XCTAssertEqual(search.label, "全局搜索")
+        XCTAssertEqual(history.label, "播放历史")
+        XCTAssertGreaterThan(history.frame.minX, picker.frame.maxX)
+        XCTAssertEqual(history.frame.midY, picker.frame.midY, accuracy: 4)
+        XCTAssertGreaterThan(search.frame.midX, app.frame.midX)
+        XCTAssertLessThan(search.frame.midY, history.frame.midY)
+        XCTAssertFalse(app.tabBars.buttons["全局搜索"].exists)
+        XCTAssertFalse(app.buttons["recommendations.search"].exists)
+        search.tap()
+        XCTAssertTrue(app.textFields["search.field"].waitForExistence(timeout: 10))
+        app.navigationBars["全局搜索"].buttons.firstMatch.tap()
+        XCTAssertTrue(history.waitForExistence(timeout: 10))
+        XCTAssertTrue(picker.isHittable)
+    }
+
     @MainActor func testFavoritesOpenedFromHistoryReturnsToHistory() {
         continueAfterFailure = false
-        let app = launch(page: nil)
+        let app = launch(page: nil, extra: ["-qaResetFavorites", "1", "-qaSeedMixedFavorites", "1"])
         let favorites = app.buttons["history.favorites"]
         let history = app.buttons["favorites.history"]
-        let back = app.navigationBars["收藏"].buttons.matching(NSPredicate(
+        let back = app.navigationBars["影片收藏"].buttons.matching(NSPredicate(
             format: "identifier != %@ AND label IN %@", "favorites.history", ["播放历史", "返回", "Back"]
         )).firstMatch
 
         XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+        XCTAssertEqual(favorites.label, "影片收藏")
         favorites.tap()
         XCTAssertTrue(history.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["还没有影片收藏"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["favorites.filter.live"].exists)
+        XCTAssertFalse(app.buttons["favorites.filter.music"].exists)
+        XCTAssertFalse(app.buttons["favorites.filter.cloud"].exists)
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         back.tap()
         XCTAssertTrue(favorites.waitForExistence(timeout: 10))
@@ -321,6 +490,43 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(history.waitForExistence(timeout: 10))
         history.tap()
         XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+    }
+
+    @MainActor func testHistoryFilmFavoritesShowsOnlyFilmsWithSource() {
+        continueAfterFailure = false
+        let app = launch("history", page: nil, extra: [
+            "-qaResetFavorites", "1", "-qaSeedFavorites", "qa-standard:1", "-qaSeedMixedFavorites", "1",
+            "-qaSeedFavoriteEpisodes", "1", "-favoritesFilter", "music"
+        ])
+        let favorites = app.buttons["history.favorites"]
+        XCTAssertTrue(favorites.waitForExistence(timeout: 10))
+        XCTAssertEqual(favorites.label, "影片收藏")
+        favorites.tap()
+
+        let source = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "标准视频 / Movies")).firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 20), "The saved film did not show its source platform")
+        XCTAssertTrue(app.navigationBars["影片收藏"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "第 1 集 · 标准视频 / Movies")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["favorites.filter.live"].exists)
+        XCTAssertFalse(app.buttons["favorites.filter.music"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "QA Song Favorite")).firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "QA Live Favorite")).firstMatch.exists)
+    }
+
+    @MainActor func testRegularFavoritesKeepsOtherKinds() {
+        continueAfterFailure = false
+        let app = launch("favorites", page: nil, extra: [
+            "-qaResetFavorites", "1", "-qaSeedFavorites", "qa-standard:1", "-qaSeedMixedFavorites", "1", "-favoritesFilter", "music"
+        ])
+        XCTAssertTrue(app.buttons["favorites.filter.live"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["favorites.filter.video"].exists)
+        XCTAssertTrue(app.buttons["favorites.filter.music"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "QA Song Favorite")).firstMatch.exists)
     }
 
     @MainActor func testSiteSearchWidensToGlobalSearch() async throws {
@@ -362,25 +568,14 @@ final class LibraryUITests: XCTestCase {
         continueAfterFailure = false
         let app = launch("search", page: nil, extra: ["-qaNoCloudSources", "1", "-searchRestrictsToSource", "0"])
         let field = app.textFields["search.field"]
-        let navigationBar = app.navigationBars["全局搜索"]
-        let filter = app.buttons["search.sources.filter"]
+        let layout = app.buttons["search.layout"]
+        let sources = app.buttons["search.sources.open"]
         let slow = app.buttons["search.sources.row.qa-slow"]
         let standard = app.buttons["search.sources.row.qa-standard"]
         let done = app.buttons["search.sources.done"]
 
-        XCTAssertTrue(filter.waitForExistence(timeout: 20))
-        XCTAssertTrue(field.exists)
-        XCTAssertFalse(navigationBar.buttons["search.sources.filter"].exists)
-        XCTAssertGreaterThan(filter.frame.minX, field.frame.maxX)
-        XCTAssertEqual(filter.frame.midY, field.frame.midY, accuracy: 4)
-        filter.tap()
-        XCTAssertTrue(slow.waitForExistence(timeout: 10))
-        XCTAssertTrue(standard.isSelected)
-        XCTAssertTrue(slow.isSelected)
-        XCTAssertFalse(app.staticTexts["测试频道 / Channels"].exists)
-        slow.tap()
-        XCTAssertFalse(slow.isSelected)
-        done.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["search.sources.filter"].exists)
 
         let countsURL = URL(string: "http://127.0.0.1:8776/counts")!
         func counts() async throws -> [String: Int] {
@@ -391,14 +586,36 @@ final class LibraryUITests: XCTestCase {
         field.tap()
         field.typeText("few\n")
         XCTAssertTrue(app.staticTexts["few 01"].firstMatch.waitForExistence(timeout: 15))
-        let filtered = try await counts()
-        XCTAssertGreaterThan(filtered["/api", default: 0], before["/api", default: 0])
-        XCTAssertEqual(filtered["/slow", default: 0], before["/slow", default: 0])
-        XCTAssertEqual(filtered["/live.m3u", default: 0], before["/live.m3u", default: 0])
+        let stop = app.buttons["停止"]
+        for _ in 0..<80 where stop.exists { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertFalse(stop.exists, "The first search never finished")
+        let searchedAll = try await counts()
+        XCTAssertGreaterThan(searchedAll["/api", default: 0], before["/api", default: 0])
+        XCTAssertGreaterThan(searchedAll["/slow", default: 0], before["/slow", default: 0])
 
-        filter.tap()
+        XCTAssertTrue(layout.waitForExistence(timeout: 10))
+        layout.tap()
+        XCTAssertTrue(sources.waitForExistence(timeout: 10))
+        sources.tap()
         XCTAssertTrue(slow.waitForExistence(timeout: 10))
+        XCTAssertTrue(standard.isSelected)
+        XCTAssertTrue(slow.isSelected)
+        XCTAssertFalse(app.staticTexts["测试频道 / Channels"].exists)
+        slow.tap()
         XCTAssertFalse(slow.isSelected)
+        done.tap()
+        for _ in 0..<40 {
+            if try await counts()["/api", default: 0] > searchedAll["/api", default: 0] { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        let filtered = try await counts()
+        XCTAssertEqual(filtered["/slow", default: 0], searchedAll["/slow", default: 0])
+        XCTAssertEqual(filtered["/live.m3u", default: 0], searchedAll["/live.m3u", default: 0])
+
+        layout.tap()
+        XCTAssertTrue(sources.waitForExistence(timeout: 10))
+        sources.tap()
+        XCTAssertTrue(slow.waitForExistence(timeout: 10))
         slow.tap()
         done.tap()
         for _ in 0..<20 {

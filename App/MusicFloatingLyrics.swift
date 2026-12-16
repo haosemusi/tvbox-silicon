@@ -235,6 +235,11 @@ struct MusicFloatingLyricsView: View {
     private var controller: AVPictureInPictureController?
     private var possible: NSKeyValueObservation?
     private var drawn: Frame?
+    private var bufferPool: CVPixelBufferPool?
+    @Observable fileprivate final class Presentation {
+        var visible = false
+    }
+    private let presentation = Presentation()
 
     /// What a picture shows; a new one is drawn only when this changes.
     private struct Frame: Equatable {
@@ -247,23 +252,48 @@ struct MusicFloatingLyricsView: View {
         guard self.store == nil, AVPictureInPictureController.isPictureInPictureSupported() || Self.qaCardPath != nil else { return }
         self.store = store
         layer.videoGravity = .resizeAspect
+        NotificationCenter.default.addObserver(self, selector: #selector(leaving), name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: UIApplication.didBecomeActiveNotification, object: nil)
         // The Picture in Picture setting governs this window too (#6790), as it does the video player's:
         // read again when defaults change, and once more as the app is about to leave (#3554).
         NotificationCenter.default.addObserver(self, selector: #selector(preferenceChanged), name: UserDefaults.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(preferenceChanged), name: UIApplication.willResignActiveNotification, object: nil)
+        #if DEBUG
+        // Simulator card tests stand in for a visible PiP window unless testing inline standby.
+        presentation.visible = Self.qaCardPath != nil && !UserDefaults.standard.bool(forKey: "qaPictureLyricsInline")
+        #endif
         observe()
     }
 
+    private func refreshPreference() {
+        if !PictureInPicturePreference.isOn() { tearDown() }
+        else if host == nil, frame != nil { observe() }
+    }
+
     @objc private func preferenceChanged() {
-        Task { @MainActor [weak self] in self?.update() }
+        Task { @MainActor [weak self] in self?.refreshPreference() }
     }
 
     private func observe() {
-        withObservationTracking { _ = frame } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.update(); self?.observe() }
+        // Keep the inline layer primed for automatic PiP, but subscribe to lyric timing
+        // only while the window is visible. A position tick otherwise wakes us four times a second.
+        let state = withObservationTracking { () -> (playing: Bool, frame: Frame?)? in
+            guard let store, MusicLyricsLook.shared.floating.enabled, store.playing == nil,
+                  store.music.track != nil else { return nil }
+            return (store.music.isPlaying, presentation.visible ? frame : nil)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observe() }
         }
-        update()
+        guard let state, PictureInPicturePreference.isOn() else { tearDown(); return }
+        setUp()
+        guard host != nil else { return }
+        if drawn == nil || state.frame != nil {
+            if let picture = state.frame ?? frame { enqueue(picture) }
+        }
+        if let controller, controller.canStartPictureInPictureAutomaticallyFromInline != state.playing {
+            controller.canStartPictureInPictureAutomaticallyFromInline = state.playing
+            controller.invalidatePlaybackState()
+        }
     }
 
     private var frame: Frame? {
@@ -271,29 +301,24 @@ struct MusicFloatingLyricsView: View {
         return Frame(content: content, title: store.music.track?.title ?? "", appearance: MusicLyricsLook.shared.appearance)
     }
 
-    private func update() {
-        // Picture in Picture off in Settings: no window is held at all, so leaving the app floats nothing
-        // (#6790, as the video player holds no controller, #3948). Turned on again, the next update sets
-        // one up; a window already floating is taken down with the rest.
-        guard PictureInPicturePreference.isOn() else { tearDown(); return }
-        guard let frame else { tearDown(); return }
-        setUp()
-        guard frame != drawn else { return }
-        let playingChanged = drawn?.content.playing != frame.content.playing
+    @objc private func leaving() {
+        guard host != nil, let frame else { return }
+        enqueue(frame)
+    }
+
+    private func enqueue(_ frame: Frame) {
+        guard frame != drawn || layer.status == .failed else { return }
+        if layer.status == .failed { layer.flush() }
+        guard let sample = sample(frame) else { return }
+        layer.enqueue(sample)
         drawn = frame
         #if DEBUG
         Self.qaWriteCard(frame)
         #endif
-        if let sample = Self.sample(frame) {
-            if layer.status == .failed { layer.flush() }
-            layer.enqueue(sample)
-        }
-        controller?.canStartPictureInPictureAutomaticallyFromInline = frame.content.playing
-        if playingChanged { controller?.invalidatePlaybackState() }
     }
 
     private func setUp() {
-        guard controller == nil else { return }
+        guard host == nil else { return }
         // The layer must be in a window for Picture in Picture to take it: a tiny, almost clear view at the screen's
         // corner that takes no touches.
         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
@@ -325,6 +350,7 @@ struct MusicFloatingLyricsView: View {
     private func tearDown() {
         guard controller != nil || host != nil else { return }
         if controller?.isPictureInPictureActive == true { controller?.stopPictureInPicture() }
+        presentation.visible = false
         controller = nil
         possible = nil
         layer.flushAndRemoveImage()
@@ -332,6 +358,7 @@ struct MusicFloatingLyricsView: View {
         host?.removeFromSuperview()
         host = nil
         drawn = nil
+        bufferPool = nil
     }
 
     /// Back in Yingxia: the lyrics are on its own screens again.
@@ -359,20 +386,24 @@ struct MusicFloatingLyricsView: View {
 
     // MARK: Drawing
 
-    private static func sample(_ frame: Frame) -> CMSampleBuffer? {
-        let width = Int(pixels.width), height = Int(pixels.height)
+    private func sample(_ frame: Frame) -> CMSampleBuffer? {
+        let width = Int(Self.pixels.width), height = Int(Self.pixels.height)
+        if bufferPool == nil {
+            let attributes = [kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height,
+                              kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+                              kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGImageCompatibilityKey: true,
+                              kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
+            guard CVPixelBufferPoolCreate(nil, nil, attributes, &bufferPool) == kCVReturnSuccess else { return nil }
+        }
         var buffer: CVPixelBuffer?
-        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGImageCompatibilityKey: true,
-                          kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
-        guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &buffer) == kCVReturnSuccess,
-              let buffer else { return nil }
-        CVPixelBufferLockBaseAddress(buffer, [])
+        guard let bufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, bufferPool, &buffer) == kCVReturnSuccess,
+              let buffer, CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
         let drawn: Bool = {
             guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
                                           bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
                                           bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
             else { return false }
-            draw(frame, in: context, size: pixels)
+            Self.draw(frame, in: context, size: Self.pixels)
             return true
         }()
         CVPixelBufferUnlockBaseAddress(buffer, [])
@@ -471,8 +502,26 @@ extension MusicPictureLyrics: AVPictureInPictureSampleBufferPlaybackDelegate {
 }
 
 extension MusicPictureLyrics: AVPictureInPictureControllerDelegate {
+    // A stop callback can arrive after the old controller has been replaced.
+    private nonisolated func setVisible(_ visible: Bool, for controller: AVPictureInPictureController) {
+        let id = ObjectIdentifier(controller)
+        MainActor.assumeIsolated {
+            guard let current = self.controller, ObjectIdentifier(current) == id else { return }
+            presentation.visible = visible
+        }
+    }
+
+    nonisolated func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        setVisible(true, for: controller)
+    }
+
+    nonisolated func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        setVisible(false, for: controller)
+    }
+
     nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController,
                                                 failedToStartPictureInPictureWithError error: Error) {
+        setVisible(false, for: controller)
         MainActor.assumeIsolated { Diagnostics.shared.record(.info, "music", "floating lyrics didn't start: \(error.localizedDescription)") }
     }
 
