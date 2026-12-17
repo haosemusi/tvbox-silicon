@@ -22,7 +22,7 @@ struct MusicArtworkBackdrop: View {
             ZStack {
                 LinearGradient(colors: [tint.blend(with: .black, by: 0.15), tint.blend(with: .black, by: 0.6)], startPoint: .top, endPoint: .bottom)
                 if let thumbnail {
-                    let moving = playing && !reduceMotion && scenePhase == .active
+                    let moving = playing && !reduceMotion && !scenePhase.hidesApp
                     ZStack {
                         layer(thumbnail.image, side: side, moving: moving, period: Self.period)
                             .offset(x: -side * 0.18, y: -side * 0.22)

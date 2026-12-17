@@ -31,6 +31,7 @@ case "$cache_platform" in
 esac
 
 derived="$root/build/DerivedData/$configuration-$cache_platform"
+if [[ "${AETHER:-1}" == 0 ]]; then derived="$derived-noaether"; fi
 if [[ "$action" == path ]]; then
   printf '%s\n' "$derived"
   exit 0

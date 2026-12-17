@@ -41,6 +41,13 @@ struct MusicView: View {
     @State private var picker = MusicSongPicker(.list)
     /// The searches this open profile ran, newest first, so the page can offer them again (#1362).
     @AppStorage("musicSearchHistory", store: Profiles.shared.currentDefaults) private var historyData = Data()
+    /// The source whose charts and playlists the page shows, as Watch Now's source.
+    @StoredSetting(MusicHomeSource.key) private var homeID = MusicHomeSource.standard.id
+    /// The chosen source, or QQ Music's when it is gone; read again when sources are marked or extensions added.
+    private var home: MusicHomeSource {
+        _ = store.musicHomes.revision
+        return MusicHomeSource.chosen(homeID)
+    }
     #if DEBUG
     /// `-qaMusicOpen 1` opens the first album or playlist found, for screenshots.
     @State private var qaOpened: MusicCollection?
@@ -53,6 +60,9 @@ struct MusicView: View {
     @State private var qaPage = UserDefaults.standard.string(forKey: "qaMusicPage")
     /// `-qaMusicOwnPage` (App/MusicOwnQA.swift) opens a server's or the local library's page.
     @State private var qaOwnPage = false
+    /// `-qaMusicHomePicker 1` opens the Music page's source picker; `-qaMusicHomeSource <id>` opens that source's page.
+    @State private var qaHomePicker = UserDefaults.standard.bool(forKey: "qaMusicHomePicker")
+    @State private var qaHomeSource = UserDefaults.standard.string(forKey: "qaMusicHomeSource").flatMap(MusicHomeSource.init(id:))
     #endif
 
     private var history: [String] { SearchHistory.decode(historyData) }
@@ -167,6 +177,8 @@ struct MusicView: View {
             MusicDownloadsView()
             #endif
         }
+        .navigationDestination(isPresented: $qaHomePicker) { MusicHomeSourcePicker() }
+        .navigationDestination(item: $qaHomeSource) { MusicSourcePage(source: $0) }
         .navigationDestination(isPresented: $qaOwnPage) {
             #if os(macOS)
             MusicOwnQA.destination().musicBar()
@@ -197,9 +209,9 @@ struct MusicView: View {
         .onAppear { if let list = MusicQADemo.list, qaOpened == nil { qaOpened = list } }
         // `-qaMusicOpenShelf <shelf id prefix>` opens the first list on that Music page shelf (`spider:` for a source
         // marked music, `ext:` for an extension) once the shelves are in.
-        .onChange(of: store.musicBrowse.sections.map(\.id)) { _, ids in
+        .onChange(of: store.musicHomes.model(home).sections.map(\.id)) { _, ids in
             guard qaOpened == nil, let prefix = UserDefaults.standard.string(forKey: "qaMusicOpenShelf"),
-                  let shelf = store.musicBrowse.sections.first(where: { $0.id.hasPrefix(prefix) }) else { return }
+                  let shelf = store.musicHomes.model(home).sections.first(where: { $0.id.hasPrefix(prefix) }) else { return }
             qaOpened = shelf.collections.first
         }
         // `-qaImportDemo <state>` or `-qaImportText <text>` opens Import Playlist; `-qaImportDemo playlists` My Playlists.
@@ -248,8 +260,8 @@ struct MusicView: View {
         .onPlayPauseCommand { store.music.toggle() }
         #endif
         // The shelves load the first time the page shows with nothing searched, not at launch.
-        .task(id: search.query.isEmpty) {
-            if search.query.isEmpty { await store.musicBrowse.load() }
+        .task(id: "\(search.query.isEmpty)|\(home.id)|\(store.musicHomes.revision)") {
+            if search.query.isEmpty { await store.musicHomes.model(home).load() }
         }
         .tabTitle(L10n.text("Music"))
         #if !os(tvOS)
@@ -396,7 +408,7 @@ struct MusicView: View {
 
     @ViewBuilder private func content(_ search: MusicSearchModel) -> some View {
         if search.query.isEmpty {
-            MusicHome { showsSettings = true }
+            MusicHome(source: home) { showsSettings = true }
         } else if search.results.isEmpty && search.collections.isEmpty && search.busy {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 80)
         } else if search.failed {
@@ -528,11 +540,12 @@ enum MusicLayout {
 /// The Music page with nothing searched: continue listening, shelves to browse, and what played recently.
 private struct MusicHome: View {
     @Environment(Store.self) private var store
+    let source: MusicHomeSource
     let openSettings: () -> Void
 
     var body: some View {
         let library = store.music.library
-        let browse = store.musicBrowse
+        let browse = store.musicHomes.model(source)
         let resumable = store.music.track == nil ? library.resumePoint : nil
         let downloads = !MusicDownloadLibrary.shared.items.isEmpty
         if let point = resumable, let track = point.queue.current {
@@ -551,6 +564,13 @@ private struct MusicHome: View {
         #endif
         // The listener's own servers and folders, once set up in Music Settings (#4817, #4860).
         MusicOwnLinks()
+        // The source the shelves come from, switched as Watch Now's is.
+        MusicHomeSourceBar(source: source, model: browse)
+            #if os(tvOS)
+            .padding(.bottom, 24)
+            #else
+            .padding(.top, 4).padding(.bottom, 14)
+            #endif
         if !browse.sections.isEmpty {
             MusicBrowseShelves(sections: browse.sections).padding(.bottom, 28)
         } else if browse.loading {
@@ -1169,23 +1189,26 @@ struct MusicArtistView: View {
             Text(name).font(.largeTitle.weight(.bold))
             #endif
             if let apple { MusicAppleArtistSummary(artist: apple) }
-            HStack(spacing: 10) {
-                Group {
-                    Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: name)) } label: {
-                        Label(L10n.text("Play"), systemImage: "play.fill")
+            MusicHeaderButtonRow { playTitled, shuffleTitled in
+                HStack(spacing: 10) {
+                    Group {
+                        Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: name)) } label: {
+                            Label(L10n.text("Play"), systemImage: "play.fill")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: playTitled))
+                        .controlButton(prominent: true)
+                        Button { store.music.play(MusicQueue.shuffled(tracks, source: name)) } label: {
+                            Label(L10n.text("Shuffle"), systemImage: "shuffle")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: shuffleTitled))
+                        .controlButton()
                     }
-                    .controlButton(prominent: true)
-                    Button { store.music.play(MusicQueue.shuffled(tracks, source: name)) } label: {
-                        Label(L10n.text("Shuffle"), systemImage: "shuffle")
-                    }
-                    .controlButton()
+                    .disabled(tracks.isEmpty)
+                    // Liked Artists keeps them (#5389).
+                    MusicArtistLikeButton(name: name, artwork: AppleMusicCatalog.artwork(apple?.artwork, side: 300)).controlButton()
+                    if !tracks.isEmpty, !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton() }
                 }
-                .disabled(tracks.isEmpty)
-                // Liked Artists keeps them (#5389).
-                MusicArtistLikeButton(name: name, artwork: AppleMusicCatalog.artwork(apple?.artwork, side: 300)).controlButton()
-                if !tracks.isEmpty, !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton() }
             }
-            .fixedSize()
             .tvFocusSection()
         }
     }
@@ -1291,21 +1314,24 @@ struct MusicCollectionView: View {
                     Text(Self.details(collection)).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
                 }
             }
-            HStack(spacing: 10) {
+            MusicHeaderButtonRow { playTitled, shuffleTitled in
+                HStack(spacing: 10) {
                     Button { store.music.play(MusicQueue(tracks: tracks, collection: collection)) } label: {
                         Label(L10n.text("Play"), systemImage: "play.fill")
                     }
+                    .labelStyle(TitledLabelStyle(titled: playTitled))
                     .controlButton(prominent: true)
                     Button { store.music.play(MusicQueue.shuffled(tracks, collection: collection)) } label: {
                         Label(L10n.text("Shuffle"), systemImage: "shuffle")
                     }
+                    .labelStyle(TitledLabelStyle(titled: shuffleTitled))
                     .controlButton()
                     // A local album is on this device already.
                     if collection.platform != .local { MusicDownloadButton(tracks: tracks, collection: collection).controlButton() }
                     MusicCollectionLikeButton(collection: collection, iconOnly: true).controlButton()
                     if !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton() }
+                }
             }
-            .fixedSize()
             .disabled(tracks.isEmpty)
         }
         .tvFocusSection()

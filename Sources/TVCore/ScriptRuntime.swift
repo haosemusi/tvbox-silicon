@@ -403,7 +403,10 @@ final class ScriptThread: Thread, @unchecked Sendable {
             while work.isEmpty && !isCancelled { condition.wait() }
             let next = work.isEmpty ? nil : work.removeFirst()
             condition.unlock()
-            next?()
+            // A pool per job: this thread lives as long as its source's session, and the pool `Thread` gives `main` only
+            // drains when it returns. Everything Foundation autoreleased for a job stayed until then, the JSON of every
+            // answer `__host` gave the script among it: a JavaScript source's session grew by each page it loaded.
+            autoreleasepool { next?() }
         }
     }
 
@@ -477,12 +480,12 @@ final class ScriptBridge: @unchecked Sendable {
             guard parts.count == 2, let resolved = ScriptAssets.resolve(parts[1], from: parts[0]) else { throw ScriptHostError("invalid module specifier") }
             return resolved
         case "module": return try module(argument)
-        case "http": return try ScriptHTTP.perform(argument, scope: request)
+        case "http": return try ScriptHTTP.perform(withHostCookies(argument), scope: request)
         // Requests that don't block the script: start one, then poll for its answer from a timer.
         case "httpStart":
             let id = pending.add()
             do {
-                let cancel = try ScriptHTTP.start(argument, scope: request) { [pending] answer in pending.finish(id, answer) }
+                let cancel = try ScriptHTTP.start(withHostCookies(argument), scope: request) { [pending] answer in pending.finish(id, answer) }
                 pending.setCancel(id, cancel)
             } catch { pending.finish(id, ""); throw error }
             return String(id)
@@ -511,6 +514,29 @@ final class ScriptBridge: @unchecked Sendable {
             if let handled = try handler?.answer(operation, argument) { return handled }
             throw ScriptHostError("unsupported host operation \(operation)")
         }
+    }
+
+    /// A request with the handler's cookies for its address (an allowed music extension's, `MusicExtensionHost`) in
+    /// place of the request's own of the same name, as the TVBox prelude's `withSiteCookies` sends a source's. Unchanged
+    /// for every other script, and for a request with `cookies: false`.
+    private func withHostCookies(_ argument: String) -> String {
+        guard let handler, handler.addsCookies,
+              var options = try? JSONDecoder().decode([String: JSONValue].self, from: Data(argument.utf8)),
+              let address = options["url"]?.string, let url = try? WebAddress.resolve(address) else { return argument }
+        if case .bool(false)? = options["cookies"] { return argument }
+        let mine = handler.cookies(for: url)
+        guard !mine.isEmpty else { return argument }
+        var headers = options["headers"]?.object ?? [:]
+        let names = Set(mine.map(\.name))
+        let field = headers.keys.first { $0.lowercased() == "cookie" }
+        let own = (field.flatMap { headers[$0]?.string } ?? "").split(separator: ";")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !names.contains(($0.split(separator: "=", maxSplits: 1).first.map(String.init) ?? "").trimmingCharacters(in: .whitespaces)) }
+        if let field { headers.removeValue(forKey: field) }
+        headers["Cookie"] = .string((own + mine.map { "\($0.name)=\($0.value)" }).joined(separator: "; "))
+        options["headers"] = .object(headers)
+        guard let data = try? JSONEncoder().encode(options) else { return argument }
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// Module sources: bundled assets, or downloads kept for five minutes and reused when offline (`ScriptModuleCache`).
@@ -552,11 +578,17 @@ protocol ScriptHostExtension: AnyObject, Sendable {
     func cancelPending()
     /// Whether the script may load modules from the network or the device's files.
     var allowsRemoteModules: Bool { get }
+    /// Whether `cookies(for:)` adds cookies to the script's requests.
+    var addsCookies: Bool { get }
+    /// The cookies the app sends with the script's request to `url`, over the request's own of the same name.
+    func cookies(for url: URL) -> [(name: String, value: String)]
 }
 
 extension ScriptHostExtension {
     func cancelPending() {}
     var allowsRemoteModules: Bool { true }
+    var addsCookies: Bool { false }
+    func cookies(for url: URL) -> [(name: String, value: String)] { [] }
 }
 
 /// Requests started with `httpStart`, until their answers are taken.
@@ -657,12 +689,16 @@ final class ScriptRequestScope: @unchecked Sendable {
 private let scriptHost: TVScriptHost = { opaque, operation, argument in
     guard let opaque, let operation else { return nil }
     let bridge = Unmanaged<ScriptBridge>.fromOpaque(opaque).takeUnretainedValue()
-    let answer: String?
-    do { answer = try bridge.answer(String(cString: operation), argument.map { String(cString: $0) } ?? "") }
-    catch let error as ScriptHostError { answer = "\u{1}" + error.message }
-    catch { answer = "\u{1}" + error.localizedDescription }
-    guard let answer else { return nil }
-    return strdup(answer)
+    // Its own pool: one script call can ask the host hundreds of times (a page's requests), and each answer's
+    // autoreleased JSON would otherwise stay until the call ends.
+    return autoreleasepool {
+        let answer: String?
+        do { answer = try bridge.answer(String(cString: operation), argument.map { String(cString: $0) } ?? "") }
+        catch let error as ScriptHostError { answer = "\u{1}" + error.message }
+        catch { answer = "\u{1}" + error.localizedDescription }
+        guard let answer else { return nil }
+        return strdup(answer)
+    }
 }
 
 /// Synchronous HTTP for scripts, which call `req` without awaiting. Runs on a session thread.

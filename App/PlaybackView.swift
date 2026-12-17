@@ -17,10 +17,13 @@ import CoreAudio
     @ObservationIgnored private var mpvStandIn: MPVStandInSync?
     #endif
     @ObservationIgnored private var mpvSoundObservations: [NSKeyValueObservation] = []
-    /// mpv failed on this episode: it plays converted, through AVPlayer, as before.
-    @ObservationIgnored private var mpvFailed = false
+    /// The engines that failed on this episode (`PlayerEngine.engine(after:)`): after AetherEngine it plays in mpv,
+    /// after mpv converted, through AVPlayer, as before.
+    @ObservationIgnored private var failedEngines: Set<PlayerEngine> = []
     /// mpv plays this file only because Player Engine is set to mpv: AVPlayer would show it as it is.
     @ObservationIgnored private var mpvByChoice = false
+    /// Automatic plays this file in AetherEngine for its Dolby Vision 7 FEL (`DolbyVisionFEL.playsInAether`).
+    @ObservationIgnored private var aetherForFEL = false
     /// The video player's volume, remembered across launches. Every change goes through the KVO observer below:
     /// AVKit's own slider, the Mac wheel and arrow keys, and the Sleep Timer's fade (which restores its starting level).
     private static func storedVolume() -> Float {
@@ -479,6 +482,7 @@ import CoreAudio
         guard !showsPicture else { return }
         showsPicture = true
         waitActivity = nil
+        noticeDriveCopy()
         releaseSound()
         countPlay(.started)
         // How long the viewer waited, and from where it plays: a slow resume shows up in a report (#1455). Whether a frame
@@ -744,6 +748,23 @@ import CoreAudio
     #endif
     /// The drive plays its transcoded copy, which has none of the file's subtitles (#1343).
     var playsDriveCopy: Bool { automatic.map(CloudStreams.isDriveCopy) ?? false }
+    /// That copy, with why the drive didn't hand over the file.
+    var driveCopy: CloudStreams.DriveCopy? { automatic.flatMap(CloudStreams.driveCopy) }
+    /// What the drive gave instead of the file, said once as the copy's picture first shows (`DriveCopyNotice`): a
+    /// transcode loses what the file had (Dolby Vision, HDR, its other tracks), and the player can't tell that otherwise.
+    private(set) var driveCopyNotice: String?
+    @ObservationIgnored private var driveCopyNoticed: URL?
+    private func noticeDriveCopy() {
+        guard let url = automatic, url != driveCopyNoticed, let copy = CloudStreams.driveCopy(url) else { return }
+        driveCopyNoticed = url
+        let notice = copy.notice
+        driveCopyNotice = notice
+        Diagnostics.shared.record(.info, "player", "drive copy refused=\(copy.refused) reason=\(copy.reason != nil)")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if self?.driveCopyNotice == notice { self?.driveCopyNotice = nil }
+        }
+    }
     /// The live room playing (at the quality chosen), when it opens again with a fresh address (`LiveReopen`), and
     /// when its stream last became ready.
     private var liveRoom: Channel?
@@ -910,7 +931,7 @@ import CoreAudio
         UngroupedAudio.play(id, in: item)
         audioChoice = UngroupedAudio.playing(item)
         if let id = audioChoice, let choice = audioChoices.first(where: { $0.id == id }) {
-            AudioChoice.remember(choice, for: subtitleScope)
+            AudioChoice.remember(choice, for: subtitleScope, source: trackSource)
         }
     }
 
@@ -2080,8 +2101,9 @@ import CoreAudio
                 for item in self.player.items() { item.textStyleRules = rules }
             }
         }
+        // Settings' Primary Subtitle Delay: the starting point of a show the Sync panel hasn't adjusted.
         delayObserver = NotificationCenter.default.addObserver(forName: SubtitleDelay.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.followSubtitleDelay() }
+            MainActor.assumeIsolated { self?.sync.defaultChanged() }
         }
         // The Sleep Timer (#1198): the sound fades and the video pauses; End of Episode holds the next episode back.
         sleepObservers = [
@@ -2181,10 +2203,18 @@ import CoreAudio
         subtitles.secondary = secondarySubtitles
         externalSubtitles.player = player
         externalSubtitles.changed = { [weak self] in self?.followSubtitleDelay() }
+        // Generate Subtitles listens ahead of wherever playback is, in whichever engine plays (#6337).
+        externalSubtitles.generated.position = { [weak self] in self?.currentSeconds }
+        externalSubtitles.generated.isLive = { [weak self] in self?.isLive ?? true }
         subtitles.mediaSelectionChanged = { [weak self] in self?.mediaTracks.selectionChanged() }
         subtitles.nativeChosen = { [weak self] in self?.externalSubtitles.nativeChosen() }
         subtitles.clockChanged = { [weak self] in self?.followSubtitleDelay() }
         secondarySubtitles.clockChanged = { [weak self] in self?.followSubtitleDelay() }
+        sync.external = externalSubtitles
+        sync.changed = { [weak self] commit in
+            self?.followSubtitleDelay()
+            if let self { self.mpv?.setSoundDelay(self.sync.sound, commit: commit) }
+        }
         followSubtitleDelay()
     }
     private var styleObserver: NSObjectProtocol?
@@ -2246,20 +2276,24 @@ import CoreAudio
     @ObservationIgnored private var delayObserver: NSObjectProtocol?
     /// Shows delayed subtitle lines at the player's clock (`SubtitleCues.advance`), only while a delay is set.
     @ObservationIgnored private var subtitleTimeObserver: Any?
-    /// Delayed subtitles (#599) reach the screen on a quarter-second clock rather than on the once-a-second sample.
-    /// A subtitle file the app shows itself (#576) has a twentieth-of-a-second one, so its lines are on time to a
-    /// frame or so. Otherwise the lines go up as AVPlayer hands them over, so no clock runs: it would only wake the
-    /// main thread.
+    /// Subtitles moved earlier or later (#599, #6030) reach the screen on a tenth-of-a-second clock rather than on the
+    /// once-a-second sample: the Sync panel moves them a tenth at a time. A subtitle file the app shows itself (#576)
+    /// has a twentieth-of-a-second one, so its lines are on time to a frame or so. Otherwise the lines go up as AVPlayer
+    /// hands them over, so no clock runs: it would only wake the main thread.
     private func followSubtitleDelay() {
+        let delay = sync.subtitles
         if let mpv {
             // mpv draws the file's own subtitles with their delay; lines the app draws (a file beside the video)
             // follow its clock, and the file's own are off while one of those shows.
-            mpv.setSubtitleDelay(SubtitleDelay.load())
+            mpv.setSubtitleDelay(delay)
             mpv.subtitleClock = subtitles.needsClock || secondarySubtitles.needsClock
                 ? { [weak self] time in self?.subtitles.advance(to: time) } : nil
             if externalSubtitles.selected != nil, mpv.selectedSubtitle != nil { mpv.selectSubtitle(nil) }
         }
-        let interval: Double? = subtitles.needsClock ? 0.05 : SubtitleDelay.load() > 0 ? 0.25 : nil
+        // AVPlayer's own lines: early ones are handed over ahead of their time, and while the Sync panel is open the
+        // lines to come are too, for its list.
+        subtitles.setDelay(mpv == nil ? delay : 0, lookAhead: mpv == nil && sync.panelOpen ? 10 : 0)
+        let interval: Double? = subtitles.needsClock ? 0.05 : subtitles.delay != 0 || subtitles.ahead > 0 ? 0.1 : nil
         guard interval != subtitleClockInterval else { return }
         if let observer = subtitleTimeObserver { player.removeTimeObserver(observer); subtitleTimeObserver = nil }
         subtitleClockInterval = interval
@@ -2271,6 +2305,8 @@ import CoreAudio
     @ObservationIgnored private var subtitleClockInterval: Double?
     let mediaTracks = MediaTracks()
     @ObservationIgnored private var subtitleScope: String?
+    /// The source the video plays from, as subtitle and audio picks are remembered for it (#6818).
+    @ObservationIgnored private(set) var trackSource: String?
 
     private static func subtitleScope(for channel: Channel) -> String? {
         if let scope = channel.historyContext?.id ?? channel.skipScope { return scope }
@@ -2288,7 +2324,7 @@ import CoreAudio
         guard item.currentMediaSelection.selectedMediaOption(in: group) != option else { return }
         let description = tracks.options.firstIndex(of: option).map { tracks.descriptions[$0] }
         mediaTracks.select(option, in: tracks)
-        AudioChoice.remember(description, for: subtitleScope)
+        AudioChoice.remember(description, for: subtitleScope, source: trackSource)
     }
 
     /// A menu action, including one from AVKit's tvOS delegate. Automatic selections never write a preference.
@@ -2296,7 +2332,7 @@ import CoreAudio
         if let audio = mediaTracks.audio, audio.group == group {
             // AVKit has already switched; only remember the viewer's pick (#2184).
             if let option, let index = audio.options.firstIndex(of: option) {
-                AudioChoice.remember(audio.descriptions[index], for: subtitleScope)
+                AudioChoice.remember(audio.descriptions[index], for: subtitleScope, source: trackSource)
             }
             mediaTracks.selectionChanged()
             return
@@ -2312,12 +2348,12 @@ import CoreAudio
         }
         if item.currentMediaSelection.selectedMediaOption(in: group) != option { mediaTracks.select(option, in: tracks) }
         externalSubtitles.nativeChosen()
-        SubtitleChoice.remember(description, for: subtitleScope)
+        SubtitleChoice.remember(description, for: subtitleScope, source: trackSource)
     }
 
     /// A missing track may fall back for this episode. Only the viewer can change the remembered choice.
-    private func restoreSubtitleChoice(_ item: AVPlayerItem, tracks: MediaTracks.Group?, scope: String?) -> Bool {
-        guard let preference = SubtitleChoice.preference(for: scope) else { return false }
+    private func restoreSubtitleChoice(_ item: AVPlayerItem, tracks: MediaTracks.Group?, scope: String?, source: String?) -> Bool {
+        guard let preference = SubtitleChoice.preference(for: scope, source: source) else { return false }
         let option: AVMediaSelectionOption?
         switch preference {
         case .off:
@@ -2335,8 +2371,8 @@ import CoreAudio
     }
 
     /// A missing track may fall back for this episode. Only the viewer can change the remembered choice.
-    private func restoreAudioChoice(_ item: AVPlayerItem, tracks: MediaTracks.Group?, scope: String?) -> Bool {
-        guard let choice = AudioChoice.preference(for: scope) else { return false }
+    private func restoreAudioChoice(_ item: AVPlayerItem, tracks: MediaTracks.Group?, scope: String?, source: String?) -> Bool {
+        guard let choice = AudioChoice.preference(for: scope, source: source) else { return false }
         guard let tracks, let index = choice.match(tracks.descriptions, in: scope) else { return false }
         let option = tracks.options[index]
         // Not a dub nothing here decodes (TrueHD in an MP4): that one would play silence (`PlayableSound`).
@@ -2349,8 +2385,8 @@ import CoreAudio
 
     /// The remembered dub of a file whose tracks AVFoundation offers no choice between. Only the viewer can change
     /// the remembered choice; `audioChoice` follows only the item playing, not one queued for later.
-    private func restoreUngroupedAudioChoice(_ item: AVPlayerItem, choices: [UngroupedAudio.Choice], scope: String?) -> Bool {
-        guard let choice = AudioChoice.preference(for: scope), let id = choice.match(choices, in: scope) else { return false }
+    private func restoreUngroupedAudioChoice(_ item: AVPlayerItem, choices: [UngroupedAudio.Choice], scope: String?, source: String?) -> Bool {
+        guard let choice = AudioChoice.preference(for: scope, source: source), let id = choice.match(choices, in: scope) else { return false }
         guard UngroupedAudio.playing(item) != id else { return true }
         UngroupedAudio.play(id, in: item)
         if item === self.item { audioChoice = id }
@@ -2359,6 +2395,8 @@ import CoreAudio
 
     /// Subtitle files beside the video, or added while it plays, that the app shows itself (#576).
     let externalSubtitles = ExternalSubtitles()
+    /// The episode's subtitle and sound sync, kept per show (`PlaybackSync`, #6030, #6819, #6620).
+    let sync = PlaybackSync()
     /// The subtitle lines the player's overlay draws (`SubtitleOverlay`).
     let subtitles = SubtitleCues()
     /// Shares the player's clock while keeping the second subtitle's source and timing independent.
@@ -2383,13 +2421,13 @@ import CoreAudio
         guard let id else {
             externalSubtitles.select(nil, in: .secondary)
             // Off is a choice too, remembered for this title as the main subtitle's is (#4168).
-            SubtitleChoice.remember(nil, for: subtitleScope, key: SubtitleChoice.secondaryKey)
+            SubtitleChoice.remember(nil, for: subtitleScope, source: trackSource, key: SubtitleChoice.secondaryKey)
             return
         }
         guard let track = secondarySubtitleTracks.first(where: { $0.id == id }) else { return }
         externalSubtitles.select(nil, in: .secondary)
         secondarySubtitles.showSecondaryTrack(track, timing: externalSubtitles.secondaryTiming, at: player.currentTime().seconds)
-        SubtitleChoice.remember(secondaryDescription(track), for: subtitleScope, key: SubtitleChoice.secondaryKey)
+        SubtitleChoice.remember(secondaryDescription(track), for: subtitleScope, source: trackSource, key: SubtitleChoice.secondaryKey)
     }
 
     /// A secondary track as the remembered-choice record sees it: its own name, and the language the legible
@@ -2406,7 +2444,7 @@ import CoreAudio
     /// viewer's to pick again. Nothing is restored over a choice already made for this episode.
     private func restoreSecondarySubtitleChoice(scope: String?) {
         guard secondarySubtitleTrack == nil, externalSubtitles.secondarySelected == nil,
-              case .track(let choice) = SubtitleChoice.preference(for: scope, key: SubtitleChoice.secondaryKey)
+              case .track(let choice) = SubtitleChoice.preference(for: scope, source: trackSource, key: SubtitleChoice.secondaryKey)
         else { return }
         let tracks = secondarySubtitleTracks
         let picked = tracks.first { $0.name == choice.name || $0.title == choice.name }
@@ -2852,10 +2890,10 @@ import CoreAudio
     /// refuses, such as HEVC tagged `hev1` in MP4, plays its audio only). Returns the codecs of a picture
     /// AVPlayer can't decode; none when it decodes one, or there is none. And the picture's size as shown, turned
     /// by its track's transform (`PictureShape`); nil for HLS, whose asset has no tracks.
-    private static func recordVideoFormat(_ item: AVPlayerItem) async -> (refused: [String], shown: CGSize?) {
-        guard let tracks = try? await item.asset.loadTracks(withMediaType: .video) else { return ([], nil) }
-        if tracks.isEmpty { Diagnostics.shared.record(.info, "player", "video none"); return ([], nil) }
-        var refused: [String] = [], decodes = false, shown: CGSize?
+    private static func recordVideoFormat(_ item: AVPlayerItem) async -> (refused: [String], shown: CGSize?, dolbyVision7: Bool) {
+        guard let tracks = try? await item.asset.loadTracks(withMediaType: .video) else { return ([], nil, false) }
+        if tracks.isEmpty { Diagnostics.shared.record(.info, "player", "video none"); return ([], nil, false) }
+        var refused: [String] = [], decodes = false, shown: CGSize?, dolbyVision7 = false
         for track in tracks {
             let formats = (try? await track.load(.formatDescriptions)) ?? []
             let size = (try? await track.load(.naturalSize)) ?? .zero
@@ -2865,13 +2903,19 @@ import CoreAudio
                 let code = CMFormatDescriptionGetMediaSubType(format)
                 return String(decoding: [24, 16, 8, 0].map { UInt8((code >> $0) & 0xff) }, as: UTF8.self)
             }
+            // Dolby Vision 7 in an MP4: the base layer's track or the enhancement layer's says so in its configuration box.
+            for format in formats {
+                let atoms = CMFormatDescriptionGetExtension(format, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms)
+                    as? [String: Any] ?? [:]
+                if ["dvcC", "dvvC"].contains(where: { (atoms[$0] as? Data).flatMap(DolbyVisionSource.profile(record:)) == 7 }) { dolbyVision7 = true }
+            }
             let turned = PictureShape.shown(natural: size, transform: transform)
             let turn = turned.width == size.width ? "" : " shown=\(Int(turned.width))x\(Int(turned.height))"
             Diagnostics.shared.record(.info, "player", "video codec=\(codecs.joined(separator: ",")) size=\(Int(size.width))x\(Int(size.height))\(turn) playable=\(playable)")
             if playable { decodes = true } else { refused += codecs }
             if shown == nil, turned.width > 0, turned.height > 0 { shown = turned }
         }
-        return (decodes ? [] : refused, shown)
+        return (decodes ? [] : refused, shown, dolbyVision7)
     }
 
     /// Whether the picture is wider than tall as it shows, for which way an iPhone's full screen turns (#3805,
@@ -3321,7 +3365,7 @@ import CoreAudio
                 Diagnostics.shared.record(.info, "player", "ungrouped audio tracks arrived late; playing one")
             }
             self.audioChoices = choices
-            if !choices.isEmpty { _ = self.restoreUngroupedAudioChoice(item, choices: choices, scope: self.subtitleScope) }
+            if !choices.isEmpty { _ = self.restoreUngroupedAudioChoice(item, choices: choices, scope: self.subtitleScope, source: self.trackSource) }
             // Tracks that came after the sound was checked: one that decodes, not a remembered dub that doesn't.
             if UngroupedAudio.playDecodable(item, avoiding: self.ungroupedUnplayable) {
                 Diagnostics.shared.record(.info, "player", "audio track that decodes chosen")
@@ -3333,7 +3377,7 @@ import CoreAudio
                 guard let self, self.item === item else { return }
                 await self.mediaTracks.load(item)
                 guard self.generation == activeGeneration, self.item === item, !self.externalSubtitles.manuallyChoseFile else { return }
-                if self.restoreSubtitleChoice(item, tracks: self.mediaTracks.legible, scope: self.subtitleScope) {
+                if self.restoreSubtitleChoice(item, tracks: self.mediaTracks.legible, scope: self.subtitleScope, source: self.trackSource) {
                     self.externalSubtitles.nativeChosen()
                 }
                 self.restoreSecondarySubtitleChoice(scope: self.subtitleScope)
@@ -3426,12 +3470,12 @@ import CoreAudio
                         await self.mediaTracks.load(item)
                         guard self.generation == activeGeneration, self.item === item else { return }
                         if !self.externalSubtitles.manuallyChoseFile,
-                           self.restoreSubtitleChoice(item, tracks: self.mediaTracks.legible, scope: self.subtitleScope) {
+                           self.restoreSubtitleChoice(item, tracks: self.mediaTracks.legible, scope: self.subtitleScope, source: self.trackSource) {
                             self.externalSubtitles.nativeChosen()
                         }
                         self.restoreSecondarySubtitleChoice(scope: self.subtitleScope)
                         if self.audioChoices.isEmpty, UngroupedAudio.trackIDs(item).count <= (self.mediaTracks.audio?.options.count ?? 0) {
-                            _ = self.restoreAudioChoice(item, tracks: self.mediaTracks.audio, scope: self.subtitleScope)
+                            _ = self.restoreAudioChoice(item, tracks: self.mediaTracks.audio, scope: self.subtitleScope, source: self.trackSource)
                         }
                     }
                     self.checkingPicture = Self.repackagable(url)
@@ -3448,6 +3492,15 @@ import CoreAudio
                         let format = await Self.recordVideoFormat(item)
                         guard let self, self.generation == activeGeneration, self.item === item else { return }
                         self.trackPicture = format.shown.map { (ObjectIdentifier(item), $0) }
+                        // Dolby Vision 7 that AVPlayer reads by itself plays its base layer alone: repackaged, its RPUs
+                        // say whether the enhancement layer is full, and a full one plays in AetherEngine with both layers.
+                        if format.dolbyVision7, self.checkingPicture,
+                           DolbyVisionFEL.readsLayer(engine: PlayerEngine.effective, isOn: DolbyVisionFEL.isOn(),
+                                                     aetherRuns: AetherEngineLoader.isAvailable, failed: self.failedEngines) {
+                            Diagnostics.shared.record(.info, "player", "dolby vision 7 read by AVPlayer; repackaging for its enhancement layer")
+                            self.repackage(item, channel: channel, url: url, generation: activeGeneration)
+                            return
+                        }
                         guard self.checkingPicture else { return }
                         let refused = format.refused
                         // While it is repackaged, `checkingPicture` stays on: the once-a-second resume would otherwise
@@ -3727,6 +3780,7 @@ import CoreAudio
                 "requestedResumePosition": requestedResumePosition ?? 0, "restoredPosition": restoredPosition ?? 0,
                 "audioTracks": mediaTracks.audio.map { group in group.options.map(group.name) } ?? [],
                 "audioSelected": mediaTracks.audio.flatMap { group in mediaTracks.selected(in: group).map(group.name) } ?? "",
+                "subtitleSelected": mediaTracks.legible.flatMap { group in mediaTracks.selected(in: group).map(group.name) } ?? "",
                 "ungroupedAudio": audioChoices.count]
             // `-qaAudioTrack <n>`: the nth option of the Audio menu, chosen once it is there, as the menu would but
             // without remembering it (that writes a preference the user's own copy of the app reads).
@@ -3782,7 +3836,7 @@ import CoreAudio
         return text
     }
     func stop() {
-        stopMPV(); mpvFailed = false
+        stopMPV(); failedEngines = []
         replaySeek?.cancel(); replaySeek = nil
         replaySeekTarget = nil; replaySeekID = nil
         replayOffset = 0
@@ -3820,9 +3874,10 @@ import CoreAudio
         externalSubtitles.stop()
         subtitles.follow(nil)
         mediaTracks.follow(nil)
-        subtitleScope = nil
+        subtitleScope = nil; trackSource = nil
         historyContext = nil; pendingResume = nil; restoringPosition = false; exactResume = false
         checkingSegmentsActive = false; repackagingSegments = false
+        sync.end()
         requestedResumePosition = nil; restoredPosition = nil
         skipScope = nil; skipSettings = EpisodeSkipSettings(); skipPass = EpisodeSkipPass()
         skipNotice = nil; introNoticeUntil = nil; introNoticeScope = nil
@@ -3978,7 +4033,9 @@ import CoreAudio
         pendingResume = channel.resumePosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         restoringPosition = false; restoredPosition = nil; checkingPicture = false; soughtAhead = nil; exactResume = false
         subtitleScope = Self.subtitleScope(for: channel)
+        trackSource = channel.historyContext?.trackChoiceSource
         skipScope = channel.skipScope
+        sync.begin(scope: subtitleScope, showName: channel.historyContext?.videoName)
         skipSettings = skipScope.map { EpisodeSkipSettings.load(scope: $0, defaults: skipDefaults) } ?? EpisodeSkipSettings()
         #if DEBUG
         // `-qaSkipTimes <intro end>,<outro length>`: skipping on with those times for this video, not saved (#4420).
@@ -4293,6 +4350,21 @@ extension PlaybackSession {
             prepared.url = master
             return prepared
         }
+        #if os(iOS) || os(tvOS)
+        // Script-owned live relays can regenerate segment paths on each reload. Keep their adapter even when
+        // ad filtering is off or this is a live channel; its stable media sequence names are needed by AVPlayer.
+        if prepared.url == address, HLSProxy.isLoopbackPlaylist(address), channel.url.scheme != DownloadLibrary.scheme {
+            let adapter = HLSProxy(headers: channel.headers.merging(CloudStreams.playlistHeaders(for: address) ?? [:]) { $1 })
+            do {
+                prepared.url = try await adapter.start(url: address)
+                prepared.adapter = adapter; prepared.adapterOrigin = address
+                return prepared
+            } catch {
+                try Task.checkCancellation()
+                Diagnostics.shared.record(.info, "player", "live relay adapter skipped host=\(address.host() ?? "-") \(Self.describe(error))")
+            }
+        }
+        #endif
         #if os(macOS)
         let patience: HLSProxy.Patience? = .opening
         #else
@@ -4509,15 +4581,15 @@ extension PlaybackSession {
                         Task { [weak self] in
                             let tracks = await MediaTracks.subtitleGroup(queued)
                             guard let self, self.upcoming?.item === queued else { return }
-                            _ = self.restoreSubtitleChoice(queued, tracks: tracks, scope: Self.subtitleScope(for: next))
+                            _ = self.restoreSubtitleChoice(queued, tracks: tracks, scope: Self.subtitleScope(for: next), source: next.historyContext?.trackChoiceSource)
                             // Our own picker's tracks when the file has them, else its selection group's.
                             let choices = await UngroupedAudio.choices(queued)
                             if !choices.isEmpty {
                                 if self.upcoming?.item === queued {
-                                    _ = self.restoreUngroupedAudioChoice(queued, choices: choices, scope: Self.subtitleScope(for: next))
+                                    _ = self.restoreUngroupedAudioChoice(queued, choices: choices, scope: Self.subtitleScope(for: next), source: next.historyContext?.trackChoiceSource)
                                 }
                             } else if let audio = await MediaTracks.audioGroup(queued), self.upcoming?.item === queued {
-                                _ = self.restoreAudioChoice(queued, tracks: audio, scope: Self.subtitleScope(for: next))
+                                _ = self.restoreAudioChoice(queued, tracks: audio, scope: Self.subtitleScope(for: next), source: next.historyContext?.trackChoiceSource)
                             }
                             // A dub that decodes, before it plays; one with no such sound is repackaged once it plays.
                             if self.upcoming?.item === queued { _ = await PlayableSound.check(queued) }
@@ -5141,7 +5213,7 @@ extension PlaybackSession {
     func chooseMPVAudio(_ id: Int) {
         guard let mpv, let track = mpv.audioTracks.first(where: { $0.id == id }), mpv.selectedAudio != id else { return }
         mpv.selectAudio(id)
-        AudioChoice.remember(track.label, for: subtitleScope)
+        AudioChoice.remember(track.label, for: subtitleScope, source: trackSource)
     }
 
     /// Shows the file's subtitle track `id` in mpv (nil: Off), in place of any subtitle file, remembered.
@@ -5151,7 +5223,7 @@ extension PlaybackSession {
         guard id == nil || track != nil else { return }
         if mpv.selectedSubtitle != id { mpv.selectSubtitle(id) }
         externalSubtitles.nativeChosen()
-        SubtitleChoice.remember(track?.label, for: subtitleScope)
+        SubtitleChoice.remember(track?.label, for: subtitleScope, source: trackSource)
     }
 
     /// The remembered audio and subtitle picks, put back once the file's tracks are known; mpv's own choice (the
@@ -5160,7 +5232,7 @@ extension PlaybackSession {
         let scope = subtitleScope
         let audio = mpv.audioTracks
         var restored: [String] = []
-        if audio.count > 1, let choice = AudioChoice.preference(for: scope),
+        if audio.count > 1, let choice = AudioChoice.preference(for: scope, source: trackSource),
            let index = choice.match(audio.map(\.label), in: scope) {
             mpv.selectAudio(audio[index].id)
             restored.append("audio=\(audio[index].id)")
@@ -5169,7 +5241,7 @@ extension PlaybackSession {
         if externalSubtitles.selected != nil {
             mpv.selectSubtitle(nil)
             restored.append("subtitle=file")
-        } else if let preference = SubtitleChoice.preference(for: scope) {
+        } else if let preference = SubtitleChoice.preference(for: scope, source: trackSource) {
             switch preference {
             case .off:
                 mpv.selectSubtitle(nil)
@@ -5185,23 +5257,32 @@ extension PlaybackSession {
     }
 
     fileprivate func startMPVIfConverting(_ channel: Channel, url: URL, generation active: UUID) -> Bool {
-        guard MPVPlayback.enabled, !mpvFailed, Remux.isRemuxed(url), !Remux.isSegmented(url) else { return false }
+        guard MPVPlayback.enabled, Remux.isRemuxed(url), !Remux.isSegmented(url) else { return false }
+        // Read before the hand-off, which forgets the file: what the tags say of its Dolby Vision, whichever engine plays.
+        let vision = Remux.dolbyVisionSource(url)
+        // Dolby Vision 7 with a full enhancement layer: Automatic plays it in AetherEngine, which composes both layers.
+        let fel = DolbyVisionFEL.playsInAether(vision, engine: PlayerEngine.effective, isOn: DolbyVisionFEL.isOn(),
+                                               aetherRuns: AetherEngineLoader.isAvailable, failed: failedEngines)
+        guard let engine = fel ? .aether : PlayerEngine.effective.engine(after: failedEngines) else { return false }
         let converts = Remux.convertsHDRPicture(url)
-        guard MPVPlayback.forced || converts, let source = Remux.handOff(url) else { return false }
-        mpvByChoice = !converts
+        guard MPVPlayback.forced || converts || fel, let source = Remux.handOff(url) else { return false }
+        mpvByChoice = !converts && !fel
+        aetherForFEL = fel
         stopMPV()
-        // Player Engine set to AetherEngine: every file the repackager opens plays there; otherwise mpv.
-        let playback = MPVPlayback(engine: PlayerEngine.effective == .aether ? .aether : .mpv)
+        // Player Engine set to AetherEngine: every file the repackager opens plays there (mpv once it failed); otherwise mpv.
+        let playback = MPVPlayback(engine: engine)
+        playback.dolbyVision = vision
         let start = pendingResume ?? requestedResumePosition
         pendingResume = nil; restoringPosition = false; exactResume = false
         player.replaceCurrentItem(with: nil); item = nil
-        Diagnostics.shared.record(.info, "player", "engine=\(playback.engine.rawValue) \(converts ? "hdr-to-sdr" : "chosen") resume=\(Int(start ?? 0))s")
+        Diagnostics.shared.record(.info, "player", "engine=\(playback.engine.rawValue) \(fel ? "dv7-fel" : converts ? "hdr-to-sdr" : "chosen") resume=\(Int(start ?? 0))s")
         do {
             try playback.start(source, name: channel.url.lastPathComponent, start: start, speed: chosenSpeed,
                                volume: player.volume, muted: player.isMuted)
         } catch {
             Diagnostics.shared.failure(playback.engine.rawValue, "start", error)
-            fallBackFromMPV(channel, reason: "\(error)", generation: active, engine: playback.engine)
+            fallBackFromMPV(channel, reason: (error as? LocalizedError)?.errorDescription ?? "\(error)", generation: active,
+                            engine: playback.engine)
             return true
         }
         mpv = playback
@@ -5226,6 +5307,7 @@ extension PlaybackSession {
             #endif
         }
         followSubtitleDelay()
+        playback.setSoundDelay(sync.sound, commit: true)
         #if os(tvOS)
         standInForMPV(playback, generation: active)
         #endif
@@ -5234,6 +5316,7 @@ extension PlaybackSession {
             self.loading = false; self.buffering = false
             guard !self.showsPicture else { return }
             self.showsPicture = true
+            self.noticeDriveCopy()
             self.releaseSound()
             self.countPlay(.started)
             let waited = Date().timeIntervalSince(self.openedAt)
@@ -5262,7 +5345,7 @@ extension PlaybackSession {
         }
         playback.onFailure = { [weak self] message in
             guard let self, self.generation == active else { return }
-            // Before the first frame it plays converted instead; after it, the stream itself broke.
+            // Before the first frame it plays in the next engine instead (`fallBackFromMPV`); after it, the stream itself broke.
             if playback.started { self.error = message; self.loading = false }
             else { self.fallBackFromMPV(channel, reason: message, generation: active) }
         }
@@ -5277,8 +5360,10 @@ extension PlaybackSession {
                 Task { @MainActor [weak self] in self?.muted = muted; self?.mpv?.setMuted(muted) }
             },
         ]
+        transfer = Transfer()
         sampler = Task { [weak self] in
             var tick = 0
+            var history: [(date: Date, bytes: Int64)] = []
             while !Task.isCancelled {
                 guard let self, self.generation == active, let mpv = self.mpv else { return }
                 // A wait (a seek landing, the drive slowing) shows within a quarter second; the rest once a second.
@@ -5288,6 +5373,7 @@ extension PlaybackSession {
                     Diagnostics.shared.record(.info, "player", "engine waiting=\(waiting) at=\(Int(mpv.position))s engine=\(mpv.engine.rawValue)")
                 }
                 if tick % 4 == 0 {
+                    self.sampleEngineTransfer(mpv, history: &history)
                     self.position = mpv.position; self.duration = mpv.duration
                     // A file: the seek bar shows once its length is known.
                     if mpv.duration > 0, !self.hasTimeline { self.hasTimeline = true }
@@ -5299,6 +5385,23 @@ extension PlaybackSession {
             }
         }
         return true
+    }
+
+    /// What the wait says while mpv or AetherEngine waits: the file's bytes as they come in, against the rate its size and
+    /// length need. AVPlayer's logs have nothing while an engine plays, so the wait said the server hadn't answered
+    /// at all, also while the bytes came in or the engine itself stood still (12-17).
+    private func sampleEngineTransfer(_ mpv: MPVPlayback, history: inout [(date: Date, bytes: Int64)]) {
+        guard let bytes = mpv.transfer else { transfer = Transfer(); return }
+        let now = Date()
+        var next = Transfer(received: bytes.received)
+        history.append((now, bytes.received))
+        history.removeAll { now.timeIntervalSince($0.date) > 5 }
+        if let first = history.first, now.timeIntervalSince(first.date) >= 1 {
+            next.bytesPerSecond = Double(bytes.received - first.bytes) / now.timeIntervalSince(first.date)
+        }
+        if mpv.duration > 0, mpv.fileLength > 0 { next.required = Double(mpv.fileLength) / mpv.duration }
+        next.host = bytes.host
+        transfer = next
     }
 
     /// Where playback is now, in whichever engine plays.
@@ -5372,7 +5475,7 @@ extension PlaybackSession {
         let active = generation
         Diagnostics.shared.record(.info, "player", "engine switched to=\(engine.rawValue) at=\(Int(resume))s")
         stopMPV()
-        mpvFailed = false
+        failedEngines = []
         detachItem()
         if let automatic { CloudStreams.stop(automatic); Remux.stop(automatic) }
         if resume.isFinite, resume > 1 { pendingResume = resume }
@@ -5400,7 +5503,7 @@ extension PlaybackSession {
             switch engine {
             case .avPlayer: return true
             // Automatic plays in mpv only a file it would convert (`mpvByChoice` false).
-            case .automatic: return mpvByChoice || mpv.engine != .mpv
+            case .automatic: return aetherForFEL ? false : mpvByChoice || mpv.engine != .mpv
             case .mpv, .aether: return mpv.engine != engine
             }
         }
@@ -5409,18 +5512,23 @@ extension PlaybackSession {
         case .avPlayer: return false
         case .mpv: return true
         case .aether: return AetherEngineLoader.isAvailable
-        case .automatic: return !mpvFailed && Remux.convertsHDRPicture(url)
+        case .automatic:
+            return !failedEngines.contains(.mpv) && Remux.convertsHDRPicture(url)
+                || DolbyVisionFEL.playsInAether(Remux.dolbyVisionSource(url), engine: .automatic, isOn: DolbyVisionFEL.isOn(),
+                                                aetherRuns: AetherEngineLoader.isAvailable, failed: failedEngines)
         }
     }
 
-    /// mpv couldn't open the file: it plays converted through AVPlayer, as it did before the engine existed.
+    /// The second engine couldn't play the file: AetherEngine's file plays in mpv, and mpv's converted through AVPlayer,
+    /// as it did before the engines existed (`PlayerEngine.engine(after:)`).
     fileprivate func fallBackFromMPV(_ channel: Channel, reason: String, generation active: UUID, engine failed: PlayerEngine? = nil) {
         let resume = mpv.map(\.position).flatMap { $0 > 1 ? $0 : nil }
         let engine = failed ?? mpv?.engine ?? .mpv
         stopMPV()
-        mpvFailed = true
-        retrying(via: engine == .aether ? "aether-av" : "mpv-av")
-        Diagnostics.shared.record(.warning, "player", "\(engine.rawValue) failed, playing with avplayer: \(reason)")
+        failedEngines.insert(engine)
+        let next = MPVPlayback.enabled ? PlayerEngine.effective.engine(after: failedEngines) : nil
+        retrying(via: "\(engine.rawValue)-\(next?.rawValue ?? "av")")
+        Diagnostics.shared.record(.warning, "player", "\(engine.rawValue) failed, playing with \(next?.rawValue ?? "avplayer"): \(reason)")
         if let resume { pendingResume = resume }
         sampler?.cancel(); sampler = nil
         preparation = Task { [weak self] in

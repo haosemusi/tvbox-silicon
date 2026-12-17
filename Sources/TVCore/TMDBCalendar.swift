@@ -120,11 +120,12 @@ public enum TMDBCalendar {
         return TMDBMatch.base
     }
 
-    /// `region` is for series; anime ignores it.
-    public static func week(_ kind: Kind, region: Region = .preferred, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Week {
+    /// `region` is for series; anime ignores it. `reload`: past the device's HTTP cache (pull to refresh).
+    public static func week(_ kind: Kind, region: Region = .preferred, language: String = TMDBMatch.language, reload: Bool = false,
+                            session: URLSession = .shared) async throws -> Week {
         // The TV week is TMDB's alone, so a viewer's own key fetches it directly. Anime comes from Bangumi and
         // bangumi-data through the Worker.
-        if kind == .tv, base == TMDBMatch.base, let client = TMDBDirectRuntime.client(session: session) {
+        if kind == .tv, base == TMDBMatch.base, let client = TMDBDirectRuntime.client(session: session, reload: reload) {
             do {
                 return try await TMDBDirect.tvCalendar(client, region: region, language: language)
             } catch {
@@ -135,7 +136,8 @@ public enum TMDBCalendar {
         var parts = URLComponents(url: base.appending(path: "calendar"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "kind", value: kind.rawValue), URLQueryItem(name: "language", value: language)]
         if kind == .tv { parts.queryItems!.append(URLQueryItem(name: "region", value: region.rawValue)) }
-        let (data, response) = try await session.data(for: URLRequest(url: parts.url!, timeoutInterval: 30))
+        let (data, response) = try await session.data(for: URLRequest(url: parts.url!, cachePolicy: reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy,
+                                                                      timeoutInterval: 30))
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
             throw TMDBMatch.Failure(code: "http", message: "HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
         }

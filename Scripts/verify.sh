@@ -80,6 +80,10 @@ for build in "${builds[@]}"; do
 done
 builds=()
 if (( failed )); then exit "$failed"; fi
+# AetherEngine's frameworks in each app (none with AETHER=0), as the App Store will want them.
+Scripts/check-aether-frameworks.sh "$(Scripts/derived-data.sh path debug mac)/Build/Products/Debug/TVBox-macOS.app"
+Scripts/check-aether-frameworks.sh "$(Scripts/derived-data.sh path debug ios)/Build/Products/Debug-iphoneos/TVBox-iOS.app"
+Scripts/check-aether-frameworks.sh "$(Scripts/derived-data.sh path debug tvos)/Build/Products/Debug-appletvos/TVBox-tvOS.app"
 
 swift test --no-parallel
 Scripts/test-apple-runtime-bridge.sh

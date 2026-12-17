@@ -1021,6 +1021,7 @@ enum KubaiSymbols {
         "arrow.down.right.and.arrow.up.left": [.yellow: "k-minimize-yellow"],
         "arrow.up.arrow.down": [.teal: "k-arrow-up-down-teal"],
         "camera.fill": [.green: "k-camera-green"],
+        "character.bubble": [.orange: "k-languages-orange"],
         "circle.dotted": [.indigo: "k-circle-indigo"],
         "circle.lefthalf.filled": [.cyan: "k-moon-cyan"],
         "dock.rectangle": [.mint: "k-panel-bottom-mint"],
@@ -1335,6 +1336,8 @@ struct FormSettingsView: View {
     @AppStorage(PlaybackInfo.key) private var showsPlaybackInfo = false
     @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
     @StoredSetting(LiveStatusProbe.enabledKey) private var showsOnAirBadges = true
+    @StoredSetting(PageAutoPlay.key) private var autoPlays = PageAutoPlay.standard
+    @StoredSetting(PageAutoPlay.seriesKey) private var autoPlaysSeries = PageAutoPlay.seriesStandard
     @AppStorage(MacPlayerWindowSize.key) private var playerWindowSize = MacPlayerWindowSize.keep.rawValue
     @StoredSetting(PlayerControlsStyle.key) private var controlsStyle = PlayerControlsStyle.glass.rawValue
     @StoredSetting(QualityDefault.key) private var qualityDefault = QualityDefault.standard.rawValue
@@ -1342,6 +1345,7 @@ struct FormSettingsView: View {
     @StoredSetting(PlaybackSpeed.fineControlKey) private var fineSpeedControl = false
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     // Settings the desktop player already obeys but this page never showed: ad skipping runs in the
     // HLS proxy, and the controls, skip buttons and held-arrow boost read the rest.
     @StoredSetting(AdSkip.key) private var skipsAds = true
@@ -1561,6 +1565,22 @@ struct FormSettingsView: View {
                 // How the tags over the seek bar look, and which show (#3935); the player's menu turns them off.
                 FormLink(symbol: "tag.fill", tint: .blue, title: L10n.text("Video Tag Style")) { PlaybackTagStyleView() }
                     .settingsAnchor(.playbackRow("tagStyle"))
+                // A video's page plays by itself (#6671), as on iPhone and iPad; off unless turned on here.
+                Toggle(isOn: $autoPlays) {
+                    FormLabel(symbol: "play.fill", tint: .pink, title: L10n.text("Play Automatically"),
+                              subtitle: L10n.text("With Play Automatically on, a video of one episode starts as soon as its page opens."))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.watchAutoPlay")
+                .settingsAnchor(.playbackRow("autoPlay"))
+                Toggle(isOn: $autoPlaysSeries) {
+                    FormLabel(symbol: "play.rectangle.on.rectangle.fill", tint: .pink, title: L10n.text("Play Series Automatically"),
+                              subtitle: L10n.text("With Play Series Automatically on, a series also starts as soon as its page opens, at the episode you stopped at or its first episode."))
+                }
+                .settingsSwitch()
+                .disabled(!autoPlays)
+                .accessibilityIdentifier("settings.watchAutoPlaySeries")
+                .settingsAnchor(.playbackRow("autoPlaySeries"))
                 // Live TV opens on the channel watched last (#3985).
                 Toggle(isOn: $playsLastChannel) {
                     FormLabel(symbol: "dot.radiowaves.left.and.right", tint: .red, title: L10n.text("Play Last Channel"), subtitle: L10n.text("With Play Last Channel on, opening Live TV plays the channel you watched last, from the same playlist."))
@@ -1678,8 +1698,20 @@ struct FormSettingsView: View {
                     .settingsAnchor(.subtitleStyle)
                 FormLink(symbol: "text.magnifyingglass", tint: .orange, title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
                     .settingsAnchor(.subtitleSources)
+                // Which languages online subtitle search shows, in what order (#6262).
+                FormLink(symbol: "character.bubble", tint: .orange, title: L10n.text("Subtitle Languages")) { SubtitleLanguagesView() }
+                    .settingsAnchor(.subtitleLanguages)
                 SubtitleTranslationEnginePicker()
                     .settingsAnchor(.translationEngine)
+                // Dolby Vision 7 with a full enhancement layer: both layers composed in AetherEngine (Docs/dolby-vision-fel.md).
+                if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
+                    Toggle(isOn: $composesDolbyVisionFEL) {
+                        FormLabel(symbol: "rectangle.stack.fill", tint: .indigo, title: L10n.text("Full Dolby Vision (FEL)"),
+                                  subtitle: DolbyVisionFEL.note)
+                    }
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.dolbyVisionFEL")
+                }
                 FormLink(symbol: "circle.dotted", tint: .indigo, title: L10n.text("Loading Animation")) { LoadingAnimationSettingsView() }
                 FormLink(symbol: "play.fill", tint: Brand.indigo, title: L10n.text("Play a URL")) { PlayURLView() }
                     .settingsAnchor(.playURL)
@@ -2119,6 +2151,7 @@ private enum SettingsSearchTarget: Hashable, Sendable {
     case skipIntroOutro
     case subtitleStyle
     case subtitleSources
+    case subtitleLanguages
     case translationEngine
     case sharperPicture
     case smoothMotion
@@ -2217,7 +2250,7 @@ enum SettingsRowAnchor {
             .account, .feedback, .telegram, .sources, .profiles, .backup,
             .iCloudSync, .trakt, .watchNow, .followAlerts, .appIcon, .colorTheme, .appearance, .iconStyle, .mediaBadges, .ratingSources, .playback, .playURL, .editTabBar, .launchPage, .backStaysInApp,
             .tabBarLabels, .collapseTabBar, .language, .contentScript, .showDanmaku, .danmakuSettings, .bilibiliCast, .playOn,
-            .showVideoInfo, .startSpeed, .videoQuality, .playerWindowSize, .skipIntroOutro, .subtitleStyle, .subtitleSources, .translationEngine, .sharperPicture,
+            .showVideoInfo, .startSpeed, .videoQuality, .playerWindowSize, .skipIntroOutro, .subtitleStyle, .subtitleSources, .subtitleLanguages, .translationEngine, .sharperPicture,
             .smoothMotion, .sdrToHDR, .localCache, .jarRuntime, .diagnostics, .privacy, .errorReports, .tmdbLookup, .metadataProxy,
             .softwareUpdate, .autoInstallUpdates, .releaseNotes, .licenses,
         ]
@@ -2545,7 +2578,13 @@ private extension FormSettingsView {
             keywords: ["skip", "intro", "outro", "跳过", "片头", "片尾"])
         add(.playbackRow("lookUpTimes"), title: L10n.text("Look Up Intro and Outro Times Online"), section: secPlayback,
             keywords: ["intro", "outro", "online", "lookup", "片头", "片尾", "在线"])
+        if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
+            add(.playbackRow("dolbyVisionFEL"), title: L10n.text("Full Dolby Vision (FEL)"), section: secPlayback,
+                keywords: ["dolby vision", "dv", "fel", "profile 7", "hdr", "aetherengine", "杜比视界", "杜比", "双层"])
+        }
         if UIDevice.current.userInterfaceIdiom == .phone {
+            add(.playbackRow("fullScreenOrientation"), title: L10n.text("Full Screen Orientation"), section: secPlayback,
+                keywords: ["full screen", "orientation", "portrait", "landscape", "rotate", "vertical", "全屏", "方向", "竖屏", "横屏", "旋转"])
             add(.playbackRow("downloadsPortrait"), title: L10n.text("Portrait Playback for Offline Downloads"), section: secPlayback,
                 keywords: ["download", "offline", "portrait", "vertical", "离线", "缓存", "竖屏"])
         }
@@ -2598,6 +2637,8 @@ private extension FormSettingsView {
             keywords: ["subtitle", "style", "font", "字幕", "样式"])
         add(.playbackRow("subtitleSources"), title: L10n.text("Subtitle Sources"), section: secPlayback,
             keywords: ["subtitle", "source", "search", "字幕", "来源"])
+        add(.playbackRow("subtitleLanguages"), title: L10n.text("Subtitle Languages"), section: secPlayback,
+            keywords: ["subtitle", "language", "order", "字幕", "语言", "繁体", "简体"])
         if SubtitleTranslationEngine.onDeviceAvailable {
             add(.playbackRow("translationEngine"), title: L10n.text("Translation Engine"), section: secPlayback, subtitle: SubtitleTranslationEngine.note,
                 keywords: ["translate", "translation", "on-device", "offline", "subtitle", "翻译", "本地", "离线", "字幕", "边看边译", "边看边翻译"])
@@ -2670,6 +2711,11 @@ private extension FormSettingsView {
             keywords: ["play on", "handoff", "cast", "dlna", "接力", "投屏", "设备"])
         add(.showVideoInfo, title: L10n.text("Show Video Info"), section: secPlayback, subtitle: SettingsNote.playbackInfo,
             keywords: ["info", "fps", "bitrate", "codec", "resolution", "信息", "码率", "帧率", "分辨率"])
+        add(.playbackRow("autoPlay"), title: L10n.text("Play Automatically"), section: secPlayback,
+            subtitle: L10n.text("With Play Automatically on, a video of one episode starts as soon as its page opens."),
+            keywords: ["auto", "play", "next", "自动", "播放", "下一集"])
+        add(.playbackRow("autoPlaySeries"), title: L10n.text("Play Series Automatically"), section: secPlayback,
+            keywords: ["auto", "play", "series", "episode", "自动", "播放", "剧集", "选集"])
         add(.playbackRow("liveOnAirBadges"), title: L10n.text("On-Air Badges"), section: secPlayback,
             subtitle: L10n.text("With On-Air Badges on, favorited live rooms show whether they are broadcasting."), keywords: ["live", "on air", "off air", "badge", "favorites", "broadcasting", "直播", "开播", "未开播", "收藏"])
         add(.startSpeed, title: L10n.text("Start Speed"), section: secPlayback,
@@ -2697,6 +2743,8 @@ private extension FormSettingsView {
             keywords: ["subtitle", "font", "size", "color", "ass", "srt", "字幕", "样式", "字体"])
         add(.subtitleSources, title: L10n.text("Subtitle Sources"), section: secPlayback,
             keywords: ["subtitle", "search", "shooter", "opensubtitles", "字幕", "刮削", "搜索"])
+        add(.subtitleLanguages, title: L10n.text("Subtitle Languages"), section: secPlayback,
+            keywords: ["subtitle", "language", "order", "字幕", "语言", "繁体", "简体"])
         if SubtitleTranslationEngine.onDeviceAvailable {
             add(.translationEngine, title: L10n.text("Translation Engine"), section: secPlayback, subtitle: SubtitleTranslationEngine.note,
                 keywords: ["translate", "translation", "on-device", "offline", "subtitle", "翻译", "本地", "离线", "字幕", "边看边译", "边看边翻译"])
@@ -2864,14 +2912,16 @@ struct PlaybackSettingsView: View {
     @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
     @StoredSetting(LiveStatusProbe.enabledKey) private var showsOnAirBadges = true
     @StoredSetting(AdSkip.key) private var skipsAds = true
-    @StoredSetting(WatchPage.autoPlayKey) private var autoPlays = true
-    @StoredSetting(WatchPage.autoPlaySeriesKey) private var autoPlaysSeries = false
+    @StoredSetting(PageAutoPlay.key) private var autoPlays = PageAutoPlay.standard
+    @StoredSetting(PageAutoPlay.seriesKey) private var autoPlaysSeries = PageAutoPlay.seriesStandard
     @StoredSetting(WatchPage.fullScreenKey) private var startsFullScreen = false
     @StoredSetting(DownloadPortraitPlayback.key) private var portraitOfflinePlayback = false
+    @StoredSetting(FullScreenOrientation.key) private var fullScreenOrientation = FullScreenOrientation.standard.rawValue
     @StoredSetting(QualityDefault.key) private var qualityDefault = QualityDefault.standard.rawValue
     /// The profile's switch for intros and outros, kept with its times rather than in the app's own defaults.
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     /// The speed every video starts at (Settings › Playback), saved on change.
     @State private var playbackSpeed = PlaybackSpeed.standard
     @StoredSetting(PlaybackSpeed.fineControlKey) private var fineSpeedControl = false
@@ -2897,9 +2947,30 @@ struct PlaybackSettingsView: View {
                 .accessibilityIdentifier("settings.onlineSkipTimes")
                 .settingsAnchor(.playbackRow("lookUpTimes"))
             }
+            // Dolby Vision 7 with a full enhancement layer: both layers composed in AetherEngine (Docs/dolby-vision-fel.md).
+            if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
+                SettingsGroup(footer: DolbyVisionFEL.note) {
+                    Toggle(isOn: $composesDolbyVisionFEL) {
+                        FormLabel(symbol: "rectangle.stack.fill", tint: .indigo, title: L10n.text("Full Dolby Vision (FEL)"))
+                    }
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.dolbyVisionFEL")
+                    .settingsAnchor(.playbackRow("dolbyVisionFEL"))
+                }
+            }
             // iPhone only: the player turns the screen only there (`PlayerOrientation.available`).
             if UIDevice.current.userInterfaceIdiom == .phone {
-                SettingsGroup(footer: L10n.text("Downloaded videos open in portrait in the standalone player. Online videos and Live TV keep their current orientation.")) {
+                // Which way Full Screen turns (#6813), beside the downloads' own switch, which still opens every
+                // download upright whatever is chosen here.
+                SettingsGroup(footer: FullScreenOrientation.note + " " + L10n.text("With Portrait Playback for Offline Downloads on, downloaded videos always open upright.")) {
+                    Picker(selection: Binding(get: { FullScreenOrientation(rawValue: fullScreenOrientation) ?? .standard },
+                                              set: { fullScreenOrientation = $0.rawValue })) {
+                        ForEach(FullScreenOrientation.allCases, id: \.self) { Text($0.title).tag($0) }
+                    } label: {
+                        FormLabel(symbol: "rectangle.landscape.rotate", tint: .orange, title: L10n.text("Full Screen Orientation"))
+                    }
+                    .accessibilityIdentifier("settings.fullScreenOrientation")
+                    .settingsAnchor(.playbackRow("fullScreenOrientation"))
                     Toggle(isOn: $portraitOfflinePlayback) {
                         FormLabel(symbol: "rectangle.portrait", tint: .purple,
                                   title: L10n.text("Portrait Playback for Offline Downloads"))
@@ -3166,6 +3237,8 @@ struct PlaybackSettingsView: View {
                     .settingsAnchor(.playbackRow("subtitleStyle"))
                 FormLink(symbol: "text.magnifyingglass", tint: .orange, title: L10n.text("Subtitle Sources")) { SubtitleSourcesView() }
                     .settingsAnchor(.playbackRow("subtitleSources"))
+                FormLink(symbol: "character.bubble", tint: .orange, title: L10n.text("Subtitle Languages")) { SubtitleLanguagesView() }
+                    .settingsAnchor(.playbackRow("subtitleLanguages"))
                 Toggle(isOn: $showsPlaybackInfo) {
                     FormLabel(symbol: "info.circle.fill", tint: .blue, title: L10n.text("Show Video Info"))
                 }
@@ -4453,10 +4526,23 @@ private struct TVPlaybackGeneralSettingsView: View {
     @StoredSetting(QualityDefault.key) private var qualityDefault = QualityDefault.standard.rawValue
     @StoredSetting(AdSkip.key) private var skipsAds = true
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(PageAutoPlay.key) private var autoPlays = PageAutoPlay.standard
+    @StoredSetting(PageAutoPlay.seriesKey) private var autoPlaysSeries = PageAutoPlay.seriesStandard
     @State private var skipsIntros = false
 
     var body: some View {
         SettingsPage(title: L10n.text("General"), symbol: "slider.horizontal.3") {
+            // A video's page plays by itself (#6671), as on iPhone and iPad; off unless turned on here. The series switch
+            // shows only with Play Automatically on: a switch that can't be changed can't take focus either.
+            TVSettingsSection(footer: L10n.text("With Play Automatically on, a video of one episode starts as soon as its page opens.")
+                              + " " + L10n.text("With Play Series Automatically on, a series also starts as soon as its page opens, at the episode you stopped at or its first episode.")) {
+                TVSettingsToggle(title: L10n.text("Play Automatically"), isOn: $autoPlays)
+                    .accessibilityIdentifier("settings.watchAutoPlay")
+                if autoPlays {
+                    TVSettingsToggle(title: L10n.text("Play Series Automatically"), isOn: $autoPlaysSeries)
+                        .accessibilityIdentifier("settings.watchAutoPlaySeries")
+                }
+            }
             TVSettingsSection(footer: QualityDefault.note) {
                 let mode = QualityDefault(rawValue: qualityDefault) ?? .standard
                 TVSettingsAction(title: L10n.text("Default Quality"), value: mode.title) {
@@ -4534,6 +4620,7 @@ private struct TVLivePlaybackSettingsView: View {
 }
 
 private struct TVPictureSettingsView: View {
+    @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     @AppStorage(DisplayModeRule.hdrOnlyKey) private var matchesHDROnly = false
     @AppStorage(VideoEnhancement.upscaleKey) private var upscalesVideo = false
     @AppStorage(VideoEnhancement.smoothKey) private var smoothsVideo = false
@@ -4543,6 +4630,13 @@ private struct TVPictureSettingsView: View {
         SettingsPage(title: L10n.text("Picture"), symbol: "tv") {
             TVSettingsSection(footer: L10n.text("With Match Dynamic Range on in the Apple TV's settings: when this is on, SDR videos leave the TV's mode alone, so there is no black screen switching from HDR and back. SDR videos are then not matched for frame rate either.")) {
                 TVSettingsToggle(title: L10n.text("Match Dynamic Range for HDR Only"), isOn: $matchesHDROnly)
+            }
+            // Dolby Vision 7 with a full enhancement layer: both layers composed in AetherEngine (Docs/dolby-vision-fel.md).
+            if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
+                TVSettingsSection(footer: DolbyVisionFEL.note) {
+                    TVSettingsToggle(title: L10n.text("Full Dolby Vision (FEL)"), isOn: $composesDolbyVisionFEL)
+                        .accessibilityIdentifier("settings.dolbyVisionFEL")
+                }
             }
             if VideoEnhancement.offered {
                 TVSettingsSection(footer: VideoEnhancement.note) {

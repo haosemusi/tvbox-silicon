@@ -31,6 +31,9 @@ struct PlaybackWait: Equatable {
     var linesInChannelList = false
     /// Opens the Episodes or Channel List sheet, where the player offers one; nil leaves the hint as words.
     var openLines: (() -> Void)? = nil
+    /// iPhone and iPad, sideways: where the player's top row ends while its controls show, from the top of the screen.
+    /// A stall's words go under it then: at the bottom they sat on the time and Speed/Episodes row (12-17).
+    var controlsTop: CGFloat? = nil
     let state: @MainActor (TimeInterval) -> PlaybackWait
     /// Fades in, but goes at once: the start's wait leaves through its dots by itself (`PlaybackWaitLayer`).
     static let transition = AnyTransition.asymmetric(insertion: .opacity, removal: .identity)
@@ -38,7 +41,7 @@ struct PlaybackWait: Equatable {
 
     func view(bleeds: Bool) -> some View {
         PlaybackWaitView(artwork: artwork, starting: starting, showsWords: showsWords, appearAfter: appearAfter,
-                         since: since, openLines: openLines, bleeds: bleeds, state: state).id(starting)
+                         since: since, openLines: openLines, bleeds: bleeds, controlsTop: starting ? nil : controlsTop, state: state).id(starting)
     }
 }
 
@@ -51,6 +54,8 @@ struct PlaybackWaitView: View {
     var showsWords = true
     var appearAfter: TimeInterval = 0
     var openLines: (() -> Void)? = nil
+    /// `PlaybackWaitContent.controlsTop`.
+    var controlsTop: CGFloat? = nil
     let state: @MainActor (TimeInterval) -> PlaybackWait
     private let bleeds: Bool
     @State private var started: Date
@@ -64,7 +69,8 @@ struct PlaybackWaitView: View {
     /// was: the wait's own start, and the cover already decoded, in its first frame. Starting over, the cover went and
     /// faded back and the words hid again, as if the video had loaded and then gone back to waiting.
     init(artwork: PlaybackArtwork, starting: Bool, showsWords: Bool = true, appearAfter: TimeInterval = 0, since: Date? = nil,
-         openLines: (() -> Void)? = nil, bleeds: Bool = true, state: @escaping @MainActor (TimeInterval) -> PlaybackWait) {
+         openLines: (() -> Void)? = nil, bleeds: Bool = true, controlsTop: CGFloat? = nil, state: @escaping @MainActor (TimeInterval) -> PlaybackWait) {
+        self.controlsTop = controlsTop
         self.artwork = artwork
         self.starting = starting
         self.showsWords = showsWords
@@ -80,7 +86,7 @@ struct PlaybackWaitView: View {
     var body: some View {
         GeometryReader { proxy in
             let picture = Self.picture(in: proxy.size)
-            let layout = Self.layout(size: proxy.size, picture: picture)
+            let layout = Self.layout(size: proxy.size, picture: picture, controlsTop: controlsTop)
             ZStack {
                 if starting {
                     Group {
@@ -165,7 +171,7 @@ struct PlaybackWaitView: View {
         var wordsBottom: CGFloat = 0
     }
 
-    @MainActor private static func layout(size: CGSize, picture: CGRect) -> WaitLayout {
+    @MainActor private static func layout(size: CGSize, picture: CGRect, controlsTop: CGFloat? = nil) -> WaitLayout {
         #if os(iOS)
         // The player draws its own play/pause button dead centre of the picture; centre the words on that axis.
         let axis = size.width / 2, centre = picture.midY
@@ -174,6 +180,9 @@ struct PlaybackWaitView: View {
             let half = max(40, min(size.height * 0.19, centre - 176, size.height - 230 - centre))
             let card = CGRect(x: axis - (picture.width - 48) / 2, y: centre - half, width: picture.width - 48, height: half * 2)
             return WaitLayout(card: card, axis: axis, wordsTop: card.maxY + 24)
+        }
+        if let controlsTop {
+            return WaitLayout(card: picture, axis: axis, wordsTop: controlsTop + 12)
         }
         // Sideways: between the title bar and one line of words, with its small print, just above the scrubber (its top
         // is about 62 pt up).
@@ -212,6 +221,7 @@ struct PlaybackWaitView: View {
             }
             .frame(width: size.width, height: size.height)
             .offset(x: layout.axis - size.width / 2)
+            .animation(.easeOut(duration: 0.25), value: layout.wordsTop)
         }
     }
 

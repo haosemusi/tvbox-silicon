@@ -343,6 +343,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
             }
         }
         let first = try await firstSegment()
+        await waitForOpening()
         try Task.checkCancellation()
         let output = first.output
         describe(output, duration: first.duration)
@@ -376,6 +377,19 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
             if let failure { throw failure }
             if ContinuousClock.now >= deadline { throw TVError.unsupported(L10n.text("The live stream sent no picture.")) }
             await wait { segments.isEmpty && (!finished || processing != nil) && !self.closed }
+        }
+    }
+
+    private var openingShort: Bool {
+        let minimumSegments = usesLargerStartupBuffer ? 3 : 2
+        let minimumDuration: Double = usesLargerStartupBuffer ? 10 : 4
+        return segments.count < minimumSegments && segments.reduce(0, { $0 + $1.duration }) < minimumDuration && (!finished || processing != nil) && !closed
+    }
+
+    private func waitForOpening() async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(usesLargerStartupBuffer ? 8 : 4))
+        while lock.withLock({ openingShort }), ContinuousClock.now < deadline, !Task.isCancelled {
+            await wait(while: { openingShort })
         }
     }
 
@@ -680,13 +694,8 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     /// long segment is enough. Continuous IPTV transport streams keep their larger startup buffer.
     func playlist(_ track: Int) async -> String? {
         lock.withLock { asked = Date() }
-        let minimumSegments = usesLargerStartupBuffer ? 3 : 2
-        let minimumDuration: Double = usesLargerStartupBuffer ? 10 : 4
         let deadline = ContinuousClock.now.advanced(by: .seconds(usesLargerStartupBuffer ? 12 : 4))
-        func needsBuffer() -> Bool {
-            segments.count < minimumSegments && segments.reduce(0, { $0 + $1.duration }) < minimumDuration && (!finished || processing != nil) && !closed
-        }
-        while lock.withLock({ needsBuffer() }), ContinuousClock.now < deadline { await wait(while: needsBuffer) }
+        while lock.withLock({ openingShort }), ContinuousClock.now < deadline, !Task.isCancelled { await wait(while: { openingShort }) }
         return lock.withLock { () -> String? in
             guard tracks.contains(track), !segments.isEmpty else { return nil }
             let shown = Array(segments.suffix(Self.listed))

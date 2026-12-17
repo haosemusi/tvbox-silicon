@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 JDK="${JAVA_HOME:-$(/usr/libexec/java_home -v 19)}"
 OUT="$PWD/build/apple-runtime-bridge-tests"
 mkdir -p "$OUT/classes" "$OUT/JavaHost" "$OUT/home/Library/Caches"
+ln -sfn "$JDK" "$OUT/lib"
+test -r "$OUT/lib/conf/security/java.security"
 "$JDK/bin/javac" --release 17 -d "$OUT/classes" Tests/Java/AppleRuntimeBridge/tvbox/runtime/AppleBootstrap.java
 "$JDK/bin/jar" --create --file "$OUT/JavaHost/apple-bindings.jar" -C "$OUT/classes" .
 xcrun clang -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter \

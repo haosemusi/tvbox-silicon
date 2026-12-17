@@ -37,6 +37,10 @@ struct SourcesLibraryView: View {
     @State private var platformAccounts: [LibraryAccount] = []
     @State private var signingIn: CloudProvider?
     @State private var signingOut: CloudProvider?
+    /// A drive's TV sign-in being shown, or signed out of (Original Quality, under the drives).
+    @State private var tvSignIn: CloudDriveQRLogin.Drive?
+    @State private var tvSigningOut: QuarkTV.Service?
+    @State private var tvRevision = 0
     /// AList, WebDAV and media servers, browsed from their tiles beside the drives.
     @State private var servers: [AListServer] = []
     /// The server being added (a blank one) or edited.
@@ -65,6 +69,7 @@ struct SourcesLibraryView: View {
     @State private var removing: SubscriptionEntry?
     /// A group of the viewer's own being renamed from its card (#3670).
     @State private var namingFolder: SourceFolderNaming?
+    @State private var addingToFolder: SourceFolder?
     /// A page opened from a menu outside a stack that takes `openRoute`.
     @State private var pushed: Route?
 
@@ -80,11 +85,15 @@ struct SourcesLibraryView: View {
         let ownsBuiltIns = store.subscriptions.contains { entry in SubscriptionFiling.bringsBuiltIns(entry, document: store.documents[entry.address]) }
         let collections = groups.filter { group in
             switch group.kind {
-            case .pinned, .telegram, .folder: !group.sites.isEmpty
+            case .pinned, .telegram: !group.sites.isEmpty
             case .builtIn: !group.sites.isEmpty && !ownsBuiltIns
+            // The viewer's own groups follow, below, empty ones too.
             // The viewer's drives and servers are each a tile of their own in Cloud Drives, not one card here.
-            case .cloudFiles, .subscription, .hidden: false
+            case .folder, .cloudFiles, .subscription, .hidden: false
             }
+        } + store.sourceFolders.folders.map { folder in
+            // A group the viewer made stays until deleted, like a tag: one with nothing in it yet is a card with none.
+            groups.first { $0.folderID == folder.id } ?? SourceGroup(kind: .folder(folder.id), title: folder.name, sites: [])
         }
         let sites = store.subscription.map { store.orderedSites($0) } ?? []
         ScrollViewReader { proxy in
@@ -261,13 +270,7 @@ struct SourcesLibraryView: View {
             }
         }
         .cloudSignIn($signingIn, done: reload)
-        .confirmationDialog(L10n.text("Sign Out of %@", signingOut?.name ?? ""),
-                            isPresented: Binding(get: { signingOut != nil }, set: { if !$0 { signingOut = nil } }),
-                            titleVisibility: .visible, presenting: signingOut) { provider in
-            Button(L10n.text("Sign Out"), role: .destructive) { signOut(provider) }
-            Button(L10n.text("Sign In Again")) { signingIn = provider }
-            Button(L10n.text("Cancel"), role: .cancel) {}
-        }
+        .driveTVSignIn($tvSignIn) { tvRevision += 1 }
         .filesModal(item: $editingServer) { AListServerForm(server: $0, saved: reload) }
         .confirmationDialog(L10n.text("Remove %@ from Cloud Files?", removingServer?.name ?? ""),
                             isPresented: Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }),
@@ -308,6 +311,9 @@ struct SourcesLibraryView: View {
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
         .sourceFolderNaming($namingFolder)
+        #if !os(tvOS)
+        .sheet(item: $addingToFolder) { SourceFolderPicker(folder: $0) }
+        #endif
         .navigationDestination(item: $pushed) { $0.build() }
         .onAppear(perform: reload)
         .onChange(of: store.section) { _, section in if section == .sites { reload() } }
@@ -320,8 +326,16 @@ struct SourcesLibraryView: View {
             // `-qaSourcesFind <text>` looks for sources by that name (#3668).
             if let text = defaults.string(forKey: "qaSourcesFind") { sourceQuery = text }
             #endif
-            // `-qaSourceGroup '<name>=<source key>,<source key>'` files those sources in a group of that name (#3670).
-            if let spec = defaults.string(forKey: "qaSourceGroup") { await qaSourceGroup(spec) }
+            // `-qaSourceGroup '<name>=<source key>,<source key>'` files those sources in a group of that name (#3670);
+            // several groups are separated by `;`, and `<name>=` alone makes an empty one.
+            if let specs = defaults.string(forKey: "qaSourceGroup") {
+                for spec in specs.split(separator: ";") { await qaSourceGroup(String(spec)) }
+            }
+            // `-qaNewGroup 1` opens New Group, as its row in Manage does (`-qaNewGroupName` types a name in it).
+            if defaults.bool(forKey: "qaNewGroup") {
+                try? await Task.sleep(for: .seconds(1))
+                namingFolder = .new(nil)
+            }
             // `-qaCheckSources 1` opens Check Sources, which starts a check (#3626).
             if defaults.bool(forKey: "qaCheckSources") {
                 try? await Task.sleep(for: .seconds(1))
@@ -421,7 +435,7 @@ struct SourcesLibraryView: View {
                                 .tileButton()
                                 .contextMenu {
                                     if let folder = group.folderID.flatMap(store.sourceFolders.folder(id:)) {
-                                        SourceFolderActions(folder: folder) { namingFolder = .rename($0) }
+                                        SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { namingFolder = .rename($0) }
                                     }
                                     // A channel is removed from its own subscription, whose card sits far down the
                                     // list; the Telegram card is where the channel shows, so its menu offers each
@@ -576,8 +590,21 @@ struct SourcesLibraryView: View {
                         } else {
                             Button { signingIn = provider } label: { Label(L10n.text("Sign In"), menuIcon: "person.crop.circle.badge.plus") }
                         }
+                        if signedIn, let service = QuarkTV.Service(rawValue: provider.rawValue), !QuarkTV.isSignedIn(service) {
+                            Button { tvSignIn = DriveTVSignIn.drive(service) } label: {
+                                Label(DriveTVSignIn.title(DriveTVSignIn.drive(service)), menuIcon: "tv")
+                            }
+                        }
                     }
                     .accessibilityIdentifier("sources.drive." + provider.rawValue)
+                    // On the tile, so the iPhone's and iPad's popover points at it, not at the section.
+                    .confirmationDialog(L10n.text("Sign Out of %@", provider.name),
+                                        isPresented: Binding(get: { signingOut == provider }, set: { if !$0 { signingOut = nil } }),
+                                        titleVisibility: .visible) {
+                        Button(L10n.text("Sign Out"), role: .destructive) { signOut(provider) }
+                        Button(L10n.text("Sign In Again")) { signingIn = provider }
+                        Button(L10n.text("Cancel"), role: .cancel) {}
+                    }
                 }
                 ForEach(servers) { server in
                     let drive = CloudFilesDrive.alist(server)
@@ -601,6 +628,7 @@ struct SourcesLibraryView: View {
                 .tileButton()
                 .accessibilityIdentifier("sources.addServer")
             }
+            driveTVTiles
             #if !os(tvOS)
             // The switch is offered when there is something to hide and something to keep (#4010).
             if connected > 0, connected < providers.count {
@@ -612,6 +640,50 @@ struct SourcesLibraryView: View {
                 .accessibilityIdentifier("sources.hideSignedOut")
             }
             #endif
+        }
+    }
+
+    /// Original Quality: the TV sign-ins of Quark and UC (#7288), which play originals that the web refuses free accounts.
+    /// Under the drives once one of them is signed in, as tiles like theirs.
+    @ViewBuilder private var driveTVTiles: some View {
+        let _ = tvRevision
+        let shown = DriveTVSignIn.shown(accounts)
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+                Text(L10n.text("Original Quality")).font(LibraryFont.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+                    .accessibilityAddTraits(.isHeader)
+                LibraryGrid(minimum: LibraryMetrics.tileMin) {
+                    ForEach(shown, id: \.self) { service in
+                        let on = QuarkTV.isSignedIn(service)
+                        Button { if on { tvSigningOut = service } else { tvSignIn = DriveTVSignIn.drive(service) } } label: {
+                            ConnectTile(title: DriveTVSignIn.row(service), status: L10n.text(on ? "Signed In" : "Sign In"), connected: on, tint: .orange) {
+                                GlyphTile(symbol: "k-tv-star-orange", tint: .orange, size: LibraryMetrics.tileIcon)
+                            }
+                        }
+                        .tileButton()
+                        .contextMenu {
+                            if on {
+                                Button(role: .destructive) { tvSigningOut = service } label: {
+                                    Label(L10n.text("Sign Out"), menuIcon: "rectangle.portrait.and.arrow.right")
+                                }
+                            } else {
+                                Button { tvSignIn = DriveTVSignIn.drive(service) } label: { Label(L10n.text("Sign In"), menuIcon: "person.crop.circle.badge.plus") }
+                            }
+                        }
+                        .accessibilityIdentifier("sources.driveTV." + service.rawValue)
+                        .confirmationDialog(L10n.text("Sign Out of %@", DriveTVSignIn.row(service)),
+                                            isPresented: Binding(get: { tvSigningOut == service }, set: { if !$0 { tvSigningOut = nil } }),
+                                            titleVisibility: .visible) {
+                            Button(L10n.text("Sign Out"), role: .destructive) { try? QuarkTV.signOut(service); tvRevision += 1 }
+                            Button(L10n.text("Cancel"), role: .cancel) {}
+                        }
+                    }
+                }
+                Text(L10n.text(DriveTVSignIn.footer)).font(LibraryFont.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+            }
+            .padding(.top, 6)
         }
     }
 
@@ -739,7 +811,7 @@ struct SourcesLibraryView: View {
     /// Music Sources page this row links to (the same way extensions and spider sources stay on their own pages).
     private var musicSection: some View {
         let _ = store.sourceKindsRevision
-        let count = store.lxSources.count + musicExtensions.count + MusicSpiders.shared.all.count + MusicOwnModel.shared.servers.count
+        let count = (CloudMusic.current?.channels.count ?? 0) + store.lxSources.count + musicExtensions.count + MusicSpiders.shared.all.count + MusicOwnModel.shared.servers.count
         return LibrarySection(id: "music", title: L10n.text("Music"), count: count) {
             LibraryGrid(minimum: LibraryMetrics.rowMin) {
                 ForEach(MusicSourceKind.shown) { kind in
@@ -757,6 +829,10 @@ struct SourcesLibraryView: View {
     private func musicValue(_ kind: MusicSourceKind) -> String? {
         let own = MusicOwnModel.shared
         switch kind {
+        case .order: return nil
+        case .channels:
+            let channels = CloudMusic.current?.channels ?? []
+            return channels.isEmpty ? nil : L10n.text("%lld on", channels.filter { !store.music.preferences.disabled.contains($0.id) }.count)
         case .lx: return store.lxSources.isEmpty ? nil : L10n.text("%lld on", store.lxSources.filter(\.enabled).count)
         case .extensions: return musicExtensions.isEmpty ? nil : L10n.text("%lld on", musicExtensions.filter(\.enabled).count)
         case .spiders:
@@ -855,6 +931,14 @@ struct SourcesLibraryView: View {
         let removable = store.subscriptions.count + SubscriptionExtra.all(store).count
         return LibrarySection(id: "manage", title: L10n.text("Manage")) {
             LibraryGrid(minimum: LibraryMetrics.rowMin) {
+                // A group of the viewer's own, named first, then chosen when adding a source or filled from its card.
+                Button { namingFolder = .new(nil) } label: {
+                    LibraryRow(symbol: "k-folder-blue", tint: .blue, title: L10n.text("New Group…"),
+                               value: store.sourceFolders.isEmpty ? L10n.text("Your own group for sources")
+                                   : L10n.text("%lld groups", store.sourceFolders.folders.count))
+                }
+                .tileButton()
+                .accessibilityIdentifier("sources.newGroup")
                 if store.subscription != nil {
                     Button { hidingSources = true } label: {
                         LibraryRow(symbol: "k-eye-off-teal", tint: .teal, title: L10n.text("Hide or Show Sources"),
@@ -987,9 +1071,13 @@ struct SourcesLibraryView: View {
 
     #if DEBUG
     private func qaSourceGroup(_ spec: String) async {
-        let parts = spec.split(separator: "=", maxSplits: 1).map(String.init)
+        let parts = spec.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 2 else { return }
         let keys = Set(parts[1].split(separator: ",").map(String.init))
+        if keys.isEmpty {
+            if store.sourceFolders.folders.allSatisfy({ $0.name != parts[0] }) { store.newSourceFolder(named: parts[0], with: nil) }
+            return
+        }
         func listed() -> [Site] { store.subscription?.sites.filter { keys.contains($0.sourceKey) || keys.contains($0.key) } ?? [] }
         // Waits for every subscription that brings them to load.
         for _ in 0..<60 where Set(listed().map(\.sourceKey)).count < keys.count { try? await Task.sleep(for: .milliseconds(500)) }
@@ -2345,6 +2433,10 @@ struct AddSourceSheet: View {
     @State private var failure: String?
     @State private var adding = false
     @State private var customName = ""
+    /// The viewer's own group (`SourceFolders`) every source the link brings goes into; nil leaves them in the
+    /// subscription's own group.
+    @State private var group: String?
+    @State private var namingGroup: SourceFolderNaming?
     #if os(iOS)
     @State private var detent = PresentationDetent.large
     #endif
@@ -2372,6 +2464,7 @@ struct AddSourceSheet: View {
                             .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.primary.opacity(0.08), lineWidth: 1) }
                     }
+                    groupChoice
                     if let failure {
                         Label(failure, systemImage: "exclamationmark.triangle").font(LibraryFont.footnote).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -2403,8 +2496,11 @@ struct AddSourceSheet: View {
             store.importError = nil
             if !store.subscriptionAddress.isEmpty { text = store.subscriptionAddress }
             #if DEBUG
-            // `-qaAddText "…"` fills the box, to see what it picks out.
+            // `-qaAddText "…"` fills the box, to see what it picks out; `-qaAddGroup <name>` chooses that group.
             if let sample = UserDefaults.standard.string(forKey: "qaAddText") { text = sample }
+            if let name = UserDefaults.standard.string(forKey: "qaAddGroup") {
+                group = store.sourceFolders.folders.first { $0.name == name }?.id
+            }
             #endif
             #if os(macOS)
             focused = text.isEmpty
@@ -2412,7 +2508,7 @@ struct AddSourceSheet: View {
         }
         .sourceFileImporter(isPresented: $choosesFile) { result in
             Task {
-                await store.importSubscriptionFiles(result)
+                await store.importSubscriptionFiles(result, group: chosenGroup)
                 if let error = store.importError {
                     failure = error
                 } else if case .success(let files) = result {
@@ -2422,6 +2518,50 @@ struct AddSourceSheet: View {
             }
         }
         .sheet(item: $server) { AListServerForm(server: $0, saved: {}) }
+        // A group made here is chosen at once.
+        .sourceFolderNaming($namingGroup) { group = $0 }
+    }
+
+    /// The chosen group, if it still exists (it may have been deleted on another device meanwhile).
+    private var chosenGroup: String? { group.flatMap { store.sourceFolders.folder(id: $0)?.id } }
+
+    /// Which of the viewer's own groups the sources go into: None, each group, or a new one named here. A group works
+    /// like a tag the viewer makes once and then picks for each source they add.
+    private var groupChoice: some View {
+        let folders = store.sourceFolders.folders
+        let chosen = chosenGroup.flatMap { id in folders.first { $0.id == id } }
+        return VStack(alignment: .leading, spacing: 8) {
+            AddSheetCard {
+                Menu {
+                    Button { group = nil } label: {
+                        Label(L10n.text("None"), menuIcon: chosen == nil ? "checkmark" : "folder.badge.minus")
+                    }
+                    .accessibilityIdentifier("sources.add.group.none")
+                    if !folders.isEmpty {
+                        Divider()
+                        ForEach(folders) { folder in
+                            Button { group = folder.id } label: {
+                                Label(folder.name, menuIcon: chosen?.id == folder.id ? "checkmark" : "folder")
+                            }
+                            .accessibilityIdentifier("sources.add.group." + folder.id)
+                        }
+                    }
+                    Divider()
+                    Button { namingGroup = .new(nil) } label: { Label(L10n.text("New Group…"), menuIcon: "folder.badge.plus") }
+                        .accessibilityIdentifier("sources.add.group.new")
+                } label: {
+                    AddSheetRow(symbol: "folder", tint: .blue, title: L10n.text("Group"), opensPage: false,
+                                value: chosen?.name ?? L10n.text("None"), chooses: true)
+                }
+                .menuStyle(.button).buttonStyle(AddSheetRowStyle()).menuIndicator(.hidden)
+                .disabled(adding || store.importing)
+                .accessibilityIdentifier("sources.add.group")
+            }
+            Text(L10n.text("Every source the link brings goes into this group. Make groups here or with New Group on the Sources page."))
+                .font(LibraryFont.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+        }
     }
 
     #if os(macOS)
@@ -2568,8 +2708,9 @@ struct AddSourceSheet: View {
             var failed: [String] = []
             var reason: String?
             let name = pending.count == 1 ? customName.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            let group = chosenGroup
             for link in pending {
-                await store.importSubscription(address: link, name: name.isEmpty ? nil : name)
+                await store.importSubscription(address: link, name: name.isEmpty ? nil : name, group: group)
                 if let error = store.importError { failed.append(link); reason = error }
             }
             adding = false
@@ -2634,18 +2775,27 @@ private struct AddSheetCard<Content: View>: View {
 }
 
 /// One way to add: its icon on a small tile (as Settings rows have), its title in full, and a chevron when it opens a
-/// page of its own.
+/// page of its own. A choice (the group) shows what is chosen, with the up-and-down chevrons of a menu.
 private struct AddSheetRow: View {
     let symbol: String
     let tint: Color
     let title: String
     let opensPage: Bool
+    var value: String? = nil
+    var chooses = false
     var body: some View {
         HStack(spacing: 12) {
             SettingsIcon(symbol: symbol, tint: tint)
             Text(title).font(LibraryFont.body).foregroundStyle(.primary)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
+            if let value {
+                Text(value).font(LibraryFont.body).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if chooses {
+                Image(systemName: "chevron.up.chevron.down").font(LibraryFont.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
             if opensPage {
                 Image(systemName: "chevron.right").font(LibraryFont.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     .accessibilityHidden(true)
@@ -2746,6 +2896,9 @@ struct FlowLayout: SwiftUI.Layout {
 struct TVAddSourcePage: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    /// The viewer's own group the sources go into. Chosen by pressing the row, which steps through None and each group:
+    /// a pushed Apple TV page can't show a menu sheet or an alert (#272), so a new group is made on the Sources page.
+    @State private var group: String?
     var body: some View {
         @Bindable var store = store
         let empty = store.subscriptionAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -2761,13 +2914,29 @@ struct TVAddSourcePage: View {
                 TVSettingsAction(title: store.importing ? L10n.text("Importing…") : L10n.text("Add Subscription"), busy: store.importing) {
                     Task {
                         let before = store.subscriptions.count + SubscriptionExtra.all(store).count
-                        await store.importSubscription()
+                        await store.importSubscription(group: chosen?.id)
                         if store.importError == nil, store.subscriptions.count + SubscriptionExtra.all(store).count > before { dismiss() }
                     }
                 }
                 .disabled(store.importing || empty)
             }
+            if !store.sourceFolders.isEmpty {
+                TVSettingsSection(footer: L10n.text("Every source the link brings goes into this group. Make groups with New Group on the Sources page.")) {
+                    TVSettingsAction(title: L10n.text("Group"), value: chosen?.name ?? L10n.text("None")) { nextGroup() }
+                        .disabled(store.importing)
+                        .accessibilityIdentifier("sources.add.group")
+                }
+            }
         }
+    }
+
+    private var chosen: SourceFolder? { group.flatMap { store.sourceFolders.folder(id: $0) } }
+
+    /// None, then each group in turn, then None again.
+    private func nextGroup() {
+        let ids = [nil] + store.sourceFolders.folders.map { Optional($0.id) }
+        let index = ids.firstIndex(of: chosen?.id) ?? 0
+        group = ids[(index + 1) % ids.count]
     }
 }
 #endif

@@ -37,7 +37,8 @@ public typealias AetherHostView = NSView
     /// AetherEngine's version: "7.83.1".
     var engineVersion: String { get }
     /// What happens, on the main thread: "firstFrame", "tracks", "ended", "failed" (detail: why), "log" (detail: a
-    /// line of the engine's log worth keeping).
+    /// line of the engine's log worth keeping), "info" (detail: a line on leaving the app and coming back),
+    /// "pictureInPicture" (the picture's layer for the window changed).
     var onEvent: ((String, String) -> Void)? { get set }
 
     /// Plays `source` from `start` seconds. `name` is the file's name (its extension names the container).
@@ -73,4 +74,28 @@ public typealias AetherHostView = NSView
     func setSubtitleStyle(_ style: [String: Any])
     /// Seconds the file's subtitles wait; negative shows them early.
     func setSubtitleDelay(_ seconds: Double)
+
+    // Optional: a YXAether built before the Sync panel (#6620) has none of these, and the app hides what needs them.
+
+    /// The sound can be moved against the picture on the route this file plays (not where AVPlayer reads it directly).
+    @objc optional var canDelayAudio: Bool { get }
+    /// Seconds the sound comes later (negative: earlier), up to two either way. A change re-anchors playback where it
+    /// is, so set it once a change is settled rather than on every step.
+    @objc optional func setAudioDelay(_ seconds: Double)
+    /// The file's text subtitle lines that show between two times of its own clock (before any delay), each a
+    /// dictionary: "start", "end" (Double seconds), "text" (String). Picture subtitles are left out.
+    @objc optional func subtitleLines(from start: Double, to end: Double) -> [[String: Any]]
+
+    // Optional: Picture in Picture (12-17). The window shows the engine's own picture, which the app's layer hasn't got.
+    // "pictureInPicture" events say when it changes (the load made it, or the route changed).
+
+    /// AVPlayer's layer (an `AVPlayerLayer`) on the engine's AVPlayer routes, or its `AVSampleBufferDisplayLayer` on the
+    /// software route; nil before the load has one.
+    @objc optional var pictureInPictureLayer: CALayer? { get }
+    /// On the software route, the `AVPictureInPictureSampleBufferPlaybackDelegate` that answers the window's controls on
+    /// the clock of the frames in its layer; nil on AVPlayer's routes.
+    @objc optional var pictureInPicturePlaybackDelegate: AnyObject? { get }
+    /// The window opened (from its will-start) or closed (did-stop, or a failed start): while it is up the engine keeps
+    /// the picture going with the app away.
+    @objc optional func setPictureInPictureActive(_ active: Bool)
 }

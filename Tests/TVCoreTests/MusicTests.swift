@@ -1,4 +1,6 @@
+import CoreAudioTypes
 import Foundation
+import Network
 import Testing
 @testable import TVCore
 
@@ -778,9 +780,9 @@ func kugouPlaybackLooksForTheRequestedBitrate(preference: MusicQualityPreference
                                  lookupDelay: 0.5)
     let selection = try await resolver.select(track, preference: .losslessPreferred)
     #expect(selection.candidate.provider == .gdstudio && selection.track.ids[.netease] == "5257" && selection.track.ids[.qq] == "qqmid")
-    // NetEase's first choice before QQ's fallback, as for a song found in both catalogs: the stuck fallback, which
-    // spent the budget before, is never asked. (A time limit here only measured how busy the Mac was.)
-    #expect(selection.attempts.map(\.candidate.provider) == [.vkeys, .gdstudio])
+    // NetEase's first choice before QQ's fallback, as for a song found in both catalogs (owner 12-16: a slow source has
+    // the next in the play order asked beside it). (A time limit here only measured how busy the Mac was.)
+    #expect(selection.attempts.last?.candidate.provider == .gdstudio)
 }
 
 @Test(arguments: [true, false]) func foregroundAlternatePlaysBeforeTheSlowPreferredCatalog(alreadyMatched: Bool) async throws {
@@ -797,7 +799,8 @@ func onlyPendingForegroundLosslessOnlyWakesTheExistingMatcherEarly(_ scenario: S
     let searches = SearchCount(), started = TestSignal(), health = MusicHealth(file: nil)
     let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
         started.fire()
-        if scenario != "fast" { try await Task.sleep(for: .seconds(3)) }
+        // Under the eight seconds a channel has, well over the head start and the grace after it.
+        if scenario != "fast" { try await Task.sleep(for: .seconds(6)) }
         return stream("/flac/16/44100/257")
     }
     let alternate = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in stream("/flac/16/44100/257") }
@@ -816,8 +819,10 @@ func onlyPendingForegroundLosslessOnlyWakesTheExistingMatcherEarly(_ scenario: S
                                  health: health, companions: MusicCompanionFinder(catalogs: [matching]), lookupDelay: 60)
     let choice = try await resolver.select(track, preference: scenario == "preferred" ? .losslessPreferred : .losslessOnly,
                                            hedgeSlowLX: scenario != "background")
-    #expect(searches.count == (scenario == "early" ? 1 : 0))
-    #expect(choice.candidate.provider == (scenario == "early" ? .gdstudio : .vkeys))
+    // Owner 12-16: the song about to play, whatever the quality wanted, has the next source asked once the first is slow.
+    let hedged = scenario == "early" || scenario == "preferred"
+    #expect(searches.count == (hedged ? 1 : 0))
+    #expect(choice.candidate.provider == (hedged ? .gdstudio : .vkeys))
 }
 
 @Test(arguments: [true, false])
@@ -829,7 +834,7 @@ func foregroundAlternateSkipsAnExhaustedMatchedChannel(healthyAlreadyMatched: Bo
     let limit = try #require(MusicHealth.budget(MusicProviderID.gdstudio.rawValue))
     for _ in 0..<limit { try await health.admit(MusicProviderID.gdstudio.rawValue) }
     let primary = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
-        try await Task.sleep(for: .seconds(3))
+        try await Task.sleep(for: .seconds(6))
         return stream("/flac/16/44100/257")
     }
     let exhausted = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in
@@ -943,7 +948,9 @@ func foregroundAlternateCannotDisplaceQQWithAnUnverifiedResult(scenario: String)
     let choice = try await resolver.select(track, preference: .losslessPreferred, hedgeSlowLX: true)
     #expect(choice.candidate.provider == .vkeys && choice.probe.format.isLossless)
     #expect(calls.count == (scenario == "different" || scenario == "cooling" ? 0 : 1))
-    #expect(choice.untried.contains { $0.provider == .gdstudio } == (scenario != "different"))
+    // Asked beside the slow first channel (its answer kept in the attempts), or left for recovery.
+    let kept = choice.untried.contains { $0.provider == .gdstudio } || choice.attempts.contains { $0.candidate.provider == .gdstudio }
+    #expect(kept == (scenario != "different"))
 }
 
 /// A channel that answers before the lookup's delay is up never waits for it, and no catalog is searched: a search
@@ -1210,10 +1217,10 @@ private final class Counter: @unchecked Sendable {
     #expect(MusicRecovery.canContinue(at: 30, from: short, to: short))
 }
 
-@Test func theNextSongIsPreparedNearTheEndAndUsedOnlyWhileFresh() {
-    #expect(!MusicPreparedSelection.isDue(position: 100, duration: 240))
+@Test func theNextSongIsPreparedEarlyAndUsedOnlyWhileFresh() {
+    #expect(MusicPreparedSelection.isDue(position: 100, duration: 240))
     #expect(MusicPreparedSelection.isDue(position: 216, duration: 240))
-    #expect(!MusicPreparedSelection.isDue(position: 230, duration: nil))
+    #expect(MusicPreparedSelection.isDue(position: 230, duration: nil))
     #expect(!MusicPreparedSelection.isDue(position: .nan, duration: 240))
 
     let track = MusicTrack(platform: .qq, songID: "n", title: "晴天", artists: ["周杰伦"], duration: 269)
@@ -1488,4 +1495,166 @@ private struct FakeCatalog: MusicCatalogSource {
     #expect(summary?.contains(MusicProviderError.invalidResponse("x").localizedDescription) == true)
     #expect(summary?.contains(MusicProviderError.authRequired.localizedDescription) == true)
     #expect(MusicAttempt.failureSummary([]) == nil)
+}
+
+// MARK: - HLS (#6981)
+
+/// Serves fixed text bodies by path over HTTP on 127.0.0.1, one request per connection.
+private final class PlaylistOrigin: @unchecked Sendable {
+    private let listener: NWListener
+    private let routes: [String: String]
+    var url: URL { URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/")! }
+
+    private init(_ listener: NWListener, routes: [String: String]) { self.listener = listener; self.routes = routes }
+    deinit { listener.cancel() }
+
+    static func start(_ routes: [String: String]) async throws -> PlaylistOrigin {
+        let listener = try NWListener(using: .tcp, on: .any)
+        let origin = PlaylistOrigin(listener, routes: routes)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { request, _, _, _ in
+                let line = String(decoding: request ?? Data(), as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+                let path = line.split(separator: " ").dropFirst().first.map { String($0.split(separator: "?")[0]) } ?? ""
+                let body = Data((routes[path] ?? "").utf8)
+                let status = routes[path] == nil ? "404 Not Found" : "200 OK"
+                let head = "HTTP/1.1 \(status)\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                connection.send(content: Data(head.utf8) + body, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            final class Flag: @unchecked Sendable { var done = false }
+            let flag = Flag()
+            listener.stateUpdateHandler = { state in
+                guard !flag.done else { return }
+                if case .ready = state { flag.done = true; continuation.resume() }
+                if case .failed(let error) = state { flag.done = true; continuation.resume(throwing: error) }
+            }
+            listener.start(queue: DispatchQueue(label: "music.hls.fixture"))
+        }
+        return origin
+    }
+}
+
+@Test func probeTakesAnHLSPlaylistByTheAudioItsVariantsName() async throws {
+    // A spider's song as HLS (#6981): the video player played it, while the music player's probe found no header it
+    // knew and no audio track (HLS lists none before it plays), and said the format was unsupported.
+    let media = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+        + (0..<5).map { "#EXTINF:6.0,\nsegment\($0).ts\n" }.joined() + "#EXT-X-ENDLIST\n"
+    let master = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=139585,CODECS=\"mp4a.40.2\"\nmedia.m3u8\n"
+    let origin = try await PlaylistOrigin.start(["/master.m3u8": master, "/media.m3u8": media])
+    let song = ResolvedMusicStream(url: origin.url.appending(path: "master.m3u8"))
+    let result = try await MusicProber(transport: URLSessionMusicTransport()).probe(song, expected: 30)
+    #expect(result.format.codec == .aac)
+    #expect(result.evidence == [.decoder])
+    #expect(abs((result.duration ?? 0) - 30) < 0.5)
+    #expect(result.completeness == .complete)
+}
+
+@Test func formatIDsNameTheirCodecs() {
+    #expect(AVFoundationMusicInspector.codec(kAudioFormatMPEG4AAC_HE) == .aac)
+    #expect(AVFoundationMusicInspector.codec(kAudioFormatFLAC) == .flac)
+    #expect(AVFoundationMusicInspector.codec(kAudioFormatAC3) == .unknown)
+}
+
+// MARK: - Play order: top-down with a head start (owner 12-16)
+
+/// A source lower in the play order answering first doesn't win while a higher one, still asking, answers within the
+/// grace: the play order decides, not speed.
+@Test func aHigherRankedLosslessAnswerBeatsAFasterLowerRankedOne() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(2))
+        return stream("/flac/16/44100/257")
+    }
+    let second = FakeProvider(id: .hyw, platforms: [.qq]) { _ in stream("/flac/24/96000/257") }
+    let routes = MusicRoutes(order: [.init(.qq, .vkeys), .init(.qq, .hyw)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [first, second], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil))
+    let choice = try await resolver.select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .vkeys)
+    // The second was asked once the first had its head start.
+    #expect(Set(choice.attempts.map(\.candidate.provider)) == [.vkeys, .hyw])
+}
+
+/// A source that hangs holds up the next one in the play order only for its head start.
+@Test func aHungFirstSourceDoesNotBlockTheNext() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let hung = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(30))
+        return stream("/flac/16/44100/257")
+    }
+    let next = FakeProvider(id: .hyw, platforms: [.qq]) { _ in stream("/flac/16/44100/257") }
+    let routes = MusicRoutes(order: [.init(.qq, .vkeys), .init(.qq, .hyw)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [hung, next], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil))
+    let start = Date()
+    let choice = try await resolver.select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .hyw)
+    // Head start and grace, not the hung source's 8 seconds (generous for a busy Mac).
+    #expect(Date().timeIntervalSince(start) < 6)
+    #expect(choice.untried.contains { $0.provider == .vkeys })
+}
+
+/// A source above with no version of the song is not asked and not counted as tried; the one that has it plays at once.
+@Test func aSourceWithoutTheSongIsNotTriedOrWaitedFor() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let neteaseOnly = FakeProvider(id: .gdstudio, platforms: [.netease]) { _ in
+        Issue.record("A source without the song was asked")
+        return stream("/flac/16/44100/257")
+    }
+    let qq = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/flac/16/44100/257") }
+    let routes = MusicRoutes(order: [.init(.netease, .gdstudio), .init(.qq, .vkeys)], primaries: 0)
+    let resolver = MusicResolver(routes: routes, providers: [neteaseOnly, qq], prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil))
+    let choice = try await resolver.select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .vkeys)
+    #expect(choice.attempts.map(\.candidate.provider) == [.vkeys])
+    #expect(!choice.untried.contains { $0.provider == .gdstudio })
+}
+
+// MARK: - Use Even If Lossy (owner 12-16)
+
+private func lossyFirstResolver(marked: Set<MusicProviderID>) -> MusicResolver {
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/mp3/257") }
+    let second = FakeProvider(id: .hyw, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .milliseconds(300))
+        return stream("/flac/16/44100/257")
+    }
+    var resolver = MusicResolver(routes: MusicRoutes(order: [.init(.qq, .vkeys), .init(.qq, .hyw)], primaries: 0), providers: [first, second],
+                                 prober: MusicProber(transport: audioTransport(), inspector: nil), health: MusicHealth(file: nil))
+    resolver.lossyFirst = marked
+    return resolver
+}
+
+@Test func aMarkedLossyFirstSourceBeatsALowerLosslessOneUnderLosslessFirst() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let choice = try await lossyFirstResolver(marked: [.vkeys]).select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .vkeys && !choice.probe.format.isLossless && choice.degraded)
+}
+
+@Test func anUnmarkedLossyFirstSourceLosesToALowerLosslessOne() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let choice = try await lossyFirstResolver(marked: []).select(track, preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .hyw && choice.probe.format.isLossless)
+}
+
+@Test func losslessOnlyIgnoresTheLossyMark() async throws {
+    let track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "qqmid")
+    let choice = try await lossyFirstResolver(marked: [.vkeys]).select(track, preference: .losslessOnly, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .hyw && choice.probe.format.isLossless)
+}
+
+@Test func theLossyMarkIsKeptAndSurvivesReordering() throws {
+    let suite = "lossy-first-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var preferences = MusicPreferences()
+    preferences.lossyFirst = [.lxSource("a"), .vkeys]
+    preferences.save(defaults, keys: SecretVault(store: MemorySecretStore(), account: "t", legacyFile: nil))
+    MusicSearchOrder.save([.vkeys, .lxSource("a")], defaults: defaults)
+    MusicSearchOrder.save(MusicSearchOrder.moved(MusicSearchOrder.saved(defaults), from: [1], to: 0), defaults: defaults)
+    let loaded = MusicPreferences.load(defaults, keys: SecretVault(store: MemorySecretStore(), account: "t", legacyFile: nil))
+    #expect(loaded.lossyFirst == [.lxSource("a"), .vkeys])
+    #expect(MusicSearchOrder.saved(defaults) == [.lxSource("a"), .vkeys])
 }

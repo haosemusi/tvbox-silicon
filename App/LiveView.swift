@@ -758,7 +758,7 @@ private struct LivePlatformLink: View {
         .tileButton()
         .contextMenu {
             Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([platform.source], hidden: true) } } label: {
-                Label(L10n.text("Hide"), systemImage: "eye.slash")
+                Label(L10n.text("Hide"), menuIcon: "eye.slash")
             }
         }
     }

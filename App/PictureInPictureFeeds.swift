@@ -35,8 +35,18 @@ import UIKit
     }
 
     var displayLayer: AVSampleBufferDisplayLayer { preconditionFailure("A feed has a layer") }
+    /// What the window shows: this feed's layer, its controls answered here. Nil while there is no picture to show yet.
+    var contentSource: AVPictureInPictureController.ContentSource? {
+        .init(sampleBufferDisplayLayer: displayLayer, playbackDelegate: self)
+    }
+    /// Whether the window's `source` shows this feed's picture already.
+    func shows(_ source: AVPictureInPictureController.ContentSource?) -> Bool { source?.sampleBufferDisplayLayer === displayLayer }
+    /// Told when the picture's layer changed: the window's source is set again while it is down.
+    var onSourceChange: (() -> Void)?
     /// The window is about to open on this feed (or the player's button is about to open it).
     func willStart() {}
+    /// The layer has a picture the window can open on.
+    var hasPicture: Bool { true }
     /// The window closed, or never opened.
     func didStop() {}
     /// Reads play, pause and the length again.
@@ -134,6 +144,47 @@ import UIKit
     }
 }
 
+/// Picture in Picture for AetherEngine: the window shows the engine's own picture, AVPlayer's layer on its AVPlayer
+/// routes (the file's subtitles as AVPlayer draws them) or its sample-buffer layer on the software route (subtitles
+/// drawn into the frames while the window is up). mpv's layer, which the window used before, has nothing in it while
+/// AetherEngine plays: every start failed at once (PGPegasusErrorDomain -1003, 12-17). While the window is up the engine
+/// is told, so it keeps the picture going with the app away.
+@MainActor final class AetherPictureInPictureFeed: PictureInPictureFeed {
+    let playback: MPVPlayback
+
+    init(session: PlaybackSession, playback: MPVPlayback) {
+        self.playback = playback
+        super.init(session: session)
+        playback.onStateChange = { [weak self] in self?.playbackChanged() }
+        playback.onPictureInPictureChange = { [weak self] in self?.onSourceChange?() }
+        playbackChanged()
+    }
+
+    override var displayLayer: AVSampleBufferDisplayLayer { playback.layer }
+
+    override var contentSource: AVPictureInPictureController.ContentSource? {
+        switch playback.pictureInPictureLayer {
+        case let layer as AVPlayerLayer:
+            return .init(playerLayer: layer)
+        case let layer as AVSampleBufferDisplayLayer:
+            let answers = playback.pictureInPictureDelegate as? AVPictureInPictureSampleBufferPlaybackDelegate
+            return .init(sampleBufferDisplayLayer: layer, playbackDelegate: answers ?? self)
+        default:
+            return nil
+        }
+    }
+
+    override func shows(_ source: AVPictureInPictureController.ContentSource?) -> Bool {
+        guard let source, let layer = playback.pictureInPictureLayer else { return false }
+        return source.playerLayer === layer || source.sampleBufferDisplayLayer === layer
+    }
+
+    override var hasPicture: Bool { playback.started && playback.pictureInPictureLayer != nil }
+    override func willStart() { playback.setPictureInPictureActive(true) }
+    override func didStop() { playback.setPictureInPictureActive(false) }
+    override func playbackChanged() { report(paused: playback.paused, duration: playback.duration) }
+}
+
 /// Subtitles the app draws and danmaku in Picture in Picture (#6068, #6506, #2733). The window shows one layer's picture,
 /// and the player's layer has neither in it. With such subtitles or comments on, the window's source is this layer
 /// instead: while the window is up, and only then, AVPlayer's frames are scaled down (at most 1280x720, on the GPU) and
@@ -175,6 +226,8 @@ import UIKit
     }
 
     override var displayLayer: AVSampleBufferDisplayLayer { layer }
+    /// Empty and clear until `willStart`; the painter's first frame follows within a tick (33 ms).
+    override var hasPicture: Bool { painter.drewFrame }
 
     override func playbackChanged() {
         guard let player = session?.player else { return }
@@ -324,6 +377,8 @@ private final class OverlayPainter: @unchecked Sendable {
     private var changed = false
     private var rate = 1.0
     private var flushes = false
+    /// A frame went to the layer since `start`.
+    private var drew = false
     // On `queue` only.
     private var timer: DispatchSourceTimer?
     private var last: CVPixelBuffer?
@@ -359,6 +414,7 @@ private final class OverlayPainter: @unchecked Sendable {
     }
 
     func start() {
+        lock.withLock { drew = false }
         queue.async { [self] in
             guard timer == nil else { return }
             let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -369,7 +425,11 @@ private final class OverlayPainter: @unchecked Sendable {
         }
     }
 
+    /// The layer has had a frame since `start`: a window can open on it.
+    var drewFrame: Bool { lock.withLock { drew } }
+
     func stop() {
+        lock.withLock { drew = false }
         queue.async { [self] in
             timer?.cancel(); timer = nil
             last = nil; pool = nil; poolSize = .zero; format = nil; text = nil
@@ -511,6 +571,7 @@ private final class OverlayPainter: @unchecked Sendable {
         }
         if renderer.status == .failed { renderer.flush() }
         renderer.enqueue(sample)
+        lock.withLock { drew = true }
     }
 }
 #endif

@@ -59,7 +59,16 @@ private func temporaryLibrary() throws -> (LXSourceLibrary, URL, UserDefaults) {
 @Test func lxKeysMapToCatalogsAndInfoMatchesLXFormat() throws {
     #expect(LXSourceKey.platform("tx") == .qq && LXSourceKey.platform("wy") == .netease)
     #expect(LXSourceKey.platform("kw") == .kuwo && LXSourceKey.platform("mg") == .migu && LXSourceKey.platform("kg") == nil)
-    for platform in MusicPlatform.allCases where ![.ext, .spider].contains(platform) && !platform.isOwn { #expect(LXSourceKey.platform(LXSourceKey.key(platform)) == platform) }
+    for platform in MusicPlatform.allCases {
+        let key = LXSourceKey.key(platform)
+        switch platform {
+        case .qq, .netease, .kuwo, .migu:
+            #expect(LXSourceKey.platform(key) == platform)
+        case .ext, .spider, .server, .local, .kugou, .qishui, .bodian:
+            #expect(key.isEmpty)
+            #expect(LXSourceKey.platform(key) == nil)
+        }
+    }
     #expect(LXSourceKey.quality(from: ["128k", "320k", "flac", "flac24bit"], for: .lossless) == "flac")
     #expect(LXSourceKey.quality(from: ["128k", "320k", "flac", "flac24bit"], for: .high) == "320k")
     #expect(LXSourceKey.quality(from: ["128k", "320k", "flac", "flac24bit"], for: .standard) == "128k")
@@ -206,7 +215,8 @@ func lxForegroundFallbackSharesTheSecondLookupWithOtherCatalogs(_ scenario: Stri
     #expect(choice.candidate.platform == (scenario == "matched" ? .qq : .netease))
     #expect(choice.stream.upstream == (scenario == "missing" || scenario == "matched" ? "lx:second" : "lx:first"))
     #expect(choice.probe.completeness == .complete)
-    #expect(await health.remaining("lx") == (scenario == "fast" ? 59 : 58))
+    // A matched catalog found while the first source is slow is asked too (owner 12-16: the next in the play order).
+    #expect(await health.remaining("lx") == (scenario == "fast" ? 59 : scenario == "matchedPreview" ? 57 : 58))
 }
 
 @Test(arguments: MusicQualityPreference.allCases, ["matchedTier", "wrongTier", "unknown", "background"])
@@ -232,8 +242,7 @@ func lxOnlyACompleteRequestedTierCanPreemptTheFirstSource(_ preference: MusicQua
     }
     let resolver = MusicResolver(routes: .test, providers: [provider], prober: prober, health: health)
     let track = MusicTrack(platform: .qq, songID: "q", title: "Song", artists: ["Artist"], duration: 120)
-    let choice = try await resolver.select(track, preference: preference, hedgeSlowLX: scenario != "background",
-                                            hedgeSlowCatalogs: preference == .losslessOnly)
+    let choice = try await resolver.select(track, preference: preference, hedgeSlowLX: scenario != "background")
     #expect(choice.stream.upstream == (scenario == "matchedTier" ? "lx:second" : "lx:first"))
     #expect(choice.probe.completeness == .complete && !choice.degraded)
     #expect(await health.remaining("lx") == (scenario == "background" ? 59 : 58))

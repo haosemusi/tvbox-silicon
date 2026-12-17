@@ -46,6 +46,7 @@ struct TMDBDirectClient: Sendable {
     let key: String
     let base: URL
     let session: URLSession
+    var reload = false
 
     init(key: String, base: URL = TMDBDirectClient.defaultBase, session: URLSession = .shared) {
         self.key = key
@@ -68,6 +69,7 @@ struct TMDBDirectClient: Sendable {
         parts.queryItems = items
         guard let url = parts.url else { throw TMDBMatch.Failure(code: "url", message: "Invalid TMDB address") }
         var request = URLRequest(url: url, timeoutInterval: 30)
+        if reload { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if usesBearer { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         for attempt in 0...2 {
@@ -97,16 +99,21 @@ enum TMDBDirectRuntime {
     @TaskLocal static var keyOverride: KeyOverride?
     #endif
 
-    static func client(session: URLSession = .shared) -> TMDBDirectClient? {
+    static func client(session: URLSession = .shared, reload: Bool = false) -> TMDBDirectClient? {
+        func direct(_ key: String) -> TMDBDirectClient {
+            var client = TMDBDirectClient(key: key, session: session)
+            client.reload = reload
+            return client
+        }
         if TMDBMatch.base != TMDBMatch.endpoint { return nil }
         #if DEBUG
         if let override = keyOverride {
             guard let key = override.key, !key.isEmpty else { return nil }
-            return TMDBDirectClient(key: key, session: session)
+            return direct(key)
         }
         #endif
         guard SecretStores.isApp, let key = TMDBKeyStore.apiKey else { return nil }
-        return TMDBDirectClient(key: key, session: session)
+        return direct(key)
     }
 
     static func isCancellation(_ error: Error) -> Bool {

@@ -41,6 +41,10 @@ enum DiscoverLayout {
     static var captionHeight: CGFloat { Layout.isPad ? 50 : 46 }
     static func heroHeight(_ width: CGFloat) -> CGFloat { width < 600 ? width * 1.5 : min(720, width * 0.65) }
     #endif
+    /// Where a rail's arrows sit: the middle of its covers, a poster's, a wide card's or a face's.
+    static var posterMiddle: CGFloat { posterWidth * 0.75 }
+    static var landscapeMiddle: CGFloat { (landscapeWidth * 9 / 32).rounded() }
+    static var personMiddle: CGFloat { personWidth / 2 }
 }
 
 #if os(tvOS)

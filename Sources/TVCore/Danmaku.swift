@@ -133,7 +133,7 @@ enum BilibiliDanmaku {
     enum Segment: Sendable { case comments([Danmaku]), refused }
 
     /// The comments of the videos opened last, so that opening one again asks for nothing. Only complete answers.
-    nonisolated(unsafe) private static var kept: [(cid: String, comments: [Danmaku])] = []
+    nonisolated(unsafe) private static var kept: [(cid: String, segments: Int, comments: [Danmaku])] = []
     private static let lock = NSLock()
 
     static func load(cid: String, duration: Double?, session: URLSession) async -> [Danmaku] {
@@ -144,9 +144,9 @@ enum BilibiliDanmaku {
     }
 
     static func load(cid: String, duration: Double?, fetch: @escaping @Sendable (Int) async -> Segment) async -> [Danmaku] {
-        if let known = lock.withLock({ kept.first { $0.cid == cid }?.comments }) { return known }
         // Unknown length: try the first hour; segments past the end come back empty.
         let count = max(1, min(60, Int(((duration ?? 3600) / segment).rounded(.up))))
+        if let known = lock.withLock({ kept.first { $0.cid == cid && $0.segments == count }?.comments }) { return known }
         var all: [Danmaku] = [], refused = false, next = 1
         // A few at a time, in order, and no further once the service refuses: asking on only keeps it refusing.
         while next <= count, !refused, !Task.isCancelled {
@@ -168,7 +168,7 @@ enum BilibiliDanmaku {
         if !refused, !all.isEmpty, !Task.isCancelled {
             lock.withLock {
                 kept.removeAll { $0.cid == cid }
-                kept.append((cid, all))
+                kept.append((cid, count, all))
                 if kept.count > 6 { kept.removeFirst() }
             }
         }

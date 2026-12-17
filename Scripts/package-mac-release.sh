@@ -71,6 +71,7 @@ Scripts/check-weak-imports.sh "$APP_BUILT/Contents/MacOS/$(/usr/libexec/PlistBud
 # A release opens private scripts (Docs/PRIVATE_SCRIPTS.md): the build-injected key vault was generated
 # (Scripts/generate-script-vault.sh, run before xcodebuild).
 Scripts/generate-script-vault.sh --check >/dev/null || { echo "error: no private-script key vault embedded; run Scripts/generate-script-vault.sh before building (needs yingxia-accounts + ~/.config/yingxia/script-keys); see Docs/PRIVATE_SCRIPTS.md" >&2; exit 1; }
+Scripts/check-aether-frameworks.sh "$APP_BUILT"
 WIDGETS_BUILT="$APP_BUILT/Contents/PlugIns/YingxiaWidgets.appex"
 test -d "$WIDGETS_BUILT" || { echo "missing the widget extension $WIDGETS_BUILT" >&2; exit 1; }
 Scripts/check-weak-imports.sh "$WIDGETS_BUILT/Contents/MacOS/YingxiaWidgets"

@@ -15,7 +15,8 @@ import TVCore
     let musicAccounts = MusicAccounts()
     /// The Music page's charts, playlists and new albums; fetched when that page first shows.
     /// The music extensions' library groups come after the catalogs' shelves.
-    let musicBrowse = MusicBrowseModel(sources: MusicBrowseModel.defaultSources() + [MusicExtensionCatalog(), MusicSpiderCatalog()])
+    /// The Music page's shelves, one source's at a time (`MusicHomeSource`).
+    let musicHomes = MusicHomes()
     let recommendationModel = RecommendationModel()
     private(set) var watchNow = WatchNowState()
     /// The profile whose library is open (#1456). Everything below that is a `private(set) var` is that profile's, and
@@ -747,8 +748,8 @@ import TVCore
         let before = MusicSpiders.shared.all.map(\.id)
         MusicSpiders.shared.set(list)
         // Only once the Music page has shown its shelves: at launch they load when the page first opens.
-        guard list.map(\.id) != before, !musicBrowse.sections.isEmpty else { return }
-        Task { await musicBrowse.reload(.spider) }
+        guard list.map(\.id) != before else { return }
+        musicHomes.sourcesChanged(.spider)
     }
 
     /// Marks a source music or video, or leaves it to its name. Marked music, a stream of it that once had a picture no
@@ -868,7 +869,9 @@ import TVCore
     /// adds every subscription it lists, switched off, for the viewer to choose from.
     /// `address` is one typed in Settings, or one a link or a file handed over; `name` labels it the way a
     /// typed name does, and stays empty for a file.
-    func importSubscription(address: String? = nil, name: String? = nil) async {
+    /// `group`: a group of the viewer's own (`SourceFolders`) that every source a subscription brings goes into, as if
+    /// each were moved there from its menu. Chosen in Add a Source; ignored for what is not a subscription of sources.
+    func importSubscription(address: String? = nil, name: String? = nil, group: String? = nil) async {
         guard !importing else {
             // A refresh, restore or another import is running: say so instead of dropping the import
             // silently, which read as "Confirm does nothing" while the sheet dismissed as if it had
@@ -892,6 +895,7 @@ import TVCore
                     if !title.isEmpty { subscriptions[index].name = title }
                 } else { subscriptions.append(entry) }
                 keep(value, for: entry)
+                if let group { sourceFolders.move(value.sites, origin: value.origin, to: group) }
                 if persistsChanges { defaults.set(url.absoluteString, forKey: "subscriptionAddress") }
                 notice = L10n.text("Imported sources: %lld · Live playlists: %lld", documents[entry.address]?.sites.count ?? 0, value.lives.count)
             case .directory(let entries):
@@ -956,9 +960,9 @@ import TVCore
 
     /// The file picker's answer. When the picker could not hand the files over, it says why instead of doing nothing
     /// (#3683: the picked script was ticked, Open closed the picker, and nothing was added or shown).
-    func importSubscriptionFiles(_ result: Result<[URL], Error>) async {
+    func importSubscriptionFiles(_ result: Result<[URL], Error>, group: String? = nil) async {
         switch result {
-        case .success(let files): await importSubscriptionFiles(files)
+        case .success(let files): await importSubscriptionFiles(files, group: group)
         case .failure(let error as CocoaError) where error.code == .userCancelled: break
         case .failure(let error):
             Diagnostics.shared.failure("subscription", "file picker", error)
@@ -972,7 +976,7 @@ import TVCore
     /// is imported as the subscription; scripts picked alongside one are supporting files, not spiders of their own.
     /// A script updates its existing local subscription or imports as a standalone spider (#4408);
     /// one that fails names its file and the rest still go in. Files that add nothing leave no copy behind.
-    func importSubscriptionFiles(_ files: [URL]) async {
+    func importSubscriptionFiles(_ files: [URL], group: String? = nil) async {
         guard !files.isEmpty else { return }
         var copied: [URL] = []
         for file in files {
@@ -995,7 +999,7 @@ import TVCore
         var added = 0
         for imported in targets {
             let address = imported.absoluteString, known = subscriptions.contains { $0.address == address }
-            await importSubscription(address: address)
+            await importSubscription(address: address, group: group)
             if let error = importError {
                 failure = targets.count > 1 ? "\(imported.lastPathComponent): \(error)" : error
             } else {
@@ -1618,6 +1622,7 @@ import TVCore
     static let backupSettings: [String: BackupValue.Kind] = [
         "app.appearance": .string, DanmakuPreference.key: .bool, VideoEnhancement.upscaleKey: .bool, VideoEnhancement.smoothKey: .bool,
         VideoEnhancement.hdrKey: .bool, TMDBMatch.key: .bool, MetadataProxy.key: .bool, ErrorReports.key: .bool, PlaybackSkipLookup.enabledKey: .bool, PlaybackInfo.key: .bool,
+        DolbyVisionFEL.key: .bool,
         // General and appearance
         "iconStyle": .string, "colorTheme": .string, "showsMediaBadges": .bool, "content.appScript": .bool,
         "subscriptions.autoUpdateInterval": .int, "followUpdateAlertsEnabled": .bool, "showsHistoryFileDetails": .bool, "live.onAirBadges": .bool,
@@ -1628,6 +1633,7 @@ import TVCore
         "playback.qualityDefault": .string, "player.playbackSpeed": .double, "player.fineSpeedControl": .bool, "player.controlsStyle": .string,
         "player.skipAds": .bool, "player.showsTags": .bool, "live.playLastChannel": .bool, "videoSDRToHDRStrength": .string,
         "tmdbKeepSourceIntro": .bool, "subtitleSearchSeconds": .double, "watchPage.autoPlay": .bool, "watchPage.startsFullScreen": .bool,
+        "watchPage.autoPlaySeries": .bool, "player.fullScreenOrientation": .string,
         // Controls, gestures and player buttons
         "player.keepControlsVisible": .bool, "player.controlsHideDelay": .double, "player.lockSide": .string, "player.backgroundSound": .bool,
         "player.doubleTap": .string, "player.holdSpeed": .double, "player.skipSeconds": .double, "player.slidesLevels": .bool,
@@ -1719,7 +1725,7 @@ import TVCore
         BackupLibrary(defaults: defaults, favorites: favorites, playlists: playlists, followedShows: followedShows,
                       followedTitles: followedTitles, history: playbackHistory, pinned: pinnedSources, hidden: hiddenSources,
                       search: searchSources, hiddenLive: hiddenLiveSources, order: sourceOrder,
-                      watchNow: watchNowLayout, folders: sourceFolders)
+                      watchNow: watchNowLayout, folders: sourceFolders, pinnedTabs: pinnedTabs, tabLayout: tabLayout)
     }
 
     /// Another profile's library, from what it saved.

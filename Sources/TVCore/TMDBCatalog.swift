@@ -67,8 +67,9 @@ public enum TMDBCatalog {
         public let companies: [Brand]
     }
 
-    public static func collections(language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Collections {
-        if let client = TMDBDirectRuntime.client(session: session) {
+    /// `reload`: past the device's HTTP cache (pull to refresh).
+    public static func collections(language: String = TMDBMatch.language, reload: Bool = false, session: URLSession = .shared) async throws -> Collections {
+        if let client = TMDBDirectRuntime.client(session: session, reload: reload) {
             do {
                 return try await TMDBDirect.collections(client, language: language)
             } catch {
@@ -78,13 +79,14 @@ public enum TMDBCatalog {
         }
         var parts = URLComponents(url: TMDBMatch.base.appending(path: "catalog/collections"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "language", value: language)]
-        let (data, response) = try await session.data(from: parts.url!)
+        let (data, response) = try await session.data(for: URLRequest(url: parts.url!, cachePolicy: reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy, timeoutInterval: 30))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(Collections.self, from: data)
     }
 
-    public static func page(_ feed: Feed, page: Int = 1, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Page {
-        if feed != .featured, let client = TMDBDirectRuntime.client(session: session) {
+    /// `reload`: past the device's HTTP cache (pull to refresh).
+    public static func page(_ feed: Feed, page: Int = 1, language: String = TMDBMatch.language, reload: Bool = false, session: URLSession = .shared) async throws -> Page {
+        if feed != .featured, let client = TMDBDirectRuntime.client(session: session, reload: reload) {
             do {
                 if let value = try await TMDBDirect.catalogPage(client, feed: feed, page: page, language: language) { return value }
             } catch {
@@ -96,7 +98,7 @@ public enum TMDBCatalog {
         parts.queryItems = [URLQueryItem(name: "feed", value: feed.rawValue), URLQueryItem(name: "page", value: String(page)),
                             URLQueryItem(name: "language", value: language)]
         var request = URLRequest(url: parts.url!, timeoutInterval: 30)
-        request.cachePolicy = .useProtocolCachePolicy
+        request.cachePolicy = reload ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
             throw TMDBMatch.Failure(code: "http", message: "HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")

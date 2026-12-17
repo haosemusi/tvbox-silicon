@@ -314,7 +314,7 @@ struct SkipTimesMenuButton: View {
             .accessibilityIdentifier("player.skip.markOutro")
 
             Button(action: action) {
-                Label(L10n.text("More Settings…"), systemImage: "gearshape")
+                Label(L10n.text("More Settings…"), menuIcon: "gearshape")
             }
             .accessibilityIdentifier("player.skip.more")
 
@@ -325,7 +325,7 @@ struct SkipTimesMenuButton: View {
                     Button(role: .destructive) {
                         session.applySkipSettings(session.skipSettings.clearing(intro: true))
                     } label: {
-                        Label(L10n.text("Clear Intro"), systemImage: "xmark")
+                        Label(L10n.text("Clear Intro"), menuIcon: "xmark")
                     }
                     .accessibilityIdentifier("player.skip.clearIntro")
                 }
@@ -333,7 +333,7 @@ struct SkipTimesMenuButton: View {
                     Button(role: .destructive) {
                         session.applySkipSettings(session.skipSettings.clearing(intro: false))
                     } label: {
-                        Label(L10n.text("Clear Outro"), systemImage: "xmark")
+                        Label(L10n.text("Clear Outro"), menuIcon: "xmark")
                     }
                     .accessibilityIdentifier("player.skip.clearOutro")
                 }

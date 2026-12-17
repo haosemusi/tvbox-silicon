@@ -123,6 +123,8 @@ struct SitesView: View {
     /// address, while the pinned, built-in, Telegram and hidden groups share the page but have no
     /// subscription entry, so only a subscription page may leave when its entry goes away (#4036).
     @State private var onlyWasSubscription = false
+    /// The page is already on its way out (its group was deleted, or its subscription has nothing left to show).
+    @State private var leavingEmptyPage = false
     /// A page is pushed over this one (the subscription's own settings, a source). `dismiss()` called from under it went
     /// through on the next Back as well, which then left two pages at once: past the Sources library to More or Settings
     /// (#4631, #4632, #4405). Covered, the page leaves when it shows again instead.
@@ -131,6 +133,7 @@ struct SitesView: View {
     @State private var addingSubscription = false
     /// A group of the viewer's own being named (#3670).
     @State private var namingFolder: SourceFolderNaming?
+    @State private var addingToFolder: SourceFolder?
     @Environment(\.openRoute) private var openRoute
     /// A subscription's page opened from a source's menu, outside a stack that takes `openRoute`.
     @State private var openedSubscription: Route?
@@ -153,6 +156,18 @@ struct SitesView: View {
                                              origin: config.origin, spider: config.spiderURL) { site in
             !store.leftOutOfSearch(site, origin: config.origin)
         }
+    }
+
+    private func noteSectionChange(_ section: AppSection) {
+        if section != .sites { prepared = false }
+    }
+
+    /// The subscription behind this page was switched off or removed (#4036): its group is gone, so the page would come
+    /// back blank. Guarded on the entry, not on the group: an enabled subscription that has not loaded yet has no group
+    /// either, and must stay.
+    private func noteSubscriptionChange() {
+        if !covered, leavesForSubscription { dismiss() }
+        else { updatePageAvailability() }
     }
 
     var body: some View {
@@ -188,6 +203,9 @@ struct SitesView: View {
                 .navigationDestination(item: $openedSubscription) { $0.build() }
                 .sheet(isPresented: $choosingHidden) { HiddenSourcesEditor() }
                 .sheet(isPresented: $choosingSearched) { SearchSourcesEditor() }
+                #if !os(tvOS)
+                .sheet(item: $addingToFolder) { SourceFolderPicker(folder: $0) }
+                #endif
                 #if os(iOS)
                 .sheet(isPresented: $addingSubscription) { AddSubscriptionSheet() }
                 #endif
@@ -218,9 +236,7 @@ struct SitesView: View {
         #else
         .catalogSearchable(text: $query, prompt: L10n.text("Find a source"), isPresented: $searching)
         #endif
-        .modifier(SitesTitle(picking: pick != nil, pickTitle: pickTitle, title: only.map { id in
-            store.sourceGroups(includeHidden: false).first { $0.id == id }.map { L10n.text($0.title) } ?? L10n.text("Sources")
-        }))
+        .modifier(SitesTitle(picking: pick != nil, pickTitle: pickTitle, title: onlyTitle))
         #if DEBUG
         // `-qaSection sites -qaQuery <text>` shows the Sources page's search.
         .task { if QALaunch.section == .sites, let text = UserDefaults.standard.string(forKey: "qaQuery") { query = text } }
@@ -242,7 +258,7 @@ struct SitesView: View {
             }
             if pick == nil, let folder = openFolder {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu { SourceFolderActions(folder: folder) { namingFolder = .rename($0) } } label: {
+                    Menu { SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { namingFolder = .rename($0) } } label: {
                         Label(L10n.text("Group"), systemImage: "ellipsis")
                     }
                     .accessibilityIdentifier("sources.group.actions")
@@ -293,20 +309,13 @@ struct SitesView: View {
                 prepared = true
             }
         }
-        .onChange(of: store.section) { _, new in
-            if new != .sites { prepared = false }
-        }
-        .onChange(of: store.subscriptions) { _, _ in
-            // The subscription behind this page was switched off or removed (#4036): its group is
-            // gone, so the page underneath the subscription detail would come back blank, titled
-            // "Sources". Leave for the library instead. Guarded on the entry, not on the group:
-            // an enabled subscription that has not loaded yet has no group either, and must stay.
-            if !covered, leavesForSubscription { dismiss() }
-        }
+        .onChange(of: store.section) { _, new in noteSectionChange(new) }
+        .onChange(of: store.subscriptions) { _, _ in noteSubscriptionChange() }
         .onAppear {
             covered = false
             if let only { onlyWasSubscription = onlyWasSubscription || store.subscriptions.contains { $0.address == only } }
             if leavesForSubscription { dismiss() }
+            else { updatePageAvailability() }
         }
         .onDisappear { covered = true }
         .onChange(of: query) { _, new in
@@ -314,10 +323,9 @@ struct SitesView: View {
             finishSelection()
             if new.isEmpty { searchFold = [] }
         }
-        // A group of the viewer's own, opened on its own, closes once it is deleted or its last source moves out.
-        .onChange(of: store.sourceFolders.revision) {
-            if let only, only.hasPrefix(SourceGroup.folderID("")), openFolder == nil { dismiss() }
-        }
+        // Removing a subscription or hiding sources changes what the page shows without touching the groups themselves.
+        .onChange(of: store.sourceGroups(includeHidden: false)) { _, _ in updatePageAvailability() }
+        .onChange(of: store.sourceFolders.revision) { updatePageAvailability() }
     }
 
     private func sourceList(_ groups: [SourceGroup], config: Subscription, sites: [Site]) -> some View {
@@ -340,7 +348,11 @@ struct SitesView: View {
                         }
                     }
                     #endif
-                    ForEach(shown(groups)) { group in
+                    let visibleGroups = shown(groups)
+                    if pick == nil, query.isEmpty, let folder = openFolder, visibleGroups.isEmpty {
+                        emptyFolder(folder)
+                    }
+                    ForEach(visibleGroups) { group in
                         groupHeader(group)
                         if !folded.contains(group.id) {
                             groupSites(group, config: config, sites: sites, groups: groups)
@@ -387,6 +399,45 @@ struct SitesView: View {
     private var openFolder: SourceFolder? {
         guard let only, only.hasPrefix(SourceGroup.folderID("")) else { return nil }
         return store.sourceFolders.folder(id: String(only.dropFirst(SourceGroup.folderID("").count)))
+    }
+
+    /// The page's title when it shows one group: a group of the viewer's own by its current name (it can be renamed
+    /// while open), else the group's or its subscription's.
+    private var onlyTitle: String? {
+        guard let only else { return nil }
+        if let folder = openFolder { return folder.name }
+        return store.sourceGroups(includeHidden: false).first { $0.id == only }.map { L10n.text($0.title) }
+            ?? store.subscriptions.first { $0.address == only }?.name
+    }
+
+    /// Leaves a page that has nothing left to show: a group of the viewer's own once it is deleted (an emptied one stays,
+    /// with a note on how to fill it), or a subscription's page once every source moved out of it or was hidden.
+    private func updatePageAvailability() {
+        guard !leavingEmptyPage, !covered, pick == nil, let only else { return }
+        if only.hasPrefix(SourceGroup.folderID("")) {
+            if store.subscription != nil, openFolder == nil {
+                leavingEmptyPage = true
+                dismiss()
+            }
+        } else if onlyWasSubscription, store.documents[only] != nil,
+                  !store.sourceGroups(includeHidden: true).contains(where: { $0.id == only }) {
+            leavingEmptyPage = true
+            dismiss()
+        }
+    }
+
+    /// A group of the viewer's own with no sources yet: how to fill it, and (not on Apple TV, where a sheet over a pushed
+    /// page never settles, #272) the picker that adds several at once.
+    @ViewBuilder private func emptyFolder(_ folder: SourceFolder) -> some View {
+        #if os(tvOS)
+        EmptyResults(symbol: "folder", title: L10n.text("No Sources in This Group"),
+                     message: L10n.text("Choose this group when you add a source, or move a source in from its menu."))
+        #else
+        EmptyResults(symbol: "folder", title: L10n.text("No Sources in This Group"),
+                     message: L10n.text("Add sources here, choose this group when you add a source, or move a source in from its menu."),
+                     action: L10n.text("Add Sources…"), actionSymbol: "folder.badge.plus") { addingToFolder = folder }
+            .accessibilityIdentifier("sources.group.empty")
+        #endif
     }
 
     /// A new group for `site`: named in an alert, or on Apple TV, where an alert over a pushed page never settles
@@ -496,7 +547,7 @@ struct SitesView: View {
         if managing, !selecting {
             button.contextMenu {
                 if group.kind != .hidden {
-                    Button(L10n.text("Select Sources"), systemImage: "checkmark.circle") { beginSelection(site) }
+                    Button(L10n.text("Select Sources"), menuIcon: "checkmark.circle") { beginSelection(site) }
                         .accessibilityIdentifier("sources.select." + site.key)
                 }
                 PinSourceButton(site: site, origin: config.origin)
@@ -556,7 +607,7 @@ struct SitesView: View {
                 if let target = groups.first(where: { $0.id == id }) {
                     if managing { checkActions(target, current: current(groups) == id) }
                     if let folder = target.folderID.flatMap(store.sourceFolders.folder(id:)) {
-                        SourceFolderActions(folder: folder) { namingFolder = .rename($0) }
+                        SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { namingFolder = .rename($0) }
                     }
                 }
                 if let index, index > 0 {
@@ -2109,7 +2160,23 @@ struct SiteView: View {
         }
     }
 
+    /// A source the listener marked music opens as music: its charts and playlists in the Music page's design, a search of
+    /// its songs, songs in the music player. A drive folder or a source left to its name keeps the video page.
+    private var musicSource: MusicHomeSource? {
+        guard folder == nil, SourceMediaKinds.kind(site, origin: origin) == .music else { return nil }
+        let source = MusicHomeSource.spider(site, origin: origin)
+        return source.isAvailable ? source : nil
+    }
+
     var body: some View {
+        if let musicSource {
+            MusicSourcePage(source: musicSource)
+        } else {
+            videoBody
+        }
+    }
+
+    private var videoBody: some View {
         Group {
             if !canLoad {
                 EmptyResults(symbol: "puzzlepiece.extension", title: site.compatibility,
@@ -3305,13 +3372,8 @@ struct VideoDetailView: View {
     @State private var playerStarted = false
     /// The page's player, whose wait the cover tells about.
     @State private var playerSession: PlaybackSession?
-    /// Settings › Playback: a video of one episode plays as its page opens (#885), and a video started on its page goes
-    /// Full Screen at once (#1065).
-    @StoredSetting(WatchPage.autoPlayKey) private var autoPlays = true
-    @StoredSetting(WatchPage.autoPlaySeriesKey) private var autoPlaysSeries = false
+    /// Settings › Playback: a video started on its page goes Full Screen at once (#1065).
     @StoredSetting(WatchPage.fullScreenKey) private var startsFullScreen = false
-    /// iPad's Play Automatically started this page's video already: coming back to the page doesn't start it again.
-    @State private var autoPlayed = false
     /// Decide once per playback, so manually leaving full screen survives episode changes.
     @State private var decidedStartLayout = false
     /// The source's config center, open in the app (`ConfigCenterView`).
@@ -3319,6 +3381,13 @@ struct VideoDetailView: View {
     /// Douban comments open under the playing picture instead of covering the watch page.
     @State private var watchComments: DoubanComments.Subject?
     #endif
+    /// Settings › Playback: a video of one episode plays as its page opens (#885), a series too with Play Series
+    /// Automatically (#6535); on the Mac and Apple TV as well, off unless turned on there (#6671).
+    @StoredSetting(PageAutoPlay.key) private var autoPlays = PageAutoPlay.standard
+    @StoredSetting(PageAutoPlay.seriesKey) private var autoPlaysSeries = PageAutoPlay.seriesStandard
+    /// Play Automatically opened this page's video in the player already (iPad, the Mac, Apple TV): coming back to the
+    /// page doesn't start it again.
+    @State private var autoPlayed = false
     @State private var requestTask: Task<Void, Never>?
     @State private var detail: Video?
     /// Filled after the detail and its episode names are already on screen.
@@ -3419,6 +3488,24 @@ struct VideoDetailView: View {
         let flag = activeFlag
         return (detail?.episodes ?? []).filter { $0.flag == flag }
     }
+    /// A page with no player of its own, where Play Automatically opens the player as Play would: iPad's (#1168), the
+    /// Mac's and Apple TV's (#6671). Not the iPad app on a Mac, whose page stays as the Mac app's.
+    private var autoPlayOpensPlayer: Bool {
+        #if os(iOS)
+        WatchPage.autoPlaysOnPad && !watchLayout
+        #else
+        true
+        #endif
+    }
+    /// A list the viewer opened over the page (Change Source, Cache, a quality to pick), so Play Automatically doesn't
+    /// start under it.
+    private var choosingOverPage: Bool {
+        #if os(tvOS)
+        choosingDownloads || choosingQuality
+        #else
+        changingSource || choosingDownloads || choosingQuality
+        #endif
+    }
     private var wideMinWidth: CGFloat {
         #if os(tvOS)
         1200
@@ -3509,24 +3596,27 @@ struct VideoDetailView: View {
             if continues, let resume { store.resume(store.playbackHistory.entries.first { $0.id == resume.id } ?? resume) }
             #endif
             if detail == nil { await loadDetail(keptForPage: true) }
+            // Play Automatically, once the source has answered with something to play. Not for a page left while its
+            // details were still coming (it would play behind the viewer's back), nor under a list the viewer opened
+            // meanwhile (Change Source, Cache, a quality): the viewer is choosing, so the page waits for Play.
+            let startsByItself = !Task.isCancelled && !choosingOverPage
+                && PageAutoPlay.starts(episodes: activeEpisodes.count, autoPlays: autoPlays, series: autoPlaysSeries)
             #if os(iOS)
             // A video of one episode then plays by itself, from where the viewer stopped if watched before. One of
             // several waits on its cover for the viewer to choose the line and episode (#260), unless Play Series
             // Automatically is on too (#6535): then it starts at the episode stopped at, or the first.
             // With Play Automatically off it waits on its cover too, for Play (#885).
-            if continues, resume == nil, watchChannel == nil, store.resumingHistoryID == nil,
-               activeEpisodes.count <= 1 || autoPlaysSeries, autoPlays {
+            if continues, resume == nil, watchChannel == nil, store.resumingHistoryID == nil, startsByItself {
                 playWatchCover()
             }
-            // iPad's page has no player of its own: Play Automatically opens a video of one episode in the player, as
-            // Play would, once per visit to the page (#1168); a series too, with Play Series Automatically (#6535).
-            if WatchPage.autoPlaysOnPad, !watchLayout, autoPlays, !autoPlayed, store.resumingHistoryID == nil, store.playing == nil,
-               activeEpisodes.count <= 1 || autoPlaysSeries, let detail,
-               let first = youtubeStart ?? watchHistory?.continuation(in: detail.episodes) ?? activeEpisodes.first ?? detail.episodes.first {
+            #endif
+            // A page with no player of its own (iPad, the Mac, Apple TV) opens the episode in the player, as Play would,
+            // once per visit to the page (#1168, #6671); a series too, with Play Series Automatically (#6535).
+            if autoPlayOpensPlayer, startsByItself, !autoPlayed, store.resumingHistoryID == nil, store.playing == nil, let detail,
+               let first = youtubeStart ?? PageAutoPlay.episode(history: watchHistory, line: activeEpisodes, all: detail.episodes) {
                 autoPlayed = true
                 startRequest { await play(first) }
             }
-            #endif
             #if DEBUG
             // `-qaDownloadPicker 1` opens the episode picker, for screenshots.
             if UserDefaults.standard.bool(forKey: "qaDownloadPicker") { choosingDownloads = true }
@@ -3672,6 +3762,17 @@ struct VideoDetailView: View {
                             .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
                             .focused($playFocused)
                             .accessibilityIdentifier("detail.retry")
+                        // Neither needs the details that failed: the title can still be saved from the list's
+                        // own facts, and another source is what a failed one calls for (#5490, #2434).
+                        let saved = store.favorites.contains(videoFavorite())
+                        Button { store.favorites.toggle(videoFavorite()) } label: {
+                            Label(L10n.text(saved ? "Saved" : "Favorite"), systemImage: saved ? "heart.fill" : "heart")
+                        }
+                        .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
+                        .accessibilityIdentifier("detail.favorite")
+                        Button { changeSource() } label: { Label(L10n.text("Change Source"), systemImage: "magnifyingglass") }
+                            .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
+                            .accessibilityIdentifier("detail.searchOtherSources")
                         Button { dismiss() } label: { Label(L10n.text("Go back"), systemImage: "chevron.backward") }
                             .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
                             .accessibilityIdentifier("detail.goBack")
@@ -4307,8 +4408,11 @@ struct VideoDetailView: View {
             // Play button's placeholder holds focus, so Back leaves the page instead of the app.
             SkeletonBlock(cornerRadius: 10).frame(width: 150, height: 40).loadingFocus(takeFocus: true) { dismiss() }
         } else {
+            // The details failed: the title can still be saved and sought on another source, as a Bilibili
+            // page already allows — neither needs the details, and a failed source is when another is wanted
+            // (#5490, #2434). Cache alone stays bound to episodes.
             #if os(tvOS)
-            // The details failed. The error card's buttons are below the full-screen hero, out of the remote's reach,
+            // The error card's buttons are below the full-screen hero, out of the remote's reach,
             // so the hero offers them too; they hold focus, and Back leaves the page again.
             HStack(spacing: 10) {
                 Button { startRequest { await loadDetail() } } label: { Label(L10n.text("Retry"), systemImage: "arrow.clockwise") }
@@ -4317,6 +4421,11 @@ struct VideoDetailView: View {
                     .focused($playFocused)
                     .accessibilityIdentifier("detail.retry")
                 goBackButton(prominent: false)
+            }
+            #else
+            HStack(spacing: 10) {
+                videoFavoriteButton
+                searchOtherSourcesButton()
             }
             #endif
         }
@@ -5158,13 +5267,14 @@ struct VideoDetailView: View {
     /// the displayed picture size, which may arrive separately from the first frame.
     private var startLayout: StartLayout? {
         guard !decidedStartLayout, !fullScreen, watchChannel != nil else { return nil }
-        if isShortDrama { return .portrait }
+        let orientation = FullScreenOrientation.current()
+        if isShortDrama { return orientation.landscape(pictureLandscape: false) ? .landscape : .portrait }
         guard let session = playerSession, session.error == nil else { return nil }
         let size = session.mpv.map { CGSize(width: $0.media.width, height: $0.media.height) }
             ?? session.subtitles.pictureSize
         let landscape = PictureShape.landscape(size)
         if playerStarted, startsFullScreen {
-            return (session.pictureLandscape ?? landscape ?? true) ? .landscape : .portrait
+            return orientation.landscape(pictureLandscape: session.pictureLandscape ?? landscape) ? .landscape : .portrait
         }
         guard detail != nil else { return nil }
         guard isShortDramaSource || activeEpisodes.count > 1 else { return startsFullScreen ? nil : .inline }
@@ -5193,7 +5303,8 @@ struct VideoDetailView: View {
         // Full Screen the turning opened.
         if !entering { turnedFullScreen = false }
         withAnimation(.smooth(duration: 0.3)) { fullScreen = entering }
-        // A landscape picture turns the phone; a portrait one fills the screen upright.
+        // A landscape picture turns the phone; a portrait one fills the screen upright (or as Settings' Full Screen
+        // Orientation says, #6813).
         if !entering { PlayerOrientation.set(landscape: false) } else if landscape { PlayerOrientation.set(landscape: true) }
     }
 
@@ -5305,7 +5416,7 @@ struct VideoDetailView: View {
     @ViewBuilder private var watchActionsBlock: some View {
         bilibiliSourceActions
         // The heart and Change Source need no episodes (#5490).
-        if detail != nil { watchPlates }
+        if detail != nil || error != nil { watchPlates }
         playbackBanner
         tmdbStatus
         if let detail { watchSynopsis(detail) }
@@ -6098,11 +6209,7 @@ struct FollowsEpisode: ViewModifier {
 /// iPhone: a video's page is a watch page, its player at the top (`VideoDetailView`). Not on iPhone Duo's inner
 /// display (regular both ways), which has an iPad's room.
 enum WatchPage {
-    /// A video of one episode plays as soon as its page opens (Settings › Playback); off, it waits for Play.
-    static let autoPlayKey = "watchPage.autoPlay"
-    /// A series plays as its page opens too, not only a video of one episode (#6535). Off unless turned on, so
-    /// the page still waits for the line and episode to be chosen (#260) by default.
-    static let autoPlaySeriesKey = "watchPage.autoPlaySeries"
+    // Play Automatically's keys are `PageAutoPlay`'s (TVCore), shared with the Mac and Apple TV (#6671).
     /// A video started on its page fills the screen at once.
     static let fullScreenKey = "watchPage.startsFullScreen"
 
@@ -6672,7 +6779,9 @@ extension VideoDetailView {
                                 id: "detail.favorite", focus: .favorite) {
                             store.favorites.toggle(videoFavorite())
                         }
-                        .disabled(detail == nil)
+                        // Held only while the details load: once they have failed, the title can still be
+                        // saved from the list's own facts, as on a Bilibili page (#5490).
+                        .disabled(detail == nil && error == nil)
                         // On even when the source gave no episodes: that is when another source is wanted (#2434).
                         tvPlate("magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources", focus: .search) {
                             changeSource()
@@ -7106,7 +7215,9 @@ extension VideoDetailView {
                     MacPlate(symbol: "heart", caption: L10n.text(saved ? "Saved" : "Favorite"), on: saved, id: "detail.favorite") {
                         store.favorites.toggle(videoFavorite())
                     }
-                    .disabled(detail == nil)
+                    // Held only while the details load: once they have failed, the title can still be
+                    // saved from the list's own facts, as on a Bilibili page (#5490).
+                    .disabled(detail == nil && error == nil)
                     // On even when the source gave no episodes: that is when another source is wanted (#2434).
                     MacPlate(symbol: "magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources") { changeSource() }
                     copyLinkPlate

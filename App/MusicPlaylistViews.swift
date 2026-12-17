@@ -74,7 +74,7 @@ struct MusicPlaylistMenu: View {
                !tracks.isEmpty, tracks.allSatisfy({ $0.ids[.kugou] != nil && !$0.isKugouCloudFile }) {
                 Divider()
                 Button { chooseKugouPlaylist(account, tracks) } label: {
-                    Label(L10n.text("Add to Kugou Playlist"), systemImage: "music.note.list")
+                    Label(L10n.text("Add to Kugou Playlist"), menuIcon: "music.note.list")
                 }
                 .accessibilityIdentifier("music.kugou.playlists.add")
             }
@@ -105,16 +105,16 @@ struct MusicPlaylistImportMenu: View {
         VStack(alignment: .leading, spacing: 8) {
             Menu {
                 Button { choose(.newPlaylist) } label: {
-                    Label(L10n.text("New Playlist"), systemImage: "plus")
+                    Label(L10n.text("New Playlist"), menuIcon: "plus")
                 }
                 Button { choose(.likedSongs) } label: {
-                    Label(MusicLikedView.title, systemImage: "heart")
+                    Label(MusicLikedView.title, menuIcon: "heart")
                 }
                 if !store.playlists.playlists.isEmpty {
                     Divider()
                     ForEach(store.playlists.playlists) { destination in
                         Button { choose(.playlist(destination.id)) } label: {
-                            Label(destination.name, systemImage: "music.note.list")
+                            Label(destination.name, menuIcon: "music.note.list")
                         }
                     }
                 }
@@ -573,15 +573,15 @@ struct MusicPlaylistsView: View {
             .musicPlaylistLinkStyle(asTile: asTile)
             .contextMenu {
                 Button { store.music.play(MusicQueue(tracks: playlist.tracks(in: store.playlists.order(for: playlist.id)), start: 0, source: playlist.name)) } label: {
-                    Label(L10n.text("Play"), systemImage: "play.fill")
+                    Label(L10n.text("Play"), menuIcon: "play.fill")
                 }
                 .disabled(playlist.tracks.isEmpty)
                 Button { store.playlistPrompt = MusicPlaylistPrompt(.rename(playlist.id)) } label: {
-                    Label(L10n.text("Rename"), systemImage: "pencil")
+                    Label(L10n.text("Rename"), menuIcon: "pencil")
                 }
                 Divider()
                 Button(role: .destructive) { store.playlists.delete(playlist.id) } label: {
-                    Label(L10n.text("Delete Playlist"), systemImage: "trash")
+                    Label(L10n.text("Delete Playlist"), menuIcon: "trash")
                 }
             }
         }
@@ -754,69 +754,72 @@ struct MusicPlaylistView: View {
             #endif
             Text(MusicCount.songs(tracks.count))
                 .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Group {
-                    Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: title)) } label: {
-                        Label(L10n.text("Play"), systemImage: "play.fill")
-                    }
-                    .controlButton(prominent: true)
-                    Button { store.music.play(MusicQueue.shuffled(tracks, source: title)) } label: {
-                        Label(L10n.text("Shuffle"), systemImage: "shuffle")
-                    }
-                    .controlButton()
-                }
-                .disabled(tracks.isEmpty)
-                // Caches the whole playlist, as an album's page does (#5800).
-                MusicDownloadButton(tracks: tracks).controlButton()
-                Menu {
-                    // The page's order (#6236): the playlist's own, or the songs added last first. Adding still puts
-                    // songs at the end; this only changes how the page lists and plays them.
-                    Picker(selection: Binding(get: { store.playlists.order(for: id) }, set: { store.playlists.setOrder($0, for: id) })) {
-                        ForEach(MusicPlaylistOrder.allCases, id: \.self) { Label($0.name, menuIcon: $0.symbol).tag($0) }
-                    } label: {
-                        Label(L10n.text("Sort By"), menuIcon: "arrow.up.arrow.down")
-                    }
-                    .pickerStyle(.menu)
-                    .accessibilityIdentifier("music.playlist.order")
-                    Divider()
-                    Button { store.music.addToUpNext(tracks) } label: {
-                        Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward")
+            MusicHeaderButtonRow { playTitled, shuffleTitled in
+                HStack(spacing: 10) {
+                    Group {
+                        Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: title)) } label: {
+                            Label(L10n.text("Play"), systemImage: "play.fill")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: playTitled))
+                        .controlButton(prominent: true)
+                        Button { store.music.play(MusicQueue.shuffled(tracks, source: title)) } label: {
+                            Label(L10n.text("Shuffle"), systemImage: "shuffle")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: shuffleTitled))
+                        .controlButton()
                     }
                     .disabled(tracks.isEmpty)
-                    Button { store.playlistPrompt = MusicPlaylistPrompt(.rename(id)) } label: { Label(L10n.text("Rename"), menuIcon: "pencil") }
-                    #if !os(tvOS)
-                    // The playlist's own photo (#3552): asked for as the reader asks for its background.
-                    Divider()
-                    Button { choosingPhoto = true } label: {
-                        Label(L10n.text(MusicPlaylistArtwork.exists(id: id) ? "Change Image…" : "Choose Image…"), menuIcon: "photo")
-                    }
-                    if MusicPlaylistArtwork.exists(id: id) {
-                        Button(role: .destructive) {
-                            MusicPlaylistArtwork.remove(id: id)
-                            artworkRevision += 1
-                        } label: { Label(L10n.text("Remove"), menuIcon: "trash") }
-                    }
-                    #endif
-                    Divider()
-                    #if os(tvOS)
-                    // Asked again in a menu, not a dialog: one on a pushed page hangs tvOS 27 (#272).
+                    // Caches the whole playlist, as an album's page does (#5800).
+                    MusicDownloadButton(tracks: tracks).controlButton()
                     Menu {
-                        Button(role: .destructive) { store.playlists.delete(id); dismiss() } label: {
-                            Label(L10n.text("Delete Playlist"), menuIcon: "trash")
+                        // The page's order (#6236): the playlist's own, or the songs added last first. Adding still puts
+                        // songs at the end; this only changes how the page lists and plays them.
+                        Picker(selection: Binding(get: { store.playlists.order(for: id) }, set: { store.playlists.setOrder($0, for: id) })) {
+                            ForEach(MusicPlaylistOrder.allCases, id: \.self) { Label($0.name, menuIcon: $0.symbol).tag($0) }
+                        } label: {
+                            Label(L10n.text("Sort By"), menuIcon: "arrow.up.arrow.down")
                         }
-                    } label: { Label(L10n.text("Delete Playlist"), menuIcon: "trash") }
-                    #else
-                    Button(role: .destructive) { deleting = true } label: { Label(L10n.text("Delete Playlist"), menuIcon: "trash") }
-                    #endif
-                } label: {
-                    Label(L10n.text("More"), systemImage: "ellipsis").labelStyle(.iconOnly)
-                }
-                .controlButton()
-                if !tracks.isEmpty, !picker.active {
-                    MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton()
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("music.playlist.order")
+                        Divider()
+                        Button { store.music.addToUpNext(tracks) } label: {
+                            Label(L10n.text("Add to Up Next"), systemImage: "text.line.last.and.arrowtriangle.forward")
+                        }
+                        .disabled(tracks.isEmpty)
+                        Button { store.playlistPrompt = MusicPlaylistPrompt(.rename(id)) } label: { Label(L10n.text("Rename"), menuIcon: "pencil") }
+                        #if !os(tvOS)
+                        // The playlist's own photo (#3552): asked for as the reader asks for its background.
+                        Divider()
+                        Button { choosingPhoto = true } label: {
+                            Label(L10n.text(MusicPlaylistArtwork.exists(id: id) ? "Change Image…" : "Choose Image…"), menuIcon: "photo")
+                        }
+                        if MusicPlaylistArtwork.exists(id: id) {
+                            Button(role: .destructive) {
+                                MusicPlaylistArtwork.remove(id: id)
+                                artworkRevision += 1
+                            } label: { Label(L10n.text("Remove"), menuIcon: "trash") }
+                        }
+                        #endif
+                        Divider()
+                        #if os(tvOS)
+                        // Asked again in a menu, not a dialog: one on a pushed page hangs tvOS 27 (#272).
+                        Menu {
+                            Button(role: .destructive) { store.playlists.delete(id); dismiss() } label: {
+                                Label(L10n.text("Delete Playlist"), menuIcon: "trash")
+                            }
+                        } label: { Label(L10n.text("Delete Playlist"), menuIcon: "trash") }
+                        #else
+                        Button(role: .destructive) { deleting = true } label: { Label(L10n.text("Delete Playlist"), menuIcon: "trash") }
+                        #endif
+                    } label: {
+                        Label(L10n.text("More"), systemImage: "ellipsis").labelStyle(.iconOnly)
+                    }
+                    .controlButton()
+                    if !tracks.isEmpty, !picker.active {
+                        MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton()
+                    }
                 }
             }
-            .fixedSize()
             .tvFocusSection()
         }
     }

@@ -182,23 +182,29 @@ struct MusicDownloadsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text([MusicCount.songs(tracks.count), DownloadFormat.size(size)].joined(separator: " · "))
                 .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: Self.title)) } label: {
-                    Label(L10n.text("Play"), systemImage: "play.fill")
+            MusicHeaderButtonRow { playTitled, shuffleTitled in
+                HStack(spacing: 10) {
+                    Group {
+                        Button { store.music.play(MusicQueue(tracks: tracks, start: 0, source: Self.title)) } label: {
+                            Label(L10n.text("Play"), systemImage: "play.fill")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: playTitled))
+                        .controlButton(prominent: true)
+                        Button { store.music.play(MusicQueue.shuffled(tracks, source: Self.title)) } label: {
+                            Label(L10n.text("Shuffle"), systemImage: "shuffle")
+                        }
+                        .labelStyle(TitledLabelStyle(titled: shuffleTitled))
+                        .controlButton()
+                    }
+                    .disabled(tracks.isEmpty)
+                    Button { deletion = (platform, tracks.map(\.id)) } label: {
+                        Label(L10n.text("Delete Cached Items"), systemImage: "trash").labelStyle(.iconOnly)
+                    }
+                    .controlButton()
+                    .help(L10n.text("Delete Cached Items"))
+                    if !tracks.isEmpty, !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton().help(L10n.text("Select")) }
                 }
-                .controlButton(prominent: true)
-                Button { store.music.play(MusicQueue.shuffled(tracks, source: Self.title)) } label: {
-                    Label(L10n.text("Shuffle"), systemImage: "shuffle")
-                }
-                .controlButton()
-                Button { deletion = (platform, tracks.map(\.id)) } label: {
-                    Label(L10n.text("Delete Cached Items"), systemImage: "trash").labelStyle(.iconOnly)
-                }
-                .controlButton()
-                .help(L10n.text("Delete Cached Items"))
-                if !tracks.isEmpty, !picker.active { MusicSelectButton(picker: picker).labelStyle(.iconOnly).controlButton().help(L10n.text("Select")) }
             }
-            .fixedSize()
             .tvFocusSection()
         }
     }

@@ -16,6 +16,43 @@ link() {
   [ "$(readlink "$LINK" 2>/dev/null)" = "$OUTPUT" ] || { rm -rf "$LINK"; ln -s "$OUTPUT" "$LINK"; }
 }
 mkdir -p build
+
+# AETHER=0: the app is built without AetherEngine (project.yml, Docs/aether-engine.md), so there is nothing to build.
+# Xcode still checks that the xcframeworks project.yml names exist: frameworks built before stay (the app leaves them
+# out), and where there are none, empty stand-ins take their place. A build without AETHER=0 runs this script again,
+# which links the real ones back.
+case "${AETHER:-1}" in
+  1) ;;
+  0)
+    if [ -f "$LINK/YXAether.xcframework/Info.plist" ]; then
+      echo "AETHER=0: AetherEngine stays out of the app ($LINK kept for Xcode's check)"
+      exit 0
+    fi
+    STANDINS="$PWD/build/AetherStandIns"
+    rm -rf "$STANDINS"; mkdir -p "$STANDINS"
+    for name in $(sed -n 's#^ *- framework: Vendor/Aether/Frameworks/\(.*\)\.xcframework$#\1#p' project.yml); do
+      libraries=
+      for slice in 'ios-arm64|ios|' 'ios-arm64_x86_64-simulator|ios|simulator' 'tvos-arm64|tvos|' \
+          'tvos-arm64_x86_64-simulator|tvos|simulator' 'macos-arm64_x86_64|macos|'; do
+        IFS='|' read -r id platform variant <<< "$slice"
+        mkdir -p "$STANDINS/$name.xcframework/$id/$name.framework"
+        archs="<string>arm64</string>"; [[ $id == *x86_64* ]] && archs+="<string>x86_64</string>"
+        libraries+="<dict><key>LibraryIdentifier</key><string>$id</string><key>LibraryPath</key><string>$name.framework</string>"
+        libraries+="<key>SupportedArchitectures</key><array>$archs</array><key>SupportedPlatform</key><string>$platform</string>"
+        libraries+="${variant:+<key>SupportedPlatformVariant</key><string>$variant</string>}</dict>"
+      done
+      printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+        "<key>AvailableLibraries</key><array>$libraries</array>" \
+        '<key>CFBundlePackageType</key><string>XFWK</string><key>XCFrameworkFormatVersion</key><string>1.0</string>' \
+        '</dict></plist>' > "$STANDINS/$name.xcframework/Info.plist"
+    done
+    rm -rf "$LINK"; ln -s "$STANDINS" "$LINK"
+    echo "AETHER=0: AetherEngine stays out of the app; empty stand-ins in $STANDINS for Xcode's check"
+    exit 0
+    ;;
+  *) echo "AETHER is 0 (no AetherEngine) or 1 (the default), not '$AETHER'" >&2; exit 1 ;;
+esac
+
 if [ -f "$OUTPUT/YXAether.xcframework/Info.plist" ]; then
   link
   echo "AetherEngine is up to date: $OUTPUT"
@@ -27,7 +64,9 @@ trap 'rmdir "$CACHE/lock"' EXIT
 
 # RECIPE
 WORK="$CACHE/work"
-DERIVED="$WORK/DerivedData"
+# Xcode doesn't rebuild a package dependency when only the traits enabled on it change (Package.swift's
+# `traits:`), so a DerivedData built without them would be reused as it is: each Package.swift gets its own.
+DERIVED="$WORK/DerivedData-$(shasum -a 256 "$PACKAGE/Package.swift" | cut -c1-8)"
 rm -rf "$OUTPUT.partial"; mkdir -p "$OUTPUT.partial" "$WORK"
 frameworks=()
 # LibDovi has no x86_64 tvOS Simulator slice, so that one is arm64 only (Apple silicon Macs).
@@ -47,6 +86,17 @@ for entry in 'iOS|iphoneos|' 'iOS Simulator|iphonesimulator|' 'tvOS|appletvos|' 
   mkdir -p "$WORK/slices/$sdk"
   rm -rf "$WORK/slices/$sdk/YXAether.framework"
   cp -R "$framework" "$WORK/slices/$sdk/"
+  # AetherEngine's resources (the silent Atmos clip its Atmos/E-AC-3 JOC path plays, its privacy manifest) are a
+  # SwiftPM bundle next to the framework, not in it. Its `Bundle.module` looks in the main bundle's resources and in
+  # the resources of the binary it is compiled into, and traps when neither has it (#7125: every E-AC-3 Atmos title
+  # quit the app), so the bundle goes into YXAether.framework's resources.
+  resources="$products/AetherEngine_AetherEngine.bundle"
+  [ -d "$resources" ] || { echo "No AetherEngine_AetherEngine.bundle in $products" >&2; exit 1; }
+  if [ "$sdk" = macosx ]; then
+    cp -R "$resources" "$WORK/slices/$sdk/YXAether.framework/Versions/A/Resources/"
+  else
+    cp -R "$resources" "$WORK/slices/$sdk/YXAether.framework/"
+  fi
   # The app runs on iOS and tvOS 17.0 and loads YXAether only on 17.4 or later (`AetherEngineLoader`). An embedded
   # framework that claims a newer system than the app is refused by App Store validation, so it claims the app's.
   case "$sdk" in
@@ -59,6 +109,7 @@ for entry in 'iOS|iphoneos|' 'iOS Simulator|iphonesimulator|' 'tvOS|appletvos|' 
     sdkversion=$(xcrun vtool -show-build "$binary" | awk '$1 == "sdk" { print $2; exit }')
     xcrun vtool -set-build-version "$vplatform" 17.0 "$sdkversion" -replace -output "$binary" "$binary"
     plutil -replace MinimumOSVersion -string 17.0 "$WORK/slices/$sdk/YXAether.framework/Info.plist"
+    plutil -replace MinimumOSVersion -string 17.0 "$WORK/slices/$sdk/YXAether.framework/AetherEngine_AetherEngine.bundle/Info.plist"
   fi
   frameworks+=(-framework "$WORK/slices/$sdk/YXAether.framework")
 done
