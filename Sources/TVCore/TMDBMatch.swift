@@ -293,8 +293,31 @@ public enum TMDBMatch {
         public var errorDescription: String? { message }
     }
 
-    /// Asks the Worker, reporting each step; returns the final answer.
+    /// Asks TMDB directly when the viewer has their own API key, reporting each step; otherwise asks the Worker. A
+    /// direct request that fails falls back to the Worker, and a match the direct search couldn't make confidently
+    /// lets the Worker's agent try (keeping the direct candidates when it can't answer).
     public static func lookup(_ request: Request, session: URLSession = .shared, progress: @Sendable (Step) -> Void) async throws -> Answer {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            let answer: Answer
+            do {
+                answer = try await TMDBDirect.match(client, request: request, progress: progress)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct lookup failed: \(error.localizedDescription)")
+                return try await workerLookup(request, session: session, progress: progress)
+            }
+            if answer.status == .matched { return answer }
+            do {
+                return try await workerLookup(request, session: session, progress: progress)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                return answer
+            }
+        }
+        return try await workerLookup(request, session: session, progress: progress)
+    }
+
+    private static func workerLookup(_ request: Request, session: URLSession, progress: @Sendable (Step) -> Void) async throws -> Answer {
         var urlRequest = URLRequest(url: base.appending(path: "match"), timeoutInterval: 120)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -317,6 +340,14 @@ public enum TMDBMatch {
 
     /// One work's details: a candidate the viewer picked.
     public static func details(_ type: MediaType, id: Int, season: Int?, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Details {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                if let value = try await TMDBDirect.details(client, type: type, id: id, season: season, language: language) { return value }
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct details failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: base.appending(path: "details"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "type", value: type.rawValue), URLQueryItem(name: "id", value: String(id)),
                             URLQueryItem(name: "language", value: language), URLQueryItem(name: "v", value: "5")] + (season.map { [URLQueryItem(name: "season", value: String($0))] } ?? [])
@@ -325,6 +356,14 @@ public enum TMDBMatch {
 
     /// TMDB's movies and series for a name, best first.
     public static func search(_ query: String, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> [SearchResult] {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.search(client, query: query, language: language)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct search failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: base.appending(path: "search"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "language", value: language)]
         return try await get([SearchResult].self, parts.url!, session: session)

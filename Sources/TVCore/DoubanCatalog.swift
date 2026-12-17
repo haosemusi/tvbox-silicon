@@ -119,6 +119,14 @@ extension DoubanCatalog {
     }
 
     public static func tmdbMatches(_ items: [Item], session: URLSession = .shared) async throws -> TMDBMatches {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.doubanMatches(client, items: items)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct Douban matches failed: \(error.localizedDescription)")
+            }
+        }
         struct Asked: Encodable { let id: String; let title: String; let year: Int?; let kind: String }
         var request = URLRequest(url: TMDBMatch.base.appending(path: "douban/tmdb"), timeoutInterval: 20)
         request.httpMethod = "POST"

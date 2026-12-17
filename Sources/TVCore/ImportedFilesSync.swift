@@ -55,7 +55,11 @@ extension ImportedFiles {
     /// The files the given subscription addresses name that are on this device but don't go to iCloud: past what is left
     /// of the budget, or not text. For Settings, so the viewer knows which ones to add by web address instead.
     @MainActor public static func unsyncedNames(for addresses: [String], budget: Int = syncBudget) -> [String] {
-        let synced = syncedTexts(for: addresses, budget: budget)
+        unsyncedNames(for: addresses, synced: syncedTexts(for: addresses, budget: budget))
+    }
+
+    /// Reuse the actual upload selection, including its site exclusions, without compressing files again.
+    @MainActor public static func unsyncedNames(for addresses: [String], synced: [String: String]) -> [String] {
         var seen: Set<String> = []
         return addresses.compactMap { address in
             guard let url = URL(string: address), let file = file(for: url), FileManager.default.fileExists(atPath: file.path) else { return nil }

@@ -12,6 +12,23 @@ private func page(_ names: [String], pageCount: Int) -> CatalogPage {
                 origin: URL(string: "https://example.com")!)
 }
 
+private actor PosterFillGate {
+    private var entered = false
+    private var released = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    var started: Bool { entered }
+    func wait() async {
+        entered = true
+        if released { return }
+        await withCheckedContinuation { continuation = $0 }
+    }
+    func release() {
+        released = true
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 @MainActor @Test func newestCatalogRequestWins() async {
     let model = CatalogBrowser()
     let older = Task {
@@ -26,6 +43,101 @@ private func page(_ names: [String], pageCount: Int) -> CatalogPage {
     #expect(model.query == "new")
     #expect(model.videos.first?.name == "new")
     #expect(!model.busy)
+}
+
+@MainActor @Test func catalogShowsNamesBeforePostersArrive() async {
+    let base = URL(string: "https://example.com")!
+    let home = CatalogPage(json: [
+        "class": .array([.object(["type_id": .string("movies"), "type_name": .string("Movies")])]),
+        "list": .array([
+            .object(["vod_id": .string("a"), "vod_name": .string("A")]),
+            .object(["vod_id": .string("b"), "vod_name": .string("B")]),
+        ]),
+    ], origin: base)
+    let covered = CatalogPage(json: [
+        "list": .array([
+            .object(["vod_id": .string("a"), "vod_name": .string("A"), "vod_pic": .string("https://img.example.com/a.jpg")]),
+            .object(["vod_id": .string("b"), "vod_name": .string("B"), "vod_pic": .string("https://img.example.com/b.jpg")]),
+        ]),
+    ], origin: base)
+    let gate = PosterFillGate()
+    let model = CatalogBrowser()
+    let loading = Task {
+        await model.load(.home, posters: { _ in
+            await gate.wait()
+            return covered
+        }) { _ in home }
+    }
+    for _ in 0..<100 {
+        if model.loaded { break }
+        await Task.yield()
+    }
+    #expect(model.loaded && !model.busy)
+    #expect(model.videos.map(\.name) == ["A", "B"])
+    #expect(model.videos.allSatisfy { $0.poster == nil })
+    for _ in 0..<100 {
+        if await gate.started { break }
+        await Task.yield()
+    }
+    #expect(await gate.started)
+    await gate.release()
+    await loading.value
+    for _ in 0..<100 {
+        if model.videos.first?.poster != nil { break }
+        await Task.yield()
+    }
+    #expect(model.videos.map { $0.poster?.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg"])
+}
+
+@MainActor @Test func changingCatalogRequestDropsLatePosters() async {
+    let base = URL(string: "https://example.com")!
+    let old = CatalogPage(json: ["list": .array([
+        .object(["vod_id": .string("old"), "vod_name": .string("Old")]),
+    ])], origin: base)
+    let oldCovered = CatalogPage(json: ["list": .array([
+        .object(["vod_id": .string("old"), "vod_name": .string("Old"), "vod_pic": .string("https://img.example.com/old.jpg")]),
+    ])], origin: base)
+    let gate = PosterFillGate()
+    let model = CatalogBrowser()
+    let loadingOld = Task {
+        await model.load(.home, posters: { _ in
+            await gate.wait()
+            return oldCovered
+        }) { _ in old }
+    }
+    for _ in 0..<100 {
+        if await gate.started { break }
+        await Task.yield()
+    }
+    #expect(await gate.started)
+    await model.load(.list(category: nil, query: "new", page: 1)) { _ in
+        CatalogPage(json: ["list": .array([
+            .object(["vod_id": .string("new"), "vod_name": .string("New"), "vod_pic": .string("https://img.example.com/new.jpg")]),
+        ])], origin: base)
+    }
+    await gate.release()
+    await loadingOld.value
+    #expect(model.videos.map(\.id) == ["new"])
+    #expect(model.videos.first?.poster?.absoluteString == "https://img.example.com/new.jpg")
+}
+
+@MainActor @Test func refreshingCatalogKeepsKnownPosters() async {
+    let base = URL(string: "https://example.com")!
+    let seeded = CatalogPage(json: ["list": .array([
+        .object(["vod_id": .string("a"), "vod_name": .string("A"), "vod_pic": .string("https://img.example.com/a.jpg")]),
+    ])], origin: base)
+    let refreshed = CatalogPage(json: ["list": .array([
+        .object(["vod_id": .string("a"), "vod_name": .string("A")]),
+    ])], origin: base)
+    let gate = PosterFillGate()
+    let model = CatalogBrowser()
+    model.seed(videos: seeded.videos, categories: [])
+    await model.load(.home, posters: { page in
+        await gate.wait()
+        return page
+    }) { _ in refreshed }
+    #expect(model.videos.first?.poster?.absoluteString == "https://img.example.com/a.jpg")
+    #expect(!(await gate.started))
 }
 
 @MainActor @Test func catalogFailureKeepsExactRetryRequest() async {

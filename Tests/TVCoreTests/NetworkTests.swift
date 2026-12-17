@@ -152,6 +152,29 @@ private func client() -> HTTPClient {
     #expect(recommended.map { $0.poster?.url.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
 }
 
+@Test func cmsHomeCanShowNamesBeforeFillingPosters() async throws {
+    let base = URL(string: "https://example.com/config.json")!
+    let sub = try Subscription.parse(Data(#"{"sites":[{"key":"cms","type":1,"api":"/cms"}]}"#.utf8), origin: base)
+    let api = CatalogClient(site: sub.sites[0], origin: base, http: client())
+
+    let home = try await api.home(waitForPosters: false)
+    #expect(home.videos.map(\.name) == ["A", "B", "C"])
+    #expect(home.videos.map { $0.poster?.absoluteString } == [nil, nil, "https://img.example.com/c.jpg"])
+    let filledHome = await api.fillingPosters(in: home)
+    #expect(filledHome.videos.map(\.name) == ["A", "B", "C"])
+    #expect(filledHome.videos.map { $0.poster?.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
+
+    let page = try await api.recommendationPage(waitForPosters: false)
+    #expect(page.items.map { $0.poster?.url.absoluteString } == [nil, nil, "https://img.example.com/c.jpg"])
+    let filled = await api.fillingPosters(in: page.items)
+    #expect(filled.map { $0.poster?.url.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
+    if case .detail(let video) = filled.first?.destination {
+        #expect(video.poster?.absoluteString == "https://img.example.com/a.jpg")
+    } else {
+        Issue.record("Expected a detail recommendation")
+    }
+}
+
 @Test @MainActor func watchNowCMSLoadsPostersOnlyWhenItShowsRecommendations() async throws {
     let base = URL(string: "https://example.com/config.json")!
     let config = try Subscription.parse(Data(#"{"sites":[{"key":"category","type":1,"api":"/cms"},{"key":"recommendations","type":1,"api":"/cms-recommendations"}]}"#.utf8), origin: base)
@@ -164,6 +187,12 @@ private func client() -> HTTPClient {
 
     await model.load(client: CatalogClient(site: config.sites[1], origin: base, http: http), subscriptionDate: config.importedAt)
     #expect(model.categories.first?.isRecommendations == true)
+    #expect(model.items.map(\.name) == ["A", "B", "C"])
+    #expect(model.items.map { $0.poster?.url.absoluteString } == [nil, nil, "https://img.example.com/c.jpg"])
+    for _ in 0..<100 {
+        if model.items.first?.poster != nil { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
     #expect(model.items.map { $0.poster?.url.absoluteString } == ["https://img.example.com/a.jpg", "https://img.example.com/b.jpg", "https://img.example.com/c.jpg"])
 }
 

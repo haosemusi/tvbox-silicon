@@ -57,6 +57,17 @@ private extension View {
     }
 }
 
+private struct SourceRow: Identifiable {
+    let sites: ArraySlice<Site>
+    var id: Site.ID { sites[sites.startIndex].id }
+
+    static func rows(_ sites: [Site], columns: Int) -> [SourceRow] {
+        stride(from: 0, to: sites.count, by: columns).map { start in
+            SourceRow(sites: sites[start..<min(start + columns, sites.count)])
+        }
+    }
+}
+
 struct SitesView: View {
     @State private var pendingDeletion: SiteDeletion?
     @Environment(Store.self) private var store
@@ -700,7 +711,7 @@ struct SitesView: View {
     private func tvList(_ group: SourceGroup, config: Subscription, allSites: [Site]) -> some View {
         let sites = filteredSites(group)
         let initial = sites.first(where: { $0.key == picked })?.id ?? sites.first?.id
-        let rows = sourceRows(sites)
+        let rows = SourceRow.rows(sites, columns: twoColumns ? 2 : 1)
         let targetRow = rows.first { $0.sites.contains { $0.id == initial } }?.id
         return ScrollViewReader { proxy in
             ScrollView {
@@ -738,18 +749,6 @@ struct SitesView: View {
             }
         }
         .id(twoColumns)
-    }
-
-    private struct SourceRow: Identifiable {
-        let sites: ArraySlice<Site>
-        var id: Site.ID { sites[sites.startIndex].id }
-    }
-
-    private func sourceRows(_ sites: [Site]) -> [SourceRow] {
-        let count = twoColumns ? 2 : 1
-        return stride(from: 0, to: sites.count, by: count).map { start in
-            SourceRow(sites: sites[start..<min(start + count, sites.count)])
-        }
     }
 
     #endif
@@ -1346,7 +1345,7 @@ struct SiteCard: View {
                 HStack(spacing: 6) {
                     Group {
                         if scrollsName {
-                            RecommendationSourceName(name: label.parts[0])
+                            ScrollingSourceName(name: label.parts[0])
                         } else {
                             Text(label.parts[0]).lineLimit(1)
                         }
@@ -1385,7 +1384,7 @@ struct SiteCard: View {
     private var engine: String? { site.isBuiltIn && !site.isCloudFiles ? L10n.text("Recommended") : nil }
 }
 
-private struct RecommendationSourceName: View {
+private struct ScrollingSourceName: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var nameWidth: CGFloat = 0
     let name: String
@@ -1855,12 +1854,28 @@ struct HiddenSourcesEditor: View {
         return groups.flatMap(\.sites).filter { seen.insert($0.id).inserted && !isHidden($0) }.count
     }
 
-    /// Every hidden source on its own, before the groups (#6603): the page's groups hold shown and hidden sources
-    /// together, so a subscription of a hundred sources buried the few that were hidden and finding one meant
-    /// folding groups and reading down each.
-    private func hiddenOnly(_ groups: [SourceGroup]) -> [Site] {
-        var seen = Set<Site.ID>()
-        return groups.flatMap(\.sites).filter { isHidden($0) && seen.insert($0.id).inserted }
+    private func sourceRows(_ sites: [Site]) -> some View {
+        ForEach(SourceRow.rows(sites, columns: 2)) { row in
+            HStack(spacing: 16) {
+                ForEach(row.sites) { site in
+                    let shown = !isHidden(site)
+                    Button { setHidden([site], shown) } label: {
+                        HiddenSourceRow(site: site, shown: shown)
+                    }
+                    .glassRow()
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .accessibilityAddTraits(shown ? [.isSelected] : [])
+                    .accessibilityIdentifier("sources.hidden.row." + site.key)
+                }
+                if row.sites.count == 1 {
+                    Color.clear.frame(maxWidth: .infinity).accessibilityHidden(true)
+                }
+            }
+            #if os(iOS)
+            .listRowInsets(EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 12))
+            .listRowBackground(Surface())
+            #endif
+        }
     }
 
     var body: some View {
@@ -1868,7 +1883,6 @@ struct HiddenSourcesEditor: View {
         let hiddenCount = groups.flatMap(\.sites).filter(isHidden).count
         let shownTotal = shownCount(groups)
         let failing = notWorking(groups)
-        let hiddenSites = hiddenOnly(groups)
         #if os(tvOS)
         NavigationStack {
             ScrollView {
@@ -1888,21 +1902,6 @@ struct HiddenSourcesEditor: View {
                         TVSettingsAction(title: L10n.text("Hide Sources That Aren't Working (%lld)", failing.count)) { setHidden(failing, true) }
                             .padding(.bottom, 16)
                     }
-                    if !hiddenSites.isEmpty {
-                        Text(L10n.text("%lld hidden", hiddenSites.count)).font(.system(size: 31, weight: .semibold)).lineLimit(1)
-                            .padding(.top, 20).padding(.bottom, 6)
-                            .accessibilityAddTraits(.isHeader)
-                        ForEach(hiddenSites) { site in
-                            let label = SourceLabel(site.name)
-                            Button { setHidden([site], false) } label: {
-                                TVSettingsRowLabel(title: label.parts[0], detail: label.parts.count > 1 ? label.parts.dropFirst().joined(separator: " · ") : nil, value: L10n.text("Hidden")) {
-                                    Image(systemName: "circle").font(.system(size: 30))
-                                }
-                            }
-                            .glassRow()
-                            .accessibilityIdentifier("sources.hidden.onlyRow." + site.key)
-                        }
-                    }
                     ForEach(groups) { group in
                         let hidden = group.sites.filter(isHidden)
                         Text(L10n.text(group.title)).font(.system(size: 31, weight: .semibold)).lineLimit(1)
@@ -1913,18 +1912,7 @@ struct HiddenSourcesEditor: View {
                             TVSettingsAction(title: L10n.text("Hide All")) { setHidden(group.sites, true) }.disabled(hidden.count == group.sites.count)
                         }
                         .focusSection()
-                        ForEach(group.sites) { site in
-                            let shown = !isHidden(site)
-                            let label = SourceLabel(site.name)
-                            Button { setHidden([site], shown) } label: {
-                                TVSettingsRowLabel(title: label.parts[0], detail: label.parts.count > 1 ? label.parts.dropFirst().joined(separator: " · ") : nil, value: shown ? nil : L10n.text("Hidden")) {
-                                    Image(systemName: shown ? "checkmark.circle.fill" : "circle").font(.system(size: 30))
-                                }
-                            }
-                            .glassRow()
-                            .accessibilityAddTraits(shown ? [.isSelected] : [])
-                            .accessibilityIdentifier("sources.hidden.row." + site.key)
-                        }
+                        sourceRows(group.sites)
                     }
                 }
                 .glassRowInsets()
@@ -1958,36 +1946,11 @@ struct HiddenSourcesEditor: View {
                 } footer: {
                     Text(L10n.text("To delete a source, open its context menu in the subscription. Hidden sources can be shown again here."))
                 }
-                if !hiddenSites.isEmpty {
-                    Section {
-                        ForEach(hiddenSites) { site in
-                            Button { setHidden([site], false) } label: { HiddenSourceRow(site: site, shown: false) }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("sources.hidden.onlyRow." + site.key)
-                                #if os(iOS)
-                                .listRowBackground(Surface())
-                                #endif
-                        }
-                    } header: {
-                        Text(L10n.text("%lld hidden", hiddenSites.count)).textCase(nil)
-                    }
-                }
                 ForEach(groups) { group in
                     let hidden = group.sites.filter(isHidden)
                     let folded = collapsed.contains(group.id)
                     Section {
-                        if !folded {
-                            ForEach(group.sites) { site in
-                                let shown = !isHidden(site)
-                                Button { setHidden([site], shown) } label: { HiddenSourceRow(site: site, shown: shown) }
-                                    .buttonStyle(.plain)
-                                    .accessibilityAddTraits(shown ? [.isSelected] : [])
-                                    .accessibilityIdentifier("sources.hidden.row." + site.key)
-                                    #if os(iOS)
-                                    .listRowBackground(Surface())
-                                    #endif
-                            }
-                        }
+                        if !folded { sourceRows(group.sites) }
                     } header: {
                         HStack(spacing: 12) {
                             Button {
@@ -2053,39 +2016,44 @@ struct HiddenSourcesEditor: View {
     }
 }
 
-#if !os(tvOS)
-/// One source in `HiddenSourcesEditor`: a tick while it is shown, its icon and name, and the health dot the
-/// source cards show, so the ones that stopped working stand out.
+/// Keep the checkmark and health dot still while each part of a long name scrolls within its column.
 private struct HiddenSourceRow: View {
     @Environment(Store.self) private var store
     let site: Site
     let shown: Bool
+
     var body: some View {
         let label = SourceLabel(site.name)
-        HStack(spacing: 12) {
+        HStack(spacing: 6) {
             Image(systemName: shown ? "checkmark.circle.fill" : "circle").font(.title3)
                 .foregroundStyle(shown ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.secondary))
-            SourceIcon(site: site, label: label, size: 32).opacity(shown ? 1 : 0.45)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(label.parts[0]).font(.body.weight(.medium)).lineLimit(1)
+                .accessibilityHidden(true)
+            #if !os(tvOS)
+            SourceIcon(site: site, label: label, size: 28).opacity(shown ? 1 : 0.45)
+            #endif
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    ScrollingSourceName(name: label.parts[0])
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(shown ? Color.primary : Color.secondary)
                     SourceHealthDot(status: store.health(of: site))
                 }
-                // The rest of the name, as on the source's card: a subscription often lists many "漫剧" (#1262).
-                if label.parts.count > 1 {
-                    Text(label.parts.dropFirst().joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !shown || label.parts.count > 1 {
+                    HStack(spacing: 4) {
+                        if !shown { Text(L10n.text("Hidden")).fixedSize() }
+                        if label.parts.count > 1 {
+                            ScrollingSourceName(name: label.parts.dropFirst().joined(separator: " · "))
+                        }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Spacer(minLength: 8)
-            if !shown { Text(L10n.text("Hidden")).font(.caption).foregroundStyle(.secondary) }
         }
-        .padding(.vertical, 3)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
-#endif
 
 struct SiteView: View {
     @Environment(Store.self) private var store
@@ -3345,7 +3313,7 @@ struct VideoDetailView: View {
     /// iPad's Play Automatically started this page's video already: coming back to the page doesn't start it again.
     @State private var autoPlayed = false
     /// Decide once per playback, so manually leaving full screen survives episode changes.
-    @State private var fullScreenOnStart = false
+    @State private var decidedStartLayout = false
     /// The source's config center, open in the app (`ConfigCenterView`).
     @State private var showsConfigCenter = false
     /// Douban comments open under the playing picture instead of covering the watch page.
@@ -3353,6 +3321,9 @@ struct VideoDetailView: View {
     #endif
     @State private var requestTask: Task<Void, Never>?
     @State private var detail: Video?
+    /// Filled after the detail and its episode names are already on screen.
+    @State private var episodeInfoTask: Task<Void, Never>?
+    @State private var cloudLinksTask: Task<Void, Never>?
     /// Short labels (第1集) for lines whose episode names are file names, by episode id (#318). Display only.
     @State private var episodeLabels: [Episode.ID: String] = [:]
     /// Resolution and size read from file names (4K · 5.2G, #620), or their media badges, under the episodes' names.
@@ -3411,9 +3382,11 @@ struct VideoDetailView: View {
     /// The app's own sign-in for a drive whose login expired, offered from the playback banner (#3514).
     @State private var ownDriveSignIn: CloudProvider?
     @State private var choosingDownloads = false
+    #if os(tvOS)
     @State private var showingCloudLinks = false
-    @State private var detailCloudLinks: [CloudShareLink]?
-    /// Shows a checkmark after the resource link is copied, so the sheet says the tap worked.
+    #endif
+    @State private var cloudLinks: [CloudShareLink] = []
+    /// Shared by the detail actions and the all-episodes sheet.
     @State private var copiedDriveLink = false
     @State private var sourceSeasons: [SeasonTitles.Found]?
     /// How many episodes were just queued, shown briefly under the header.
@@ -3421,7 +3394,6 @@ struct VideoDetailView: View {
     /// TMDB's details for the video (TMDBViews.swift). The page shows the source's own until they are in, then fades them in.
     @State private var tmdb = TMDBLookup()
     @AppStorage(TMDBMatch.key) private var looksUpTMDB = TMDBMatch.defaultEnabled
-    @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
     private var tmdbSettings = TMDBDisplaySettings()
     private var tmdbDisplay: TMDBDisplay { tmdbSettings.display }
     private var matchedDetails: TMDBMatch.Details? { looksUpTMDB ? tmdb.details : nil }
@@ -3434,7 +3406,6 @@ struct VideoDetailView: View {
     private var showsTMDBEpisodes: Bool {
         (looksUpTMDB || embed != nil) && tmdbDisplay.showsEpisodeMetadata(synopsisByDefault: embed != nil)
     }
-    private var cloudLinks: [CloudShareLink] { detailCloudLinks ?? CloudShareLink.links(in: [video]) }
     @State private var sourceDouban: DoubanRating.Match?
     @State private var editingDouban = false
     private var flags: [String] {
@@ -3521,7 +3492,11 @@ struct VideoDetailView: View {
         .screenBackdrop()
         #endif
         // Media Badges turned on or off in Settings while this page waits under it.
-        .onChange(of: showsMediaBadges) { _, _ in if let episodes = detail?.episodes { Task { await workOutEpisodeInfo(episodes) } } }
+        .onChange(of: showsMediaBadges) { _, _ in
+            guard let episodes = detail?.episodes else { return }
+            episodeInfoTask?.cancel()
+            episodeInfoTask = Task { await workOutEpisodeInfo(episodes) }
+        }
         // Apple TV's Bilibili video page sets its title in its hero; a bar over it only repeated it.
         // Apple TV's pages set their title in their hero; a bar over it only repeated it.
         .screenTitle(video.displayName, shown: false).task {
@@ -3557,7 +3532,11 @@ struct VideoDetailView: View {
             if UserDefaults.standard.bool(forKey: "qaDownloadPicker") { choosingDownloads = true }
             #endif
         }
-        .onDisappear { requestTask?.cancel() }
+        .onDisappear {
+            requestTask?.cancel()
+            episodeInfoTask?.cancel()
+            cloudLinksTask?.cancel()
+        }
         .task(id: looksUpTMDB ? detail?.id ?? "" : nil) { await startTMDB() }
         .task(id: shouldFindSourceSeasons) { await findSourceSeasons() }
         .task(id: "\(detail?.id ?? "")|\(searchesDouban)") {
@@ -3599,7 +3578,6 @@ struct VideoDetailView: View {
             CatPawSignInView(client: client, provider: pending.provider) { retryAfterSignIn() }
         }
         #else
-        .sheet(isPresented: $showingCloudLinks) { VideoCloudLinksSheet(links: cloudLinks) }
         .sheet(item: $bundleSignIn) { pending in
             CatPawSignInView(client: client, provider: pending.provider) { retryAfterSignIn() }
         }
@@ -3891,21 +3869,49 @@ struct VideoDetailView: View {
     /// thread: a line can hold thousands of episodes.
     private func workOutEpisodeInfo(_ episodes: [Episode]) async {
         let badges = showsMediaBadges
-        (episodeLabels, episodeDetails, lineTags) = await Task.detached(priority: .userInitiated) {
+        let result = await Task.detached(priority: .userInitiated) {
             let labels = EpisodeLabels.labels(episodes)
-            return (labels, EpisodeFileInfo.details(episodes, labels: labels, badges: badges), EpisodeFileInfo.lineTags(episodes))
+            return (labels: labels,
+                    details: EpisodeFileInfo.details(episodes, labels: labels, badges: badges),
+                    tags: EpisodeFileInfo.lineTags(episodes))
         }.value
+        guard !Task.isCancelled, detail?.episodes == episodes else { return }
+        episodeLabels = result.labels
+        episodeDetails = result.details
+        lineTags = result.tags
+    }
+    /// The page shows the detail and its episode names first. Labels, media facts and cloud links fill in afterwards.
+    private func refreshDetailAuxiliaries(for value: Video) {
+        episodeInfoTask?.cancel()
+        cloudLinksTask?.cancel()
+        episodeLabels = [:]
+        episodeDetails = [:]
+        lineTags = [:]
+        cloudLinks = []
+        let episodes = value.episodes
+        episodeInfoTask = Task { await workOutEpisodeInfo(episodes) }
+        let videos = [video, value]
+        cloudLinksTask = Task {
+            let links = await Task.detached(priority: .userInitiated) { () -> [CloudShareLink] in
+                CloudShareLink.resourceLinks(in: videos)
+            }.value
+            guard !Task.isCancelled, detail == value else { return }
+            cloudLinks = links
+        }
     }
     /// The video's own name and remarks (「4K 杜比视界」) with what the line shown says: the badges under the title.
-    private var mediaBadges: [MediaBadge] {
-        guard showsMediaBadges else { return [] }
+    private var mediaBadges: (resolution: String?, others: [MediaBadge]) {
+        guard showsMediaBadges else { return (nil, []) }
         let video = currentVideo()
-        return MediaTags.best([MediaTags(video.name), MediaTags(video.remarks), lineTags[activeFlag] ?? MediaTags()]).badges
+        var tags = MediaTags.best([MediaTags(video.name), MediaTags(video.remarks), lineTags[activeFlag] ?? MediaTags()])
+        // Keep the resolution beside the source name, above the ratings.
+        let resolution = tags.resolution?.label
+        tags.resolution = nil
+        return (resolution, tags.badges)
     }
-    @ViewBuilder private func mediaBadgeRow(size: CGFloat = MediaBadgeMetrics.header) -> some View {
-        let badges = mediaBadges
+    @ViewBuilder private func mediaBadgeRow(_ badges: [MediaBadge]) -> some View {
         if !badges.isEmpty {
-            MediaBadgeRow(badges: badges, size: size).transition(.opacity).accessibilityIdentifier("detail.mediaBadges")
+            MediaBadgeRow(badges: badges, size: MediaBadgeMetrics.header).transition(.opacity).accessibilityIdentifier("detail.mediaBadges")
         }
     }
     /// `keptForPage`: the page was built again on a stack it never left (Apple TV builds a tab's pages again when the
@@ -3925,13 +3931,6 @@ struct VideoDetailView: View {
             let value: Video
             if let kept { value = kept } else { value = try await client.detail(video.id, cached: client.site.type == 3 || client.site.type == 4) }
             try Task.checkCancellation()
-            // Worked out once, off the main thread: a line can hold thousands of episodes.
-            async let links = Task.detached(priority: .userInitiated) { [video] in
-                CloudShareLink.links(in: [value, video])
-            }.value
-            await workOutEpisodeInfo(value.episodes)
-            detailCloudLinks = await links
-            try Task.checkCancellation()
             detail = value
             if let routePage { LoadedDetails.shared.keep(value, page: routePage, id: video.id) }
             // A detail that loads with no episodes is as unplayable as one that failed to load (#3524):
@@ -3942,6 +3941,7 @@ struct VideoDetailView: View {
             // seasons (#5329), else on one that can play: not one from a drive the viewer has no
             // way to sign in to.
             if selectedFlag == nil { selectedFlag = watchedFlag ?? seasonFlag ?? CloudDrive.preferredFlag(flags) }
+            refreshDetailAuxiliaries(for: value)
             #if os(tvOS)
             Task { try? await Task.sleep(for: .milliseconds(100)); playFocused = true }
             #endif
@@ -4005,19 +4005,19 @@ struct VideoDetailView: View {
         Task { await store.refreshCatPawSources(for: client) }
     }
     #endif
-    /// TMDB's story when it has one, else the source's synopsis.
+    /// The source's own synopsis when it has one; TMDB's story only fills in for a source that sent none.
     private func synopsisText(_ detail: Video) -> String {
-        // Shown in the app's script (`ContentText`): TMDB's story when it has one (its zh-TW may be
-        // missing and fall back), else the source's own synopsis, which sources write in Simplified.
-        if tmdbDisplay.shows(.overview), let story = matchedDetails?.story, !story.isEmpty,
-           !keepsSourceIntro || detail.synopsis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // The Bilibili source adds a video's hot comments to its synopsis; the page lists its comments itself.
+        var source = detail.synopsis
+        if client.site.isBilibili, BilibiliAPI.isVideo(detail.id), let range = detail.synopsis.range(of: "—— 热门评论 ——") {
+            source = String(detail.synopsis[..<range.lowerBound])
+        }
+        if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return ContentText.display(source) }
+        // TMDB's zh-TW may be missing and fall back; the source's own synopsis is usually Simplified.
+        if tmdbDisplay.shows(.overview), let story = matchedDetails?.story, !story.isEmpty {
             return ContentText.display(story)
         }
-        // The Bilibili source adds a video's hot comments to its synopsis; the page lists its comments itself.
-        if client.site.isBilibili, BilibiliAPI.isVideo(detail.id), let range = detail.synopsis.range(of: "—— 热门评论 ——") {
-            return ContentText.display(String(detail.synopsis[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        return detail.displaySynopsis
+        return ""
     }
     /// The Bilibili source's UP主: the director it links to their space (`up_<mid>`).
     private var bilibiliCreator: (mid: Int, name: String)? {
@@ -4166,15 +4166,15 @@ struct VideoDetailView: View {
         #endif
     }
     /// TMDB's backdrop banner once its picture is in, the source's cover and title until then.
-    @ViewBuilder private var tmdbHero: some View {
+    @ViewBuilder private func tmdbHero(resolution: String?) -> some View {
         if let details = tmdb.ratedDetails, let backdrop = tmdbBackdrop, backdrop == loadedBackdrop {
             let banner = TMDBBanner(details: details, backdrop: backdrop, unmatched: tmdb.answer?.unmatched ?? "",
-                                    source: sourceName, douban: doubanScoreLink, fetchesDouban: false,
+                                    source: sourceName, resolution: resolution, douban: doubanScoreLink, fetchesDouban: false,
                                     display: tmdbDisplay, sourceTitle: currentVideo().name, sourceFacts: sourceFacts) { playControl }
             banner.frame(height: bannerHeight).transition(.opacity)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                hero
+                hero(resolution: resolution)
                 if !ratingFacts.isEmpty { Text(ratingFacts).foregroundStyle(.secondary).lineLimit(1) }
             }.transition(.opacity)
         }
@@ -4281,13 +4281,13 @@ struct VideoDetailView: View {
                 ViewThatFits(in: .horizontal) {
                     #if os(iOS)
                     // Change Source named where there is room (an iPad): the bare magnifying glass wasn't found (#3728).
-                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton(labeled: true) }
+                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; searchOtherSourcesButton(labeled: true); cloudLinkButton }
                     #endif
-                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton() }
-                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton() }
+                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: false); videoFavoriteButton; searchOtherSourcesButton(); cloudLinkButton }
+                    HStack(spacing: 10) { playButton(first, continuation: continues); downloadButton(iconOnly: true); videoFavoriteButton; searchOtherSourcesButton(); cloudLinkButton }
                     VStack(alignment: .leading, spacing: 8) {
                         playButton(first, continuation: continues)
-                        HStack(spacing: 8) { downloadButton(iconOnly: true); videoFavoriteButton; cloudLinkButton; searchOtherSourcesButton() }
+                        HStack(spacing: 8) { downloadButton(iconOnly: true); videoFavoriteButton; searchOtherSourcesButton(); cloudLinkButton }
                     }
                 }
             } else {
@@ -4297,9 +4297,9 @@ struct VideoDetailView: View {
                     // Without a button here nothing on the page could take focus, and Back did nothing at all.
                     goBackButton(prominent: true).focused($playFocused)
                     #endif
-                    cloudLinkButton
                     videoFavoriteButton
                     searchOtherSourcesButton()
+                    cloudLinkButton
                 }
             }
         } else if error == nil {
@@ -4348,12 +4348,50 @@ struct VideoDetailView: View {
         .controlButton().appControlSize(.large).accessibilityLabel(L10n.text("Cache"))
     }
     @ViewBuilder private var cloudLinkButton: some View {
+        #if os(tvOS)
         if !cloudLinks.isEmpty {
             Button { showingCloudLinks = true } label: { Text(Image(systemName: "link")).font(.headline).fixedSize() }
                 .controlButton().appControlSize(.large)
                 .accessibilityLabel(L10n.text("Cloud Links")).accessibilityIdentifier("detail.cloudLinks")
         }
+        #else
+        copyLinkAction { Text(Image(systemName: copyLinkSymbol)).font(.headline).fixedSize() }
+            .controlButton().appControlSize(.large)
+        #endif
     }
+
+    #if !os(tvOS)
+    private var copyLinkSymbol: String { copiedDriveLink ? "checkmark" : "doc.on.doc" }
+    private var copyLinkTitle: String { L10n.text(copiedDriveLink ? "Copied" : "Copy Link") }
+
+    private var copyLinkPlate: some View {
+        copyLinkAction { WatchPlateLabel(symbol: copyLinkSymbol, caption: copyLinkTitle) }
+            .buttonStyle(.plain)
+    }
+
+    private func copyLinkAction<Label: View>(@ViewBuilder label: () -> Label) -> some View {
+        let links = cloudLinks
+        return Group {
+            if links.count == 1, let link = links.first {
+                Button { copyCloudLink(link) } label: { label() }
+            } else if !links.isEmpty {
+                Menu {
+                    ForEach(links) { link in
+                        Button { copyCloudLink(link) } label: {
+                            Text(link.provider)
+                            if links.contains(where: { $0.provider == link.provider && $0.id != link.id }) {
+                                Text(link.url.absoluteString)
+                            }
+                        }
+                    }
+                } label: { label() }
+                .menuStyle(.button).menuIndicator(.hidden)
+            }
+        }
+        .accessibilityLabel(copyLinkTitle).accessibilityIdentifier("detail.cloudLinks").help(copyLinkTitle)
+    }
+    #endif
+
     /// Icon-only, beside Play and Download. An empty heart keeps the control color; a saved one is rose.
     /// Set as text in their font, so the button is as tall as theirs: a bare image made a smaller one on Apple TV.
     private var videoFavoriteButton: some View {
@@ -4438,9 +4476,9 @@ struct VideoDetailView: View {
     }
     /// The source's cover in TMDB's banner shape, so the page keeps its layout when TMDB's backdrop fades in, and for
     /// titles TMDB doesn't have.
-    private var hero: some View {
+    private func hero(resolution: String?) -> some View {
         PosterBanner(poster: video.poster, headers: video.posterHeaders, title: ContentText.display(detailTitle), subtitle: video.displayRemarks,
-                     source: sourceName,
+                     source: sourceName, resolution: resolution,
                      ratings: DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: TMDBBannerMetrics.badge),
                      aspect: $artAspect) { playControl }
             .frame(height: bannerHeight)
@@ -4478,10 +4516,11 @@ struct VideoDetailView: View {
     }
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
+            let badges = mediaBadges
             // TMDB's banner at any width, so a matched title's page looks the same everywhere.
             if isWide || hasBackdrop {
-                tmdbHero
-                mediaBadgeRow()
+                tmdbHero(resolution: badges.resolution)
+                mediaBadgeRow(badges.others)
                 playbackBanner
                 tmdbStatus
                 tagCapsules
@@ -4498,11 +4537,11 @@ struct VideoDetailView: View {
                     MinHeightLayout(minHeight: posterWidth * 1.5) {
                         VStack(alignment: .leading, spacing: 12) {
                             compactDetailTitle
-                            VideoSourceFacts(facts: heroFacts, source: sourceName)
+                            VideoSourceFacts(facts: heroFacts, source: sourceName, resolution: badges.resolution)
                                 .font(.subheadline).foregroundStyle(.secondary)
                             DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 15).transition(.opacity)
                             tagCapsules
-                            mediaBadgeRow()
+                            mediaBadgeRow(badges.others)
                             Spacer(minLength: 0)
                             playControl
                         }
@@ -5006,8 +5045,8 @@ struct VideoDetailView: View {
     /// episodes scrolling below it. Full Screen grows the same player over the page, so playback carries on.
     @ViewBuilder private var watchBody: some View {
         let playerWidth = containerWidth > 0 ? containerWidth : 390
-        let picture = playerSession?.subtitles.pictureSize ?? .zero
-        let playerHeight = PictureShape.height(forWidth: playerWidth, picture: picture)
+        // Keep the inline player at 16:9 while loading and across episodes of different shapes.
+        let playerHeight = playerWidth * 9 / 16
         // Place the player and the scroll viewport in one layout. In particular an
         // inline failure's controls must not draw over the first line of the title.
         VStack(spacing: 0) {
@@ -5068,22 +5107,18 @@ struct VideoDetailView: View {
         }
         .onChange(of: watchChannel == nil) { _, ended in
             playerStarted = false
-            if ended { playerSession = nil }
-            if ended && fullScreen { setFullScreen(landscape: false) }
-            guard !ended else { fullScreenOnStart = false; return }
-            // Short dramas expand the existing player upright, even with Start in Full Screen off.
-            fullScreenOnStart = startsFullScreen && !fullScreen
-            if isShortDrama {
-                if !fullScreen { setFullScreen(landscape: false) }
-            } else {
+            if ended {
+                playerSession = nil
+                if fullScreen { setFullScreen(landscape: false) }
+                decidedStartLayout = false
+            } else if !isShortDrama {
                 phoneTurned()
             }
         }
-        .onChange(of: playerStarted) { _, started in
-            guard started, fullScreenOnStart else { return }
-            fullScreenOnStart = false
-            guard !fullScreen, let session = playerSession, session.error == nil else { return }
-            setFullScreen(landscape: session.pictureLandscape ?? true)
+        .onChange(of: startLayout, initial: true) { _, layout in
+            guard let layout, !decidedStartLayout, !fullScreen else { return }
+            decidedStartLayout = true
+            if layout != .inline { setFullScreen(landscape: layout == .landscape) }
         }
         .sheet(isPresented: $showsAllEpisodes) { allEpisodes }
     }
@@ -5117,17 +5152,42 @@ struct VideoDetailView: View {
         return PlaybackWait(message: progress.title, caption: progress.fraction?.formatted(.percent.precision(.fractionLength(0))))
     }
 
+    private enum StartLayout { case inline, portrait, landscape }
+
+    /// A resume can start before the source returns its tags. For an unlabelled series, wait for
+    /// the displayed picture size, which may arrive separately from the first frame.
+    private var startLayout: StartLayout? {
+        guard !decidedStartLayout, !fullScreen, watchChannel != nil else { return nil }
+        if isShortDrama { return .portrait }
+        guard let session = playerSession, session.error == nil else { return nil }
+        let size = session.mpv.map { CGSize(width: $0.media.width, height: $0.media.height) }
+            ?? session.subtitles.pictureSize
+        let landscape = PictureShape.landscape(size)
+        if playerStarted, startsFullScreen {
+            return (session.pictureLandscape ?? landscape ?? true) ? .landscape : .portrait
+        }
+        guard detail != nil else { return nil }
+        guard isShortDramaSource || activeEpisodes.count > 1 else { return startsFullScreen ? nil : .inline }
+        if landscape == false { return .portrait }
+        guard playerStarted, let wide = session.pictureLandscape ?? landscape else { return nil }
+        return wide ? .inline : .portrait
+    }
+
+    private var isShortDramaSource: Bool {
+        client.site.name.contains("短剧") || client.site.name.contains("短劇")
+    }
+
     private var isShortDrama: Bool {
         let tags: [String?] = [video.category, detail?.category, video.remarks, detail?.remarks, video.name, detail?.name]
         let labels = tags.compactMap { $0 }
         if labels.contains(where: { $0.contains("短剧") || $0.contains("短劇") }) { return true }
         // A dedicated short-drama source may omit the category. Prefer explicit programme categories.
         guard (detail?.category ?? "").isEmpty, (video.category ?? "").isEmpty else { return false }
-        return client.site.name.contains("短剧") || client.site.name.contains("短劇")
+        return isShortDramaSource
     }
 
     private func setFullScreen(landscape: Bool) {
-        fullScreenOnStart = false
+        decidedStartLayout = true
         let entering = !fullScreen
         // A button's Full Screen stays until the viewer leaves it; turning the phone back upright ends only a
         // Full Screen the turning opened.
@@ -5233,11 +5293,12 @@ struct VideoDetailView: View {
 
     private var watchTitleBlock: some View {
         VStack(alignment: .leading, spacing: 6) {
+            let badges = mediaBadges
             compactDetailTitle
-            VideoSourceFacts(facts: heroFacts, source: sourceName)
+            VideoSourceFacts(facts: heroFacts, source: sourceName, resolution: badges.resolution)
                 .font(.footnote).foregroundStyle(.secondary)
             DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 14).transition(.opacity)
-            mediaBadgeRow()
+            mediaBadgeRow(badges.others)
         }
     }
 
@@ -5307,12 +5368,9 @@ struct VideoDetailView: View {
                 WatchPlateLabel(symbol: "heart", caption: saved ? L10n.text("Saved") : L10n.text("Favorite"), on: saved)
             }
             .accessibilityLabel(title).accessibilityIdentifier("detail.favorite")
-            if !cloudLinks.isEmpty {
-                Button { showingCloudLinks = true } label: { WatchPlateLabel(symbol: "link", caption: L10n.text("Link")) }
-                    .accessibilityLabel(L10n.text("Cloud Links")).accessibilityIdentifier("detail.cloudLinks")
-            }
             Button { changeSource() } label: { WatchPlateLabel(symbol: "magnifyingglass", caption: L10n.text("Change Source")) }
                 .accessibilityLabel(L10n.text("Change Source")).accessibilityIdentifier("detail.searchOtherSources")
+            copyLinkPlate
         }
         .buttonStyle(.plain)
         .padding(.leading, -7)
@@ -5673,20 +5731,13 @@ extension VideoDetailView {
         }
     }
 
-    /// The share address of the resource the chosen line plays from, not one of its episodes' addresses. A catalog can
-    /// give each episode a share of its own; one that repeats the resource on every episode has no other address, and
-    /// that one is copied.
+    /// Only offer a one-tap shortcut in All when the line's drive has an unambiguous root.
     private var activeDriveLink: CloudShareLink? {
         guard let drive = NetdiskLine(flag: activeFlag) else { return nil }
-        for address in [video.id, currentVideo().id] where !address.isEmpty {
-            if let link = CloudShareLink.link(in: address),
-               let host = link.url.host()?.lowercased(), drive.hosts.contains(host) { return link }
-        }
         let links = cloudLinks.filter { link in
             link.url.host().map { drive.hosts.contains($0.lowercased()) } ?? false
         }
-        if let first = links.first, links.allSatisfy({ $0.url == first.url }) { return first }
-        return nil
+        return links.count == 1 ? links.first : nil
     }
 
     /// `-qaAllEpisodes large`: All opens at full height (debug builds).
@@ -5742,8 +5793,7 @@ extension VideoDetailView {
                 #endif
                 if let link = activeDriveLink {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button(L10n.text(copiedDriveLink ? "Copied" : "Copy Link"),
-                               systemImage: copiedDriveLink ? "checkmark" : "doc.on.doc") { copyCloudLink(link) }
+                        Button(copyLinkTitle, systemImage: copyLinkSymbol) { copyCloudLink(link) }
                             .accessibilityLabel(L10n.text("Copy Link"))
                             .accessibilityIdentifier("episodes.copyLink")
                     }
@@ -6598,10 +6648,11 @@ extension VideoDetailView {
             .frame(maxWidth: 1200, alignment: .leading)
             VStack(alignment: .leading, spacing: 12) {
                 HeroTitleArt(logo: tmdbLogo, name: detailTitle)
-                VideoSourceFacts(facts: heroFacts, source: sourceName)
+                let badges = mediaBadges
+                VideoSourceFacts(facts: heroFacts, source: sourceName, resolution: badges.resolution)
                     .font(.system(size: 28, weight: .medium)).foregroundStyle(.white.opacity(0.7))
                 DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 24)
-                mediaBadgeRow().opacity(0.85)
+                mediaBadgeRow(badges.others).opacity(0.85)
                 if let tagline = tmdbTagline, !tagline.isEmpty {
                     Text(tagline).font(.system(size: 26).italic()).lineLimit(1).opacity(0.6)
                 }
@@ -6830,6 +6881,12 @@ private struct TVCoverBackdrop: View {
     /// Past the hero: frosted, so the rows read over it.
     var frosted = false
     @State private var image: CGImage?
+    /// The picture shown sharp in the corner: a portrait poster, which the blur alone would hide
+    /// (a title without TMDB's backdrop has only the source's poster).
+    private var shownPoster: CGImage? {
+        guard let image, CGFloat(image.width) / CGFloat(max(1, image.height)) < 1.3 else { return nil }
+        return image
+    }
     var body: some View {
         ZStack {
             Color.black
@@ -6840,6 +6897,23 @@ private struct TVCoverBackdrop: View {
                     .blur(radius: landscape ? 0 : 60, opaque: true)
                     .saturation(landscape ? 1 : 1.25)
                     .transition(.opacity)
+            }
+            if let poster = shownPoster {
+                // Sharp from the top trailing corner, its leading edge and foot fading into the blur, as on the Mac.
+                GeometryReader { proxy in
+                    Image(decorative: poster, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                        .frame(maxWidth: proxy.size.width * 0.55, maxHeight: proxy.size.height * 0.86)
+                        .mask {
+                            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.4)],
+                                           startPoint: .leading, endPoint: .trailing)
+                        }
+                        .mask {
+                            LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+                .transition(.opacity)
             }
             LinearGradient(stops: [.init(color: .black.opacity(0.85), location: 0), .init(color: .black.opacity(0.55), location: 0.5),
                                    .init(color: .clear, location: 0.85)], startPoint: .leading, endPoint: .trailing)
@@ -6875,6 +6949,7 @@ extension VideoDetailView {
 struct VideoSourceFacts: View {
     let facts: String
     let source: String?
+    var resolution: String? = nil
 
     var body: some View {
         if let source {
@@ -6884,6 +6959,10 @@ struct VideoSourceFacts: View {
                     Text("·").accessibilityHidden(true)
                 }
                 Text(source).lineLimit(1).layoutPriority(1)
+                if let resolution {
+                    MediaBadgeLabel(text: resolution, size: MediaBadgeMetrics.header)
+                        .layoutPriority(2).accessibilityIdentifier("detail.resolution")
+                }
             }
         } else if !facts.isEmpty {
             Text(facts).lineLimit(2)
@@ -6891,54 +6970,26 @@ struct VideoSourceFacts: View {
     }
 }
 
+#if os(tvOS)
 private struct VideoCloudLinksSheet: View {
     @Environment(\.dismiss) private var dismiss
     let links: [CloudShareLink]
-    #if !os(tvOS)
-    @State private var copied: CloudShareLink.ID?
-    #endif
 
     var body: some View {
         NavigationStack {
             List(links) { link in
-                #if os(tvOS)
-                NavigationLink { scan(link) } label: { row(link) }
-                #else
-                Button { copy(link) } label: {
-                    HStack(spacing: 12) {
-                        row(link)
-                        Spacer(minLength: 8)
-                        Image(systemName: copied == link.id ? "checkmark" : "document.on.document")
-                            .foregroundStyle(Brand.accent).accessibilityHidden(true)
+                NavigationLink { scan(link) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(link.provider).font(.headline)
+                        Text(link.url.absoluteString).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                #endif
             }
             .navigationTitle(L10n.text("Cloud Links"))
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { dismiss() } } }
         }
-        #if os(iOS)
-        .presentationDetents([.medium, .large])
-        #elseif os(macOS)
-        .frame(minWidth: 480, minHeight: 300)
-        #endif
     }
 
-    private func row(_ link: CloudShareLink) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(link.provider).font(.headline)
-            Text(link.url.absoluteString).font(.subheadline).foregroundStyle(.secondary)
-            #if !os(tvOS)
-            if copied == link.id {
-                Text(L10n.text("Copied to the clipboard.")).font(.footnote).foregroundStyle(Brand.accent)
-            }
-            #endif
-        }
-    }
-
-    #if os(tvOS)
     private func scan(_ link: CloudShareLink) -> some View {
         VStack(spacing: 24) {
             if let code = QRCode.image(link.url.absoluteString, scale: 8) {
@@ -6951,18 +7002,8 @@ private struct VideoCloudLinksSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(link.provider)
     }
-    #else
-    private func copy(_ link: CloudShareLink) {
-        #if os(macOS)
-        NSPasteboard.general.clearContents()
-        guard NSPasteboard.general.setString(link.url.absoluteString, forType: .string) else { return }
-        #else
-        UIPasteboard.general.string = link.url.absoluteString
-        #endif
-        copied = link.id
-    }
-    #endif
 }
+#endif
 
 #if os(macOS)
 // MARK: The Mac's video page
@@ -7044,10 +7085,11 @@ extension VideoDetailView {
             VStack(alignment: .leading, spacing: 8) {
                 HeroTitleArt(logo: tmdbLogo, name: detailTitle,
                              fontSize: 40, logoHeight: 96, logoMaxWidth: 420, textMaxWidth: 760)
-                VideoSourceFacts(facts: heroFacts, source: sourceName)
+                let badges = mediaBadges
+                VideoSourceFacts(facts: heroFacts, source: sourceName, resolution: badges.resolution)
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.75))
                 DetailRatingRow(douban: doubanScoreLink, values: ratingValues, size: 15)
-                mediaBadgeRow().opacity(0.85)
+                mediaBadgeRow(badges.others).opacity(0.85)
                 if let tagline = tmdbTagline, !tagline.isEmpty {
                     Text(tagline).font(.system(size: 14).italic()).lineLimit(1).opacity(0.6)
                 }
@@ -7067,10 +7109,7 @@ extension VideoDetailView {
                     .disabled(detail == nil)
                     // On even when the source gave no episodes: that is when another source is wanted (#2434).
                     MacPlate(symbol: "magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources") { changeSource() }
-                    if !cloudLinks.isEmpty {
-                        MacPlate(symbol: "link", caption: L10n.text("Link"), id: "detail.cloudLinks") { showingCloudLinks = true }
-                            .accessibilityLabel(L10n.text("Cloud Links"))
-                    }
+                    copyLinkPlate
                 }
             }
         } side: {

@@ -125,12 +125,12 @@ struct WatchNowTVHeader<SourceControl: View>: View {
                 if TVBack.usesFloatingSidebar { TVSidebarLabelSpace(section: .home) }
                 sourceControl()
                 Spacer(minLength: 0)
-                WatchNowHistoryButton().glassPill().fixedSize()
-                    .focused(focus, equals: .history)
                 AssistantTVButton()
                     .focused(focus, equals: .assistant)
                 WatchNowTVSizeButton(size: $size)
                     .focused(focus, equals: .posterSize)
+                WatchNowHistoryButton().glassPill()
+                    .focused(focus, equals: .history)
                 WatchNowSearchButton().glassPill()
                     .focused(focus, equals: .search)
             }
@@ -357,6 +357,7 @@ struct WatchNowTVCategoryRail: View {
     struct Row { var videos: [Video]; var date: Date }
     private(set) var rows: [String: Row] = [:]
     @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var posterTasks: [String: Task<Void, Never>] = [:]
 
     static func key(category: String, client: CatalogClient) -> String { "\(client.origin)|\(client.site.key)|\(category)" }
 
@@ -371,14 +372,37 @@ struct WatchNowTVCategoryRail: View {
                 // away calls past the few it holds: wait and ask again, or the row would be gone for ten minutes.
                 let page = try await PluginQueue.retrying { try await client.list(category: category, query: "", page: 1) }
                 var seen = Set<String>()
-                let videos = page.videos.filter { seen.insert($0.id).inserted }
+                let fresh = page.videos.filter { seen.insert($0.id).inserted }
+                let previous = Dictionary((rows[key]?.videos ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let videos = fresh.map { video in
+                    guard video.poster == nil, let old = previous[video.id], old.poster != nil else { return video }
+                    return video.keepingPoster(old.poster, headers: old.posterHeaders)
+                }
+                posterTasks.removeValue(forKey: key)?.cancel()
                 if rows[key]?.videos != videos { rows[key] = Row(videos: videos, date: Date()) } else { rows[key]?.date = Date() }
+                fillPosters(for: key, videos: videos, client: client)
             } catch {
                 Diagnostics.shared.failure("catalog", "watch now row \(client.reportContext)", error)
                 // Keep covers already shown; a row that never loaded goes away.
                 if rows[key] == nil { rows[key] = Row(videos: [], date: Date()) }
             }
-            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key { rows[oldest] = nil }
+            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key {
+                posterTasks.removeValue(forKey: oldest)?.cancel()
+                rows[oldest] = nil
+            }
+        }
+    }
+
+    /// A category row shows its names as soon as the list answers, then fills any CMS covers that were left out.
+    private func fillPosters(for key: String, videos: [Video], client: CatalogClient) {
+        guard client.site.type == 1, videos.contains(where: { $0.poster == nil }) else { return }
+        posterTasks[key] = Task { [weak self] in
+            let filled = await client.fillingPosters(in: videos)
+            guard !Task.isCancelled, let self, let existing = self.rows[key], existing.videos == videos else { return }
+            var current = existing
+            current.videos = filled
+            self.rows[key] = current
+            self.posterTasks[key] = nil
         }
     }
 }

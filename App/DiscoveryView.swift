@@ -1855,13 +1855,7 @@ struct RecommendationsView: View {
     private var grid: some View {
         VStack(alignment: .leading, spacing: 16) {
             #if !os(tvOS)
-            HStack(spacing: 10) {
-                if let site { sourceNameButton(site) }
-                Spacer(minLength: 0)
-                WatchNowHistoryButton()
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
-            }
+            if let site { sourceNameButton(site) }
             #endif
             if !categories.isEmpty || showsBilibiliRecommendations {
                 categoryChips.tvFocusSection()

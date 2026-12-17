@@ -57,7 +57,7 @@ final class LibraryUITests: XCTestCase {
         wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "90")
         app.typeKey(.space, modifierFlags: [])
         wait(paused, "value == %@", "true")
-        app.buttons["player.options"].tap(); app.buttons["player.skip"].tap()
+        openSkipSettings(app)
         let intro = app.textFields["player.skip.intro"]
         XCTAssertTrue(intro.waitForExistence(timeout: 10))
         intro.tap()
@@ -89,6 +89,31 @@ final class LibraryUITests: XCTestCase {
         XCTAssertFalse(preparing.exists)
     }
 
+    @MainActor func testWatchPageCopiesDriveRootsAfterChangeSource() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-share-roots", extra: [
+            "-watchPage.autoPlay", "0", "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+
+        let copy = app.buttons["detail.cloudLinks"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        XCTAssertEqual(copy.label, "复制链接")
+        XCTAssertGreaterThan(copy.frame.minX, app.buttons["detail.searchOtherSources"].frame.maxX)
+        for provider in ["夸克", "百度网盘"] {
+            copy.tap()
+            let item = app.buttons[provider].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            // Reading the string from the test runner would trigger iOS's cross-app paste prompt.
+            let before = UIPasteboard.general.changeCount
+            item.tap()
+            XCTAssertNotEqual(UIPasteboard.general.changeCount, before)
+        }
+    }
+
     @MainActor func testWatchPageFollowsAutomaticLineSwitch() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false
@@ -110,6 +135,74 @@ final class LibraryUITests: XCTestCase {
         XCTAssertFalse(primary.isSelected)
         XCTAssertTrue(app.buttons["Backup Two"].exists)
         XCTAssertFalse(app.buttons["Primary Two"].exists)
+    }
+
+    @MainActor func testPortraitSeriesStartsFullScreenWithoutShortDramaTags() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("sites", page: "open-detail:qa-standard:qa-portrait-series", extra: [
+            "-watchPage.autoPlay", "0", "-watchPage.startsFullScreen", "0",
+            "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        let play = app.buttons["watch.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 15))
+        play.tap()
+        let full = app.buttons["player.fullScreen"]
+        wait(full, "label == %@", "退出全屏")
+        wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "1")
+        XCTAssertGreaterThan(app.frame.height, app.frame.width)
+        XCTAssertGreaterThan(full.frame.midY, app.frame.height * 0.75)
+        let second = app.buttons["第二集"]
+        XCTAssertFalse(second.exists)
+        full.tap()
+        wait(full, "label == %@", "全屏")
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        XCTAssertTrue(second.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "1")
+        XCTAssertEqual(full.label, "全屏")
+    }
+
+    @MainActor func testWatchPageKeepsResolutionBesideSourceDuringPortraitPlayback() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-watch-portrait", extra: [
+            "-qaTMDB", "http://127.0.0.1:8776/v1/", "-showsMediaBadges", "1",
+            "-player.doubleTap", "fullScreen", "-player.skipSeconds", "10",
+            "-watchPage.autoPlay", "0", "-watchPage.startsFullScreen", "0",
+            "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+
+        let badge = app.staticTexts["detail.resolution"]
+        let source = app.staticTexts["标准视频 / Movies"]
+        let douban = app.buttons["detail.douban"]
+        XCTAssertTrue(badge.waitForExistence(timeout: 10))
+        XCTAssertTrue(douban.waitForExistence(timeout: 20))
+        XCTAssertEqual(badge.label, "1080P")
+        XCTAssertEqual(badge.frame.midY, source.frame.midY, accuracy: 3)
+        XCTAssertEqual(badge.frame.minX - source.frame.maxX, 4, accuracy: 1)
+        XCTAssertLessThan(badge.frame.midY, douban.frame.minY)
+
+        let before = badge.frame.midY
+        app.buttons["watch.play"].tap()
+        wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "1")
+        XCTAssertEqual(badge.frame.midY, before, accuracy: 1)
+
+        let back = app.buttons["后退 10 秒"]
+        let forward = app.buttons["前进 10 秒"]
+        XCTAssertTrue(app.buttons["player.playPause"].isHittable)
+        XCTAssertFalse(back.exists)
+        XCTAssertFalse(forward.exists)
+        app.buttons["player.fullScreen"].tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(forward.exists)
     }
 
     /// Douban comments open below the picture on the phone watch page, and the video keeps playing underneath.
@@ -165,6 +258,10 @@ final class LibraryUITests: XCTestCase {
         expectation(for: NSPredicate(format: format, value), evaluatedWith: element)
         waitForExpectations(timeout: timeout)
     }
+    @MainActor private func openSkipSettings(_ app: XCUIApplication) {
+        app.buttons["player.skipButton"].tap()
+        app.buttons["player.skip.more"].tap()
+    }
     @MainActor private func options(_ app: XCUIApplication) {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).tap()
         app.buttons["player.options"].tap()
@@ -191,26 +288,59 @@ final class LibraryUITests: XCTestCase {
         wait(app.staticTexts["player.qa.position"], "value != %@", "0.0")
         XCTAssertEqual(app.alerts.count, 0)
     }
+    @MainActor func testPlayerButtonsMoveBetweenToolbarAndSettings() {
+        continueAfterFailure = false
+        for enabled in [true, false] {
+            let value = enabled ? "1" : "0"
+            // Exercise the default toolbar placement, then an explicit opt-out.
+            let skipPreference = enabled ? [] : ["-player.button.skipTimes", "0"]
+            let app = launch(extra: skipPreference + [
+                "-player.button.pictureSize", value, "-player.button.pictureAspect", value, "-player.button.saveFrame", value
+            ])
+            wait(app.staticTexts["player.qa.position"], "value.doubleValue >= %@.doubleValue", "1")
+            app.buttons["player.playPause"].tap()
+            wait(app.staticTexts["player.qa.paused"], "value == %@", "true")
+            for id in ["skipButton", "videoFillButton", "pictureAspectButton", "saveFrameButton"] {
+                XCTAssertEqual(app.buttons["player." + id].exists, enabled, id)
+            }
+            app.buttons["player.options"].tap()
+            XCTAssertTrue(app.buttons["sleepTimer.menu"].waitForExistence(timeout: 5))
+            for id in ["skip", "videoFill", "pictureAspect", "saveFrame"] {
+                XCTAssertEqual(app.buttons["player." + id].exists, !enabled, id)
+            }
+            if enabled {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.9)).tap()
+                app.buttons["player.skipButton"].tap()
+            } else {
+                app.buttons["player.skip"].tap()
+            }
+            XCTAssertTrue(app.buttons["player.skip.markIntro"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["player.skip.markOutro"].exists)
+            XCTAssertTrue(app.buttons["player.skip.more"].exists)
+            app.terminate()
+        }
+    }
+
     @MainActor func testSeriesSkipHistoryDeletionAndCacheClearing() throws {
         continueAfterFailure = false
         var app = launch(extra: ["-qaResetHistory", "1", "-qaResetPlayerSettings", "1", "-qaResetCache", "1", "-qaStartAt", "30"])
         wait(app.staticTexts["player.qa.danmaku"], "label == %@", "loaded")
         wait(app.staticTexts["player.qa.position"], "value != %@", "0.0")
-        options(app); app.buttons["player.skip"].tap()
+        openSkipSettings(app)
         XCTAssertTrue(app.buttons["player.skip.markIntro"].waitForExistence(timeout: 10))
         app.buttons["player.skip.markIntro"].tap(); app.buttons["player.skip.save"].tap()
         close(app)
         XCTAssertTrue(app.buttons["history.resume.1"].waitForExistence(timeout: 15)); app.terminate()
         app = launch(extra: ["-qaEpisodeName", "第 2 集"])
         wait(app.staticTexts["player.qa.danmaku"], "label == %@", "loaded")
-        options(app); app.buttons["player.skip"].tap()
+        openSkipSettings(app)
         let intro = app.textFields["player.skip.intro"]
         XCTAssertTrue(intro.waitForExistence(timeout: 10))
         XCTAssertFalse(try XCTUnwrap(intro.value as? String).isEmpty)
         app.buttons["取消"].tap(); close(app); app.terminate()
         app = launch(extra: ["-qaVideoID", "2"])
         wait(app.staticTexts["player.qa.position"], "value != %@", "0.0")
-        options(app); app.buttons["player.skip"].tap()
+        openSkipSettings(app)
         XCTAssertTrue(intro.waitForExistence(timeout: 10))
         XCTAssertEqual(intro.value as? String, intro.placeholderValue)
         app.buttons["取消"].tap(); close(app)
@@ -231,6 +361,40 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["单集弹幕：0"].waitForExistence(timeout: 10))
     }
     #if os(iOS)
+    @MainActor func testHiddenSourcesStayInTheirGroupInTwoColumns() {
+        continueAfterFailure = false
+        let app = launch("sites", page: nil, extra: ["-qaSourcesFilter", "subscriptions", "-qaNoCloudSources", "1",
+                                                    "-qaSourceGroup", "测试分组=qa-standard,qa-slow,qa-empty"])
+        let edit = app.buttons["sources.hiddenSources"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 30))
+        edit.tap()
+
+        let left = app.buttons["sources.hidden.row.qa-standard"]
+        let right = app.buttons["sources.hidden.row.qa-slow"]
+        let last = app.buttons["sources.hidden.row.qa-empty"]
+        XCTAssertTrue(left.waitForExistence(timeout: 10))
+        XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 2)
+        XCTAssertLessThan(left.frame.maxX, right.frame.minX)
+        XCTAssertEqual(left.frame.width, right.frame.width, accuracy: 2)
+        XCTAssertGreaterThan(last.frame.midY, left.frame.midY)
+        // A List row with just one button can have a full-width accessibility frame.
+        // Tap the empty half to check the actual hit target.
+        let lastShown = last.isSelected
+        right.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: last.frame.midY - right.frame.midY)).tap()
+        XCTAssertEqual(last.isSelected, lastShown)
+        XCTAssertTrue(left.label.contains("标准视频 / Movies"))
+        if !left.isSelected { left.tap() }
+        let neighborShown = right.isSelected
+        left.tap()
+        XCTAssertFalse(left.isSelected)
+        XCTAssertEqual(right.isSelected, neighborShown)
+        XCTAssertFalse(app.buttons["sources.hidden.onlyRow.qa-standard"].exists)
+        XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 2)
+        left.tap()
+        XCTAssertTrue(left.isSelected)
+    }
+
     @MainActor func testSourceGroupChecksFromBrowseAndRecommendations() {
         continueAfterFailure = false
         let address = "http://127.0.0.1:8776/config.json"
@@ -310,6 +474,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(playPause.waitForExistence(timeout: 10))
         XCTAssertTrue(back.isHittable)
         XCTAssertTrue(title.exists)
+        XCTAssertFalse(app.buttons["player.livePip"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["player.liveChannelList"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["player.channels"].firstMatch.waitForExistence(timeout: 5))
         let groups = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveGroup."))
@@ -360,19 +525,53 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(chat.waitForExistence(timeout: 8))
     }
 
-    @MainActor func testAngelAppearanceAndIconStyle() {
+    @MainActor func testICloudSyncRetryAndLocalSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "settings", "-qaIsolatedData", "1", "-qaCloudSync", "1",
+                               "-AppleLanguages", "(zh-Hans)", "-qaVersion", "999.0", "-updates.announcedVersion", "999.0"]
+        app.launch()
+        let tile = app.buttons["settings.iCloud"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        tile.tap()
+        let action = app.buttons["settings.iCloudSyncNow"]
+        XCTAssertTrue(action.waitForExistence(timeout: 10))
+        XCTAssertTrue(action.label.contains("重试"))
+        action.tap()
+        let update = app.descendants(matching: .any)["settings.iCloudLastUpdate"]
+        XCTAssertTrue(update.waitForExistence(timeout: 8))
+        wait(action, "label CONTAINS %@", "立即同步", timeout: 5)
+        let overview = XCTAttachment(screenshot: app.screenshot())
+        overview.name = "icloud-overview"
+        overview.lifetime = .keepAlways
+        add(overview)
+        // XCTest exposes the whole form row as a switch. Tap the control at its trailing edge.
+        let knob = CGVector(dx: 0.89, dy: 0.5)
+        let master = app.switches["settings.iCloudSwitch"].firstMatch
+        let history = app.switches["settings.iCloud.history"].firstMatch
+        XCTAssertEqual(history.value as? String, "1")
+        master.coordinate(withNormalizedOffset: knob).tap()
+        XCTAssertTrue(action.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(update.exists)
+        history.coordinate(withNormalizedOffset: knob).tap()
+        let summary = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '8/9'")).firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        let selection = XCTAttachment(screenshot: app.screenshot())
+        selection.name = "icloud-selection"
+        selection.lifetime = .keepAlways
+        add(selection)
+        master.coordinate(withNormalizedOffset: knob).tap()
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.exists)
+        wait(history, "value == %@", "0", timeout: 5)
+    }
+
+    @MainActor func testAppearanceHasNoAngelLiveThemeAndKeepsIconStyle() {
         continueAfterFailure = false
         let app = launch("settings", page: "appearance")
-        let angel = app.buttons["settings.theme.AngelLive"]
-        XCTAssertTrue(angel.waitForExistence(timeout: 20))
-        let original = app.buttons["settings.theme.JustSee"]
-        let wasAngel = angel.isSelected
-        original.tap()
-        XCTAssertTrue(original.isSelected)
-        angel.tap()
-        XCTAssertTrue(angel.isSelected)
-        XCTAssertTrue(app.descendants(matching: .any)["settings.iconStyle"].exists)
-        if !wasAngel { original.tap() }
+        XCTAssertTrue(app.descendants(matching: .any)["settings.iconStyle"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["settings.theme.AngelLive"].exists)
+        XCTAssertFalse(app.buttons["settings.theme.JustSee"].exists)
     }
 
     @MainActor func testLivePlayerEdgeSwipeCancelsThenDismisses() {
@@ -452,10 +651,10 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(history.exists)
         XCTAssertEqual(search.label, "全局搜索")
         XCTAssertEqual(history.label, "播放历史")
-        XCTAssertGreaterThan(history.frame.minX, picker.frame.maxX)
-        XCTAssertEqual(history.frame.midY, picker.frame.midY, accuracy: 4)
+        XCTAssertLessThan(history.frame.midX, search.frame.midX)
+        XCTAssertEqual(history.frame.midY, search.frame.midY, accuracy: 4)
         XCTAssertGreaterThan(search.frame.midX, app.frame.midX)
-        XCTAssertLessThan(search.frame.midY, history.frame.midY)
+        XCTAssertLessThan(search.frame.midY, picker.frame.midY)
         XCTAssertFalse(app.tabBars.buttons["全局搜索"].exists)
         XCTAssertFalse(app.buttons["recommendations.search"].exists)
         search.tap()
@@ -632,7 +831,7 @@ final class LibraryUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1",
                                "-qaSubscription", base + "/watch-now-cache.json",
-                               "-qaReleaseFeed", base + "/watch-now-cache/feed", "-qaMessageFeed", base + "/watch-now-cache/feed",
+                               "-qaReleaseFeed", base + "/watch-now-cache/feed",
                                "-qaVersion", "99.0.0", "-updates.lastVersion", "99.0.0",
                                "-homeShows.recommendations", "1", "-AppleLanguages", "(en)"]
         app.launch()

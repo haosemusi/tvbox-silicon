@@ -364,6 +364,8 @@ import TVCore
                          keywords: ["button", "弹幕", "按钮"], available: extras))
         list.append(flag("subtitles_button", PlayerButtons.subtitlesKey, "Subtitles", page: playerButtons, standard: true, anchor: "playback",
                          keywords: ["button", "captions", "字幕", "按钮"]))
+        list.append(flag("skip_times_button", PlayerButtons.skipTimesKey, "Skip intro / outro", page: playerButtons, standard: true,
+                         anchor: "playback", keywords: ["button", "intro", "outro", "片头", "片尾", "按钮"]))
         list.append(flag("save_frame_button", PlayerButtons.saveFrameKey, "Save Frame", page: playerButtons, standard: false,
                          anchor: "playback", keywords: ["screenshot", "button", "截图", "按钮"]))
         list.append(flag("favorite_button", PlayerButtons.favoriteKey, "Favorite", page: playerButtons, standard: true,

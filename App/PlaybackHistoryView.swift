@@ -70,9 +70,11 @@ struct PlaybackHistoryView: View {
     }
 
     private var filmFavoritesButton: some View {
-        Button(L10n.text("Film Favorites")) {
+        Button(L10n.text("Film Favorites"), systemImage: AppSection.favorites.icon) {
             openRoute?(Route { AnyView(FavoritesView(openedFromHistory: true)) })
         }
+        .labelStyle(.iconOnly)
+        .help(L10n.text("Film Favorites"))
         #if os(tvOS)
         .controlButton()
         #endif

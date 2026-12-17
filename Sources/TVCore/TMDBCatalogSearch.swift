@@ -58,6 +58,15 @@ extension TMDBCatalog {
     public static func search(query: String = "", kind: SearchKind = .movie, page: Int = 1, feed: SearchFeed = .week,
                               filter: Filter? = nil, personID: Int? = nil, keywords: Bool = false,
                               language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> SearchPage {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.catalogSearch(client, query: query, kind: kind, page: page, feed: feed, filter: filter,
+                                                          personID: personID, keywords: keywords, language: language)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct catalog search failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: TMDBMatch.base.appending(path: "catalog/search"), resolvingAgainstBaseURL: false)!
         let mode = personID != nil ? "person" : keywords ? "keywords" : filter != nil ? "discover" : query.isEmpty ? "recommend" : "search"
         var params = filter?.parameters ?? [:]
@@ -93,6 +102,14 @@ extension TMDBCatalog {
         public let works: [PersonWork]
     }
     public static func person(_ id: Int, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> PersonProfile {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.personProfile(client, id: id, language: language)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct person failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: TMDBMatch.base.appending(path: "catalog/search"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "mode", value: "profile"), URLQueryItem(name: "id", value: String(id)), URLQueryItem(name: "language", value: language)]
         let (data, response) = try await session.data(for: URLRequest(url: parts.url!, timeoutInterval: 30))

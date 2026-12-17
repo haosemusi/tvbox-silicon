@@ -37,6 +37,7 @@ extension Store {
     struct Home { var items: [Recommendation]; var categories: [TVCore.Category]; var failed: Bool; var date: Date }
     private(set) var homes: [String: Home] = [:]
     @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private var posterTasks: [String: Task<Void, Never>] = [:]
 
     static func key(_ client: CatalogClient) -> String { "\(client.origin)|\(client.site.key)" }
 
@@ -49,14 +50,34 @@ extension Store {
         Task {
             defer { loading.remove(key) }
             do {
-                let page = try await PluginQueue.retrying { try await client.recommendationPage() }
+                let page = try await PluginQueue.retrying {
+                    try await client.recommendationPage(waitForPosters: false)
+                }
+                posterTasks.removeValue(forKey: key)?.cancel()
                 homes[key] = Home(items: page.items, categories: page.categories, failed: false, date: Date())
+                fillPosters(for: key, items: page.items, client: client)
             } catch {
                 Diagnostics.shared.failure("catalog", "watch now home \(client.reportContext)", error)
                 // Keep covers already shown.
                 if homes[key]?.items.isEmpty ?? true { homes[key] = Home(items: [], categories: [], failed: true, date: Date()) } else { homes[key]?.date = Date() }
             }
-            if homes.count > 30, let oldest = homes.min(by: { $0.value.date < $1.value.date })?.key { homes[oldest] = nil }
+            if homes.count > 30, let oldest = homes.min(by: { $0.value.date < $1.value.date })?.key {
+                posterTasks.removeValue(forKey: oldest)?.cancel()
+                homes[oldest] = nil
+            }
+        }
+    }
+
+    /// Names appear as soon as the source's home answers. A CMS source that omitted covers fills them afterwards.
+    private func fillPosters(for key: String, items: [Recommendation], client: CatalogClient) {
+        guard client.site.type == 1, items.contains(where: { $0.poster == nil }) else { return }
+        posterTasks[key] = Task { [weak self] in
+            let filled = await client.fillingPosters(in: items)
+            guard !Task.isCancelled, let self, let existing = self.homes[key], existing.items == items else { return }
+            var current = existing
+            current.items = filled
+            self.homes[key] = current
+            self.posterTasks[key] = nil
         }
     }
 

@@ -24,9 +24,73 @@ private struct TMDBSettingsLink: View {
     }
 }
 
+/// What the TMDB page's API key section edits: the key being typed, whether one is saved on this device, and the
+/// last test's result. The key itself stays in this device's Keychain, through `TMDBKeyStore`.
+@MainActor @Observable private final class TMDBKeySettingsModel {
+    var key = ""
+    private(set) var hasKey = TMDBKeyStore.hasKey
+    private(set) var testing = false
+    private(set) var status: String?
+
+    var canSave: Bool { !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canTest: Bool { canSave || hasKey }
+
+    func save() {
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        do {
+            try TMDBKeyStore.save(value)
+            key = ""
+            hasKey = TMDBKeyStore.hasKey
+            status = nil
+        } catch {
+            status = L10n.text("Couldn't save the API key in this device's Keychain.")
+        }
+    }
+
+    func remove() {
+        try? TMDBKeyStore.save(nil)
+        key = ""
+        hasKey = TMDBKeyStore.hasKey
+        status = nil
+    }
+
+    /// Tests the typed key, or the saved one when the field is empty. A typed key is saved once TMDB accepts it.
+    func test() async {
+        let candidate = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = candidate.isEmpty ? (TMDBKeyStore.apiKey ?? "") : candidate
+        guard !value.isEmpty else {
+            status = L10n.text("Paste your TMDB API key")
+            return
+        }
+        testing = true
+        status = nil
+        defer { testing = false }
+        do {
+            try await TMDBKeyStore.verify(value)
+        } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            status = (error as? TMDBMatch.Failure)?.message ?? error.localizedDescription
+            return
+        }
+        if !candidate.isEmpty {
+            do {
+                try TMDBKeyStore.save(candidate)
+                key = ""
+            } catch {
+                status = L10n.text("Couldn't save the API key in this device's Keychain.")
+                return
+            }
+        }
+        hasKey = TMDBKeyStore.hasKey
+        status = L10n.text("Connected to TMDB")
+    }
+}
+
 private struct TMDBSettingsView: View {
     @AppStorage(TMDBMatch.key) private var enabled = TMDBMatch.defaultEnabled
     @AppStorage(TMDBMatch.introKey) private var keepsSourceIntro = false
+    @State private var keyModel = TMDBKeySettingsModel()
     private var presentation = TMDBDisplaySettings()
     private static let episodeItems: [TMDBDisplayItem] = [.episodeArtwork, .episodeTitles, .episodeSynopsis, .episodeRuntime]
 
@@ -36,6 +100,7 @@ private struct TMDBSettingsView: View {
                 setting(L10n.text("Look Up Titles on TMDB"), isOn: $enabled)
                     .accessibilityIdentifier("settings.tmdbLookup.enabled")
             }
+            keySection
             SettingsGroup(title: L10n.text("Video Details")) {
                 ForEach(TMDBDisplayItem.allCases.filter { !Self.episodeItems.contains($0) }) { item in
                     displaySetting(item)
@@ -47,6 +112,64 @@ private struct TMDBSettingsView: View {
             SettingsGroup(title: L10n.text("Episodes")) {
                 ForEach(Self.episodeItems) { item in displaySetting(item) }
             }
+        }
+    }
+
+    @ViewBuilder private var keySection: some View {
+        let emptyValue = keyModel.hasKey ? L10n.text("Saved on This Device") : L10n.text("v3 API Key or v4 Read Access Token")
+        SettingsGroup(title: L10n.text("Your Own TMDB API Key"), footer: keyModel.status ?? SettingsNote.tmdbKey) {
+            #if os(tvOS)
+            TVSettingsField(title: L10n.text("API Key"),
+                            text: Binding(get: { keyModel.key }, set: { keyModel.key = $0; keyModel.save() }),
+                            secret: true, emptyValue: emptyValue)
+                .accessibilityIdentifier("settings.tmdbLookup.apiKey")
+            TVSettingsAction(title: L10n.text("Test Connection"), busy: keyModel.testing) { Task { await keyModel.test() } }
+                .disabled(keyModel.testing || !keyModel.canTest)
+                .accessibilityIdentifier("settings.tmdbLookup.test")
+            if keyModel.hasKey {
+                TVSettingsAction(title: L10n.text("Remove API Key"), destructive: true) { keyModel.remove() }
+                    .accessibilityIdentifier("settings.tmdbLookup.remove")
+            }
+            #else
+            LabeledContent {
+                SecureField(L10n.text("API Key"), text: $keyModel.key, prompt: Text(emptyValue))
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .textContentType(.password)
+                    .onSubmit { keyModel.save() }
+                    .labelsHidden()
+                    .accessibilityIdentifier("settings.tmdbLookup.apiKey")
+            } label: {
+                FormLabel(symbol: "key.fill", tint: .yellow, title: L10n.text("API Key"))
+            }
+            Button { keyModel.save() } label: {
+                FormLabel(symbol: "checkmark.circle.fill", tint: .green, title: L10n.text("Save API Key")).foregroundStyle(.primary)
+            }
+            .formRowButton()
+            .disabled(!keyModel.canSave)
+            .accessibilityIdentifier("settings.tmdbLookup.save")
+            Button { Task { await keyModel.test() } } label: {
+                HStack(spacing: 8) {
+                    FormLabel(symbol: "checkmark.seal.fill", tint: .blue, title: L10n.text("Test Connection")).foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    if keyModel.testing { ProgressView().appControlSize(.small) }
+                }
+                .contentShape(Rectangle())
+            }
+            .formRowButton()
+            .disabled(keyModel.testing || !keyModel.canTest)
+            .accessibilityIdentifier("settings.tmdbLookup.test")
+            if keyModel.hasKey {
+                Button(role: .destructive) { keyModel.remove() } label: {
+                    FormLabel(symbol: "key.slash", tint: .red, title: L10n.text("Remove API Key")).foregroundStyle(.red)
+                }
+                .formRowButton()
+                .accessibilityIdentifier("settings.tmdbLookup.remove")
+            }
+            #endif
         }
     }
 
@@ -955,7 +1078,7 @@ struct FormLabel: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(ColorThemes.shared.usesAngelStyle ? .subheadline.weight(.medium) : nil)
+                Text(title).font(.subheadline.weight(.medium))
                 if let subtitle, !subtitle.isEmpty {
                     HStack(spacing: 6) {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -1116,10 +1239,13 @@ enum SettingsNote {
     static var danmaku: String { L10n.text("Bilibili's bullet comments, drawn over the video. You can also switch them in the player.") }
     /// Where a title's intro and outro times are set: in the player, not here (#1284, #1488).
     static var introOutro: String {
-        L10n.text("Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu.")
+        L10n.text("Each series and audiobook keeps its own times. Choose Skip intro / outro in the player or in an audiobook's More menu.")
     }
     static var tmdb: String {
-        L10n.text("Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses.")
+        L10n.text("Shows cast, artwork and episode details from TMDB on video pages. With your own API key, TMDB is asked directly first; otherwise, or when it can't be reached, the video's title, its details from the source and the source's name go to Yingxia's lookup service. Never your accounts or subscription addresses.")
+    }
+    static var tmdbKey: String {
+        L10n.text("Optional. With a key, this app asks TMDB directly first and falls back to Yingxia's lookup service if TMDB can't be reached. The key stays in this device's Keychain and is never synced.")
     }
     static var metadataProxy: String {
         L10n.text("Gets TMDB and Douban pictures, and Douban and IMDb details, through Yingxia's server on Cloudflare, so they load on networks that block those sites. When the server can't be reached, they load directly. Videos always play directly.")
@@ -2462,6 +2588,8 @@ private extension FormSettingsView {
             keywords: ["background", "audio", "sound", "后台", "音频", "声音"])
         add(.playbackRow("buttonAirPlay"), title: L10n.text("Player Buttons"), section: secPlayback,
             keywords: ["buttons", "airplay", "picture size", "screenshot", "save frame", "favorite", "heart", "按钮", "投屏", "画面尺寸", "截图", "收藏"])
+        add(.playbackRow("buttonSkipTimes"), title: L10n.text("Skip intro / outro"), section: secPlayback, subtitle: L10n.text("Player Buttons"),
+            keywords: ["button", "intro", "outro", "播放器按钮", "片头", "片尾"])
         add(.playbackRow("keepControls"), title: L10n.text("Keep Controls Visible"), section: secPlayback,
             keywords: ["controls", "visible", "控制", "常显"])
         add(.playbackRow("controlsHideDelay"), title: L10n.text("Controls Hide After"), section: secPlayback,
@@ -2602,12 +2730,12 @@ private extension FormSettingsView {
         add(.privacy, title: L10n.text("Privacy"), section: secAdvanced,
             keywords: ["privacy", "error", "tmdb", "proxy", "cloudflare", "代理", "lock", "passcode", "face id", "touch id", "隐私", "报错", "刮削", "应用锁", "密码", "面容"])
         add(.tmdbLookup, title: L10n.text("Look Up Titles on TMDB"), section: secAdvanced, subtitle: tmdbNote,
-            keywords: ["tmdb", "metadata", "poster", "cast", "刮削", "海报", "演员"])
+            keywords: ["tmdb", "metadata", "poster", "cast", "api key", "token", "密钥", "秘钥", "令牌", "刮削", "海报", "演员"])
         #else
         add(.errorReports, title: L10n.text("Send Error Reports"), section: secAdvanced, subtitle: errorReportsNote,
             keywords: ["error", "crash", "report", "privacy", "错误报告", "崩溃", "隐私"])
         add(.tmdbLookup, title: L10n.text("Look Up Titles on TMDB"), section: secAdvanced, subtitle: tmdbNote,
-            keywords: ["tmdb", "metadata", "poster", "cast", "刮削", "海报", "演员"])
+            keywords: ["tmdb", "metadata", "poster", "cast", "api key", "token", "密钥", "秘钥", "令牌", "刮削", "海报", "演员"])
         add(.metadataProxy, title: L10n.text("Load Pictures and Info Through Yingxia"), section: secAdvanced, subtitle: metadataProxyNote,
             keywords: ["proxy", "cloudflare", "tmdb", "douban", "poster", "image", "代理", "豆瓣", "海报", "图片"])
         #endif
@@ -2720,6 +2848,7 @@ struct PlaybackSettingsView: View {
     @StoredSetting(PlayerButtons.pictureAspectKey) private var showsPictureAspectButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
     @StoredSetting(PlayerButtons.subtitlesKey) private var showsSubtitlesButton = true
+    @StoredSetting(PlayerButtons.skipTimesKey) private var showsSkipTimesButton = true
     @StoredSetting(PlayerButtons.saveFrameKey) private var showsSaveFrameButton = false
     @StoredSetting(PlayerButtons.favoriteKey) private var showsFavoriteButton = true
     @StoredSetting(LockButtonSide.key) private var lockSide = LockButtonSide.left.rawValue
@@ -2978,7 +3107,7 @@ struct PlaybackSettingsView: View {
                     .accessibilityIdentifier("settings.loadingAnimation")
                     .settingsAnchor(.playbackRow("loadingAnimation"))
             }
-            SettingsGroup(title: L10n.text("Player Buttons"), footer: L10n.text("Picture Size and Save Frame are in the player's Settings menu too.")) {
+            SettingsGroup(title: L10n.text("Player Buttons"), footer: L10n.text("Controls shown on the player are hidden from its Settings menu.")) {
                 Toggle(isOn: $showsAirPlayButton) {
                     FormLabel(symbol: "airplayvideo", tint: .blue, title: L10n.text("AirPlay"))
                 }
@@ -3012,6 +3141,12 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.button.subtitles")
                 .settingsAnchor(.playbackRow("buttonSubtitles"))
+                Toggle(isOn: $showsSkipTimesButton) {
+                    FormLabel(symbol: "arrow.right.to.line", tint: .mint, title: L10n.text("Skip intro / outro"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.button.skipTimes")
+                .settingsAnchor(.playbackRow("buttonSkipTimes"))
                 Toggle(isOn: $showsSaveFrameButton) {
                     FormLabel(symbol: "camera.fill", tint: .green, title: L10n.text("Save Frame"))
                 }
@@ -3141,47 +3276,6 @@ struct PlaybackSettingsView: View {
 // form's own, moved here so it stays a short list of places; a search result opens this page and
 // scrolls to its row, as it does on the Playback page (#3098).
 #if os(iOS)
-private struct AppearanceStylePicker: View {
-    private let themes = ColorThemes.shared
-
-    var body: some View {
-        HStack(spacing: 12) {
-            choice(themes.usesAngelStyle ? themes.previousTheme : themes.current, title: "JustSee")
-            choice(.angelLive, title: "AngelLive")
-        }.padding(.vertical, 6)
-    }
-
-    private func choice(_ theme: ColorTheme, title: String) -> some View {
-        let selected = theme == themes.current
-        let palette = theme.palette
-        let angel = theme == .angelLive
-        return Button { themes.choose(theme) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "play.fill")
-                        .font(.caption.bold()).foregroundStyle(palette.onAccent)
-                        .frame(width: angel ? 44 : 32, height: 32)
-                        .background(palette.accent, in: Capsule())
-                    Image(systemName: "heart").font(.subheadline.weight(.medium))
-                        .frame(width: 32, height: 32)
-                        .background(.primary.opacity(0.08), in: Circle())
-                }
-                HStack(spacing: 4) {
-                    Text(title).font(angel ? .subheadline.bold() : .headline).lineLimit(1).minimumScaleFactor(0.8)
-                    Spacer(minLength: 0)
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? palette.accent : Color.secondary.opacity(0.45))
-                }
-            }
-            .padding(12).background(palette.canvas, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(selected ? palette.accent : .clear, lineWidth: 1.5) }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("settings.theme." + title)
-    }
-}
-
 struct AppearanceSettingsView: View {
     @Environment(Store.self) private var store
     @StoredSetting("app.appearance") private var appearance = "system"
@@ -3193,9 +3287,6 @@ struct AppearanceSettingsView: View {
     @State private var language = AppLanguage.launched
     var body: some View {
         SettingsPage(title: L10n.text("Appearance & Tab Bar"), symbol: "paintpalette.fill", glassCards: true) {
-            SettingsGroup(title: L10n.text("Theme")) {
-                AppearanceStylePicker()
-            }
             SettingsGroup {
                 if AppIcons.isAvailable {
                     FormLink(symbol: "paintpalette.fill", tint: .pink, title: L10n.text("App Icon"), value: AppIcons.shared.title) { AppIconSettingsView() }
@@ -5469,102 +5560,3 @@ struct FollowAlertsSettingsGroup: View {
     }
 }
 #endif
-
-// MARK: iCloud Sync section
-
-/// The iCloud switch with Sync Now under it, alike on every platform: when this device last synced, a spinner while
-/// Sync Now runs, how much of iCloud's 1 MB the app uses, iCloud refusing, and imported files that don't go.
-struct ICloudSyncSection: View {
-    @Environment(Store.self) private var store
-    @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
-    /// Whether the switch is Settings search's iCloud target here (not on iPhone, where the dashboard tile is).
-    var anchored = false
-    @State private var used: Int?
-    @State private var unsynced: [String] = []
-
-    var body: some View {
-        SettingsGroup(footer: footer) {
-            #if os(tvOS)
-            switchRow
-            #else
-            if anchored { switchRow.settingsAnchor(.iCloudSync) } else { switchRow }
-            #endif
-            if syncsWithICloud, let sync = store.cloudSync {
-                syncNowRow(sync.activity)
-            }
-        }
-        // Measured when shown, after each Sync Now and when the list changes, never on every redraw.
-        .task(id: "\(syncsWithICloud) \(store.cloudSync?.activity.syncing == true) \(store.subscriptions.count)") { measure() }
-    }
-
-    @ViewBuilder private var switchRow: some View {
-        #if os(tvOS)
-        TVSettingsToggle(title: L10n.text("iCloud Sync"), isOn: $syncsWithICloud)
-            .accessibilityIdentifier("settings.iCloudSwitch")
-            .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-        #else
-        Toggle(isOn: $syncsWithICloud) {
-            FormLabel(symbol: "icloud.fill", tint: .blue, title: L10n.text("iCloud Sync"))
-        }
-        .settingsSwitch()
-        .onChange(of: syncsWithICloud) { _, on in store.cloudSync?.setEnabled(on) }
-        .accessibilityIdentifier("settings.iCloudSwitch")
-        #endif
-    }
-
-    @ViewBuilder private func syncNowRow(_ status: CloudSyncStatus) -> some View {
-        #if os(tvOS)
-        TVSettingsAction(title: L10n.text("Sync Now"), value: value(status), busy: status.syncing) { syncNow() }
-            .disabled(status.syncing)
-            .accessibilityIdentifier("settings.iCloudSyncNow")
-        #else
-        Button { syncNow() } label: {
-            BackupActionLabel(symbol: "arrow.triangle.2.circlepath", tint: .blue, title: L10n.text("Sync Now"),
-                              value: value(status), busy: status.syncing)
-        }
-        .formRowButton().tint(.primary).disabled(status.syncing)
-        .accessibilityIdentifier("settings.iCloudSyncNow")
-        #endif
-    }
-
-    private func value(_ status: CloudSyncStatus) -> String? {
-        status.syncing ? L10n.text("Syncing…") : status.lastSync.map(BackupNote.when)
-    }
-
-    private func syncNow() {
-        Task { await store.cloudSync?.syncNow() }
-    }
-
-    private func measure() {
-        guard syncsWithICloud, let sync = store.cloudSync else { used = nil; unsynced = []; return }
-        used = sync.usedBytes
-        unsynced = ImportedFiles.unsyncedNames(for: store.subscriptions.filter(\.syncsWithICloud).map(\.address), budget: store.importedFilesSyncBudget)
-    }
-
-    private var footer: String {
-        #if os(tvOS)
-        var lines = [L10n.text("Keeps favorites, Continue Watching, subscriptions, the sources you pinned, hid or ordered, and your music, comic, book and live sources, bookshelf and reading places the same on devices signed in to the same iCloud account. Accounts, passwords and downloads stay on each device.")]
-        #else
-        var lines = [SettingsNote.iCloud]
-        #endif
-        if syncsWithICloud, let status = store.cloudSync?.activity {
-            if status.unavailable {
-                lines.append(L10n.text("iCloud isn't available on this device. Sign in to iCloud in the system settings, then try Sync Now again."))
-            } else if status.full {
-                lines.append(L10n.text("The app's room in iCloud is full, so some changes can't sync. Imported files now take less of it."))
-            }
-            if let used {
-                let formatter = ByteCountFormatter()
-                formatter.countStyle = .memory
-                formatter.allowsNonnumericFormatting = false  // "0 KB", not "Zero KB"
-                let size = { (bytes: Int) in formatter.string(fromByteCount: Int64(bytes)) }
-                lines.append(L10n.text("Using %@ of %@ in iCloud.", size(used), size(CloudSync.storeLimit)))
-            }
-            if !unsynced.isEmpty {
-                lines.append(L10n.text("Not synced through iCloud (too large for the room left, or not a text file): %@. On your other devices, add these by web address instead.",
-                                       unsynced.joined(separator: ", ")))
-            }
-        }
-        return lines.joined(separator: "\n\n")
-    }
-}

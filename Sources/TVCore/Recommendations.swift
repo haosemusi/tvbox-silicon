@@ -85,6 +85,8 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
     public let poster: PosterResource?
     public let remarks: String
     public let destination: Destination
+    /// The source row's `vod_id`, kept so a missing CMS cover can be filled after the names are shown.
+    let sourceID: String?
 
     public init?(json: [String: JSONValue], origin: URL, isIndex: Bool) {
         let title = HTMLText.name(json["vod_name"]?.string ?? "")
@@ -95,12 +97,31 @@ public struct Recommendation: Identifiable, Hashable, Sendable {
         name = title
         poster = json["vod_pic"]?.string.flatMap { PosterResource(address: $0, origin: origin) }
         remarks = json["vod_remarks"]?.string ?? ""
+        sourceID = json["vod_id"]?.string.flatMap { $0.isEmpty ? nil : $0 }
         // An index source's titles are searched for across sources; its lists (folders) still open (#3739).
         if let video, !isIndex || video.isFolder {
             id = "video:" + video.id; destination = .detail(video)
         } else {
             id = "search:" + title; destination = .search(title)
         }
+    }
+    private init(id: String, name: String, poster: PosterResource?, remarks: String,
+                 destination: Destination, sourceID: String?) {
+        self.id = id; self.name = name; self.poster = poster; self.remarks = remarks
+        self.destination = destination; self.sourceID = sourceID
+    }
+    func keepingPoster(_ poster: PosterResource?) -> Recommendation {
+        let artwork = self.poster ?? poster
+        let destination: Destination
+        switch self.destination {
+        case .search(let keyword):
+            destination = .search(keyword)
+        case .detail(let video):
+            destination = .detail(artwork.map { video.keepingPoster($0.url, headers: $0.headers) } ?? video)
+        }
+        guard artwork != self.poster || destination != self.destination else { return self }
+        return Recommendation(id: id, name: name, poster: artwork, remarks: remarks,
+                              destination: destination, sourceID: sourceID)
     }
 }
 
@@ -145,11 +166,13 @@ public struct RecommendationRequestID: Hashable, Sendable {
     private var identity: String?
     private var activeBilibiliCookie: String?
     private var generation = UUID()
+    @ObservationIgnored private var posterTask: Task<Void, Never>?
     public init() {}
 
     public func reset() {
         // An empty model counts no reset, so a view that resets it for want of a source doesn't load again and again.
         if identity != nil || busy { resets += 1 }
+        posterTask?.cancel(); posterTask = nil
         generation = UUID(); identity = nil; activeBilibiliCookie = nil; cache = [:]
         items = []; categories = []; site = nil; busy = false; error = nil
     }
@@ -158,26 +181,51 @@ public struct RecommendationRequestID: Hashable, Sendable {
         let key = "\(client.origin)|\(subscriptionDate.timeIntervalSince1970)|\(client.site.key)"
         let bilibiliCookie = client.site.isBilibili ? BilibiliAccount.load().cookie : nil
         let token = UUID(); generation = token
+        posterTask?.cancel(); posterTask = nil
         if identity != key || activeBilibiliCookie != bilibiliCookie { items = []; categories = [] }
         activeBilibiliCookie = bilibiliCookie
         identity = key; site = client.site; error = nil
         if !force, let cached = cache[key], cached.bilibiliCookie == bilibiliCookie, Date().timeIntervalSince(cached.date) < 600 {
-            items = cached.items; categories = cached.categories; busy = false; return
+            items = cached.items; categories = cached.categories; busy = false
+            fillPostersIfShown(cached.items, categories: cached.categories, client: client, key: key,
+                               bilibiliCookie: bilibiliCookie, token: token)
+            return
         }
         busy = true
         do {
-            let result = try await client.recommendationPage(preferCategories: true)
+            let result = try await client.recommendationPage(preferCategories: true, waitForPosters: false)
             try Task.checkCancellation()
             guard generation == token else { return }
             items = result.items; categories = result.categories; busy = false
             cache[key] = Cached(items: result.items, categories: result.categories, date: Date(), bilibiliCookie: bilibiliCookie)
             if cache.count > 4, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key { cache[oldest] = nil }
+            fillPostersIfShown(result.items, categories: result.categories, client: client, key: key,
+                               bilibiliCookie: bilibiliCookie, token: token)
         } catch {
             guard generation == token else { return }
             busy = false
             guard !Task.isCancelled else { return }
             Diagnostics.shared.failure("catalog", "recommendations \(client.reportContext)", error)
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Recommendations open immediately with their names. A CMS source that omits covers fills them in afterwards,
+    /// except when this model's home only supplies categories and the view shows the first category instead.
+    private func fillPostersIfShown(_ current: [Recommendation], categories: [Category], client: CatalogClient,
+                                    key: String, bilibiliCookie: String?, token: UUID) {
+        let opensCategory = !client.site.isBilibili && categories.contains { !$0.isRecommendations }
+        guard client.site.type == 1, !opensCategory,
+              current.contains(where: { $0.poster == nil && $0.sourceID != nil }) else { return }
+        posterTask = Task { [weak self] in
+            let filled = await client.fillingPosters(in: current)
+            guard !Task.isCancelled, let self, self.generation == token, self.items == current else { return }
+            self.items = filled
+            if let cached = self.cache[key], cached.bilibiliCookie == bilibiliCookie {
+                self.cache[key] = Cached(items: filled, categories: cached.categories, date: cached.date,
+                                         bilibiliCookie: cached.bilibiliCookie)
+            }
+            self.posterTask = nil
         }
     }
 }

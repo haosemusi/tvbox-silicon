@@ -27,7 +27,6 @@ enum QALaunch {
         case "files": .files
         case "history": .history
         case "settings": .settings
-        case "messages": .messages
         case "more": .more
         default: nil
         }
@@ -46,7 +45,33 @@ enum QALaunch {
     }
     #endif
 
+    /// Exercise the iCloud page without an account, production defaults or a real ledger.
+    @MainActor private final class QACloud: CloudValueStore {
+        var dictionaryRepresentation: [String: Any] = [:]
+        weak var activity: CloudSyncStatus?
+        private var available = false
+        func data(forKey key: String) -> Data? { dictionaryRepresentation[key] as? Data }
+        func set(_ data: Data?, forKey key: String) { dictionaryRepresentation[key] = data }
+        func synchronize() -> Bool {
+            // Foreground refreshes can happen before the page opens. Recover only on manual retry.
+            if activity?.syncing == true { available = true }
+            return available
+        }
+    }
+
+    @MainActor static func isolatedCloudSync() -> CloudSync? {
+        guard UserDefaults.standard.bool(forKey: "qaCloudSync") else { return nil }
+        let suite = "qa.icloud"
+        guard let defaults = UserDefaults(suiteName: suite) else { return nil }
+        defaults.removePersistentDomain(forName: suite)
+        let cloud = QACloud()
+        let sync = CloudSync(cloud: cloud, directory: URL.temporaryDirectory.appending(path: UUID().uuidString), defaults: defaults)
+        cloud.activity = sync.activity
+        return sync
+    }
+
     @MainActor static func start(_ store: Store) async {
+        if UserDefaults.standard.bool(forKey: "qaIsolatedData") { store.cloudSync?.start() }
         #if os(macOS) || os(iOS)
         // `-qaCloudflareMute <site>`: the mute offer a site gets after its check window was closed twice (#6118).
         if let site = UserDefaults.standard.string(forKey: "qaCloudflareMute") {

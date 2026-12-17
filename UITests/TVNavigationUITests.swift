@@ -120,7 +120,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "live", "-qaIsolatedData", "1",
                                "-qaSubscription", "http://127.0.0.1:8776/config.json",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let remote = XCUIRemote.shared
@@ -171,7 +171,7 @@ final class TVNavigationUITests: XCTestCase {
         let base = "http://127.0.0.1:8776"
         let feed = base + "/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "discover", "-qaDiscoverOpen", "search", "-qaIsolatedData", "1",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed, "-qaTMDB", base + "/",
+                               "-qaReleaseFeed", feed, "-qaTMDB", base + "/",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let remote = XCUIRemote.shared
@@ -471,7 +471,7 @@ final class TVNavigationUITests: XCTestCase {
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1", "-qaResetPlayerSettings", "1",
                                "-qaSubscription", "http://127.0.0.1:8776/config.json", "-qaPlay", "qa-standard:1:1",
                                "-qaPlaybackProbe", "YES", "-autoPlayNextEpisode", "NO",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
@@ -1096,7 +1096,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1",
                                "-qaSubscription", "http://127.0.0.1:8776/watch-now-failure.json",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
@@ -1125,9 +1125,11 @@ final class TVNavigationUITests: XCTestCase {
         if returned != .completed { add(XCTAttachment(screenshot: app.screenshot())) }
         XCTAssertEqual(returned, .completed, "Up from Retry did not return to the source button. Focus: \(focused.label)")
         remote.press(.right)
-        XCTAssertTrue(history.hasFocus, "Right from the source button did not reach Playback History")
+        XCTAssertTrue(posterSize.hasFocus, "Right from the source button did not reach Poster Size")
         remote.press(.right)
-        XCTAssertTrue(posterSize.hasFocus, "Right from Playback History did not reach Poster Size")
+        XCTAssertTrue(history.hasFocus, "Right from Poster Size did not reach Playback History")
+        remote.press(.left)
+        XCTAssertTrue(posterSize.hasFocus, "Left from Playback History did not return to Poster Size")
         remote.press(.down)
         XCTAssertTrue(retry.hasFocus, "Down from Poster Size did not reach Retry")
         remote.press(.select)
@@ -1146,7 +1148,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1", "-qaSubscription", address,
                                "-recommendationSource", "qa-picker-39",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
 
         let remote = XCUIRemote.shared
@@ -1215,7 +1217,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1",
                                "-qaSubscription", "http://127.0.0.1:8776/watch-now-cache.json",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
 
@@ -1232,8 +1234,9 @@ final class TVNavigationUITests: XCTestCase {
         XCTAssertEqual(size.frame.midY, source.frame.midY, accuracy: 4)
         XCTAssertEqual(search.frame.midY, source.frame.midY, accuracy: 4)
         XCTAssertGreaterThan(history.frame.minX, source.frame.maxX)
-        XCTAssertGreaterThan(size.frame.minX, history.frame.maxX)
-        XCTAssertGreaterThan(search.frame.minX, size.frame.maxX)
+        XCTAssertGreaterThan(size.frame.minX, source.frame.maxX)
+        XCTAssertGreaterThan(history.frame.minX, size.frame.maxX)
+        XCTAssertGreaterThan(search.frame.minX, history.frame.maxX)
 
         let focused = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch
         func isInTopRow() -> Bool { source.hasFocus || history.hasFocus || size.hasFocus || search.hasFocus }
@@ -1246,15 +1249,16 @@ final class TVNavigationUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 2), .completed,
                            "Expected \(button.identifier), focus is \(focused.identifier):\(focused.label)", line: line)
         }
-        if search.hasFocus { move(.left, to: size) }
-        if size.hasFocus { move(.left, to: history) }
-        if history.hasFocus { move(.left, to: source) }
+        if search.hasFocus { move(.left, to: history) }
+        if history.hasFocus { move(.left, to: size) }
+        if size.hasFocus { move(.left, to: source) }
         XCTAssertTrue(source.hasFocus, "Did not reach the source selector. Focus: \(focused.label)")
+        move(.right, to: size)
         move(.right, to: history)
-        move(.right, to: size)
-        move(.left, to: history)
-        move(.right, to: size)
+        move(.left, to: size)
+        move(.right, to: history)
         move(.right, to: search)
+        move(.left, to: history)
         move(.left, to: size)
 
         let sizes = ["Small", "Medium", "Large"]
@@ -1265,6 +1269,8 @@ final class TVNavigationUITests: XCTestCase {
             XCTAssertTrue(size.hasFocus)
         }
 
+        remote.press(.right)
+        XCTAssertTrue(history.hasFocus)
         remote.press(.right)
         XCTAssertTrue(search.hasFocus)
         remote.press(.select)
@@ -1286,7 +1292,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "home", "-qaIsolatedData", "1", "-incognitoMode", "0",
                                "-qaSubscription", "http://127.0.0.1:8776/config.json", "-recommendationSource", "qa-standard",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed, "-qaNoCloudSources", "1",
+                               "-qaReleaseFeed", feed, "-qaNoCloudSources", "1",
                                "-qaResetHistory", "1", "-qaSeedHistory", "qa-standard:1",
                                "-qaResetFavorites", "1", "-qaSeedFavorites", "qa-standard:2", "-qaSeedMixedFavorites", "1",
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -1353,7 +1359,7 @@ final class TVNavigationUITests: XCTestCase {
         let feed = "http://127.0.0.1:8776/watch-now-cache/feed"
         app.launchArguments = ["-qaSection", "sites", "-qaPage", "play-source:qa-standard", "-qaIsolatedData", "1",
                                "-qaSubscription", "http://127.0.0.1:8776/config.json", "-autoPlayNextEpisode", "NO",
-                               "-qaMessageFeed", feed, "-qaReleaseFeed", feed,
+                               "-qaReleaseFeed", feed,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let remote = XCUIRemote.shared

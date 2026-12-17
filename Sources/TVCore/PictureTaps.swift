@@ -154,6 +154,7 @@ public enum PlayerButtons {
     public static let danmakuKey = "player.button.danmaku"
     /// Subtitles beside Danmaku instead of in the options menu (#3650).
     public static let subtitlesKey = "player.button.subtitles"
+    public static let skipTimesKey = "player.button.skipTimes"
     public static let saveFrameKey = "player.button.saveFrame"
     /// The heart on a live channel's picture, which keeps the channel (#6587). On unless turned off (#6916).
     public static let favoriteKey = "player.button.favorite"

@@ -291,7 +291,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
 /// into one write.
 @MainActor @Observable public final class CloudSync {
     public enum Status: Equatable, Sendable {
-        case off, paused, starting, enabled, unavailable, quotaWarning, valueLimit, invalidData
+        case off, paused, noContent, starting, enabled, unavailable, quotaWarning, valueLimit, invalidData
     }
 
     public enum Content: String, CaseIterable, Hashable, Sendable {
@@ -323,7 +323,9 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
     /// `start()` ran: the saved subscriptions are loaded and the notifications are heard.
     @ObservationIgnored private var started = false
-    private var requestAccepted: Bool?
+    private var requestAccepted: Bool? {
+        didSet { activity.unavailable = requestAccepted == false }
+    }
     private var quotaWarning = false { didSet { activity.full = quotaWarning } }
     private var channelIssues: [String: ChannelIssue] = [:]
 
@@ -335,6 +337,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     public var status: Status {
         if isSuspended { return .paused }
         if !isEnabled { return .off }
+        if enabledContent.isEmpty && channels.values.allSatisfy({ $0.content != nil }) { return .noContent }
         if requestAccepted == false { return .unavailable }
         if quotaWarning { return .quotaWarning }
         if channelIssues.values.contains(.valueLimit) { return .valueLimit }
@@ -353,6 +356,12 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
         return defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     }
 
+    /// The device's selection survives turning off the master switch.
+    public var enabledContent: Set<Content> {
+        access(keyPath: \.enabledContent)
+        return Set(Content.allCases.filter { isEnabled(for: $0) })
+    }
+
     public func isEnabled(for content: Content) -> Bool {
         defaults.object(forKey: content.enabledKey) as? Bool ?? true
     }
@@ -365,7 +374,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// while disconnected, just like the master switch, without flushing unrelated edits.
     public func setEnabled(_ enabled: Bool, for content: Content) {
         guard enabled != isEnabled(for: content) else { return }
-        defaults.set(enabled, forKey: content.enabledKey)
+        withMutation(keyPath: \.enabledContent) { defaults.set(enabled, forKey: content.enabledKey) }
         let keys = Set(order.filter { channels[$0]?.content == content })
         if enabled {
             for key in keys { channels[key]?.rejoin() }
@@ -433,7 +442,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     /// iCloud trades in the background and what it brings arrives as a notification that `receive` merges, so the
     /// spinner stays a moment for that answer before iCloud is asked again.
     public func syncNow(answerWait: Duration = .seconds(1)) async {
-        guard started, isEnabled, !isSuspended, !activity.syncing else { return }
+        guard started, isEnabled, !isSuspended, !activity.syncing, status != .noContent else { return }
         activity.syncing = true
         defer { activity.syncing = false }
         quotaWarning = false
@@ -477,7 +486,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
     public func refresh() {
         guard started, isEnabled, !isSuspended else { return }
         requestAccepted = cloud.synchronize()
-        activity.unavailable = requestAccepted == false
+        activity.lastRequest = Date()
     }
 
     /// Something changed on this device; it goes up after its kind's pause.
@@ -535,6 +544,7 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
         switch reason {
         case NSUbiquitousKeyValueStoreAccountChange:
             // Another iCloud account: its copy is the one to show, and nothing here counts as its past.
+            activity.lastRequest = nil
             lastCloudUpdate = nil
             lastMerge.removeAll()
             quotaWarning = false
@@ -579,7 +589,9 @@ public struct CloudSyncLedger<Value: Codable & Equatable & Sendable>: Codable, E
 
 /// What Settings shows about iCloud sync. Kept apart from `CloudSync` so only its few values are observed.
 @MainActor @Observable public final class CloudSyncStatus {
-    /// When this device last traded changes with iCloud; nil until it has this launch.
+    /// A request can fail or bring no changes. Only lastCloudUpdate tracks a delivered update.
+    public internal(set) var lastRequest: Date?
+    /// Last local processing pass, including passes that found nothing to send.
     public internal(set) var lastSync: Date?
     /// Sync Now is running.
     public internal(set) var syncing = false

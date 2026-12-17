@@ -11,8 +11,6 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     /// `rss` is no longer a section of its own: RSS lives on the Sources page (Sources › RSS). The case stays so saved tab
     /// orders, launch pages, the assistant's "rss" page and QA's `-qaSection rss` still read; each leads to Sources › RSS.
     case home = "Watch Now", discover = "Discover", live = "Live TV", music = "Music", manga = "Manga", novels = "Novels", rss = "RSS", search = "Global Search", sites = "Sources", files = "Cloud Files", favorites = "Favorites", history = "Playback History", downloads = "Downloads", settings = "Settings", more = "More"
-    /// Messages from the website (App/Announcements.swift); only the phone lists it, in More.
-    case messages = "Messages"
     /// Apple TV's sidebar item for the song playing, first while one is loaded; it opens the player.
     case nowPlaying = "Now Playing"
     /// Incognito mode (#3021): listed with the sections, as the owner asked, but a switch rather than a page. Choosing
@@ -41,7 +39,6 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .downloads: "arrow.down.circle.fill"
         case .history: "clock.arrow.circlepath"
         case .settings: "slider.horizontal.3"
-        case .messages: "megaphone.fill"
         case .more: "ellipsis"
         case .nowPlaying: "waveform"
         case .incognito: "eye.slash.fill"
@@ -68,7 +65,6 @@ enum TVBack {
 struct RootView: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
-    @Environment(Announcements.self) private var announcements
     @Environment(\.horizontalSizeClass) private var sizeClass
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -148,15 +144,6 @@ struct RootView: View {
         return sections.count > Self.topBarSlots ? Array(sections.dropFirst(Self.topBarSlots - 1)) : []
     }
     #endif
-    /// A message from the website waits while a video plays or another alert or sheet is up.
-    private var messageWaits: Bool {
-        var busy = store.playing != nil || store.error != nil || updates.sheet != nil || updates.message != nil || PluginSignIn.shared.prompt != nil
-            || DriveAccessPrompt.shared.request != nil
-        #if os(tvOS)
-        busy = busy || store.music.presentsPlayer
-        #endif
-        return busy
-    }
     var body: some View {
         @Bindable var store = store
         Group {
@@ -239,7 +226,6 @@ struct RootView: View {
         .overlay { PlayOnIncoming().animation(.spring(duration: 0.4), value: PlayOnController.shared.incoming?.title) }
         #endif
         .updatePresentation(updates, playing: store.playing != nil)
-        .announcementPresentation(announcements, blocked: messageWaits)
         .modifier(KugouPlaylistPresentation())
         .alert(L10n.text("Unable to Complete"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
             Button(L10n.text("OK"), role: .cancel) { store.error = nil }
@@ -701,7 +687,6 @@ struct SectionPage: View {
         case .downloads: DownloadsView()
         case .history: PlaybackHistoryView()
         case .settings: SettingsView()
-        case .messages: MessagesView()
         // Not pages: their tabs and rows act in place (Incognito switches, Now Playing opens the player).
         case .nowPlaying, .more, .incognito: EmptyView()
         }
@@ -925,7 +910,7 @@ extension AppSection {
         case .history: "history"
         case .settings: "sliders"
         case .incognito: "eye-off"
-        case .messages, .more, .nowPlaying: nil
+        case .more, .nowPlaying: nil
         }
     }
 }
@@ -1297,10 +1282,144 @@ extension View {
         #if os(macOS) || os(tvOS)
         modifier(MacRouteDestinations())
         #else
-        navigationDestination(for: Route.self) { $0.build().environment(\.routePage, $0.id).assistantPushedPage().blendingTabBar() }
+        navigationDestination(for: Route.self) {
+            $0.build().environment(\.routePage, $0.id).assistantPushedPage().blendingTabBar().pageSwipeFade()
+        }
         #endif
     }
 }
+
+#if os(iOS)
+extension View {
+    func pageSwipeFade() -> some View { modifier(PageSwipeFade()) }
+}
+
+/// Fades a pushed page while a left-edge swipe drags it away, so the page beneath shows through during the turn.
+private struct PageSwipeFade: ViewModifier {
+    @State private var progress: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(1 - progress)
+            .background {
+                PageSwipeFadeObserver { value in progress = value }
+            }
+    }
+}
+
+private struct PageSwipeFadeObserver: UIViewControllerRepresentable {
+    var changed: (CGFloat) -> Void
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.changed = changed
+    }
+
+    final class Controller: UIViewController {
+        var changed: (CGFloat) -> Void = { _ in }
+        private weak var interactivePop: UIGestureRecognizer?
+        private weak var contentPop: UIGestureRecognizer?
+        private var generation = 0
+        private var settled = true
+        private var observingTransition = false
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            observeNavigationGestures()
+            generation += 1
+            settled = true
+            observingTransition = false
+            changed(0)
+        }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            interactivePop?.removeTarget(self, action: #selector(popSwiped(_:)))
+            contentPop?.removeTarget(self, action: #selector(popSwiped(_:)))
+            interactivePop = nil
+            contentPop = nil
+            generation += 1
+            observingTransition = false
+        }
+
+        private func observeNavigationGestures() {
+            guard let stack = navigationController else { return }
+            let pop = stack.interactivePopGestureRecognizer
+            if interactivePop !== pop {
+                interactivePop?.removeTarget(self, action: #selector(popSwiped(_:)))
+                pop?.addTarget(self, action: #selector(popSwiped(_:)))
+                interactivePop = pop
+            }
+            if #available(iOS 26.0, *) {
+                let content = stack.interactiveContentPopGestureRecognizer
+                if contentPop !== content {
+                    contentPop?.removeTarget(self, action: #selector(popSwiped(_:)))
+                    content?.addTarget(self, action: #selector(popSwiped(_:)))
+                    contentPop = content
+                }
+            }
+        }
+
+        @objc private func popSwiped(_ recognizer: UIGestureRecognizer) {
+            guard view.window != nil, let stack = navigationController,
+                  let screenWidth = stack.view?.bounds.width, screenWidth > 0 else { return }
+            switch recognizer.state {
+            case .began:
+                generation += 1
+                settled = false
+                observingTransition = false
+                update(progress(for: recognizer, in: stack.view) / screenWidth)
+                watchTransition(on: stack)
+            case .changed:
+                guard !settled else { return }
+                update(progress(for: recognizer, in: stack.view) / screenWidth)
+            case .ended:
+                guard !settled else { return }
+                watchTransition(on: stack)
+                if !observingTransition {
+                    let progress = progress(for: recognizer, in: stack.view) / screenWidth
+                    let velocity = (recognizer as? UIPanGestureRecognizer)?.velocity(in: stack.view).x ?? 0
+                    settle(cancelled: !(velocity > 500 || (progress > 0.35 && velocity > -300)), duration: 0.25)
+                }
+            case .cancelled, .failed:
+                settle(cancelled: true, duration: 0.25)
+            default:
+                break
+            }
+        }
+
+        private func progress(for recognizer: UIGestureRecognizer, in view: UIView?) -> CGFloat {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view else { return 0 }
+            return min(max(pan.translation(in: view).x, 0), max(view.bounds.width, 1))
+        }
+
+        private func update(_ progress: CGFloat) {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { changed(progress) }
+        }
+
+        private func watchTransition(on stack: UINavigationController) {
+            guard !observingTransition, let coordinator = stack.transitionCoordinator else { return }
+            observingTransition = true
+            let attempt = generation
+            coordinator.notifyWhenInteractionChanges { [weak self] context in
+                guard let self, self.generation == attempt else { return }
+                self.observingTransition = false
+                self.settle(cancelled: context.isCancelled, duration: max(0.2, context.transitionDuration))
+            }
+        }
+
+        private func settle(cancelled: Bool, duration: TimeInterval) {
+            settled = true
+            observingTransition = false
+            withAnimation(.easeOut(duration: duration)) {
+                changed(cancelled ? 0 : 1)
+            }
+        }
+    }
+}
+#endif
 
 #if os(macOS) || os(tvOS)
 /// Pushed pages get `openRoute` too: the environment set on the detail stack reaches its root page, not the pages its

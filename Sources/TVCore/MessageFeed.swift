@@ -1,7 +1,6 @@
 import Foundation
 
-/// Messages to the people using the app, published with the website (`website/public/messages.json`).
-/// Unlike release notes they reach every build, App Store and TestFlight ones too, and each shows once.
+/// Legacy website feed format retained to validate `website/public/messages.json` for older builds.
 public struct MessageFeed: Codable, Sendable, Equatable {
     public static let address = URL(string: "https://yingxia.getmegaportal.com/messages.json")!
     public var messages: [Message]

@@ -807,8 +807,8 @@ enum Layout {
     #elseif os(macOS)
     static let gridSpacing: CGFloat = 18, gridRowSpacing: CGFloat = 22
     #else
-    static var gridSpacing: CGFloat { isPad ? 18 : (ColorThemes.shared.usesAngelStyle ? 12 : 10) }
-    static var gridRowSpacing: CGFloat { ColorThemes.shared.usesAngelStyle ? (isPad ? 18 : 14) : (isPad ? 22 : 18) }
+    static var gridSpacing: CGFloat { isPad ? 18 : 12 }
+    static var gridRowSpacing: CGFloat { isPad ? 18 : 14 }
     #endif
     /// Space between a page's sections, between a section header and its content, and between cards.
     /// The TV needs room for the focus lift, so a focused card never touches its neighbours.
@@ -817,7 +817,7 @@ enum Layout {
     #elseif os(macOS)
     static let sectionSpacing: CGFloat = 40, headerSpacing: CGFloat = 14, cardSpacing: CGFloat = 16
     #else
-    static var sectionSpacing: CGFloat { ColorThemes.shared.usesAngelStyle ? (isPad ? 32 : 24) : (isPad ? 40 : 32) }
+    static var sectionSpacing: CGFloat { isPad ? 32 : 24 }
     static var headerSpacing: CGFloat { isPad ? 14 : 12 }
     static var cardSpacing: CGFloat { isPad ? 16 : 12 }
     #endif
@@ -1258,21 +1258,12 @@ private struct FilterChipStyle: ButtonStyle {
     let selected: Bool
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         let label = configuration.label.foregroundStyle(selected ? Brand.onAccent : .primary)
-        if ColorThemes.shared.usesAngelStyle {
-            label.font(.footnote.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .frame(minHeight: 32)
-                .background(selected ? Brand.accent : Color.primary.opacity(0.075), in: Capsule())
-                .frame(minHeight: 44).contentShape(Capsule())
-                .opacity(configuration.isPressed ? 0.8 : 1)
-        } else {
-            label.font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(minHeight: 44)
-                .glassSurface(selected ? .regular.tint(Brand.accent).interactive() : .regular.interactive(), in: Capsule())
-                .contentShape(Capsule())
-                .opacity(configuration.isPressed ? 0.8 : 1)
-        }
+        label.font(.footnote.weight(.semibold))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .frame(minHeight: 32)
+            .background(selected ? Brand.accent : Color.primary.opacity(0.075), in: Capsule())
+            .frame(minHeight: 44).contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 #endif
@@ -1542,7 +1533,7 @@ struct SectionHeader: View {
         #if os(tvOS)
         .system(size: 30, weight: .semibold)
         #else
-        ColorThemes.shared.usesAngelStyle ? .title3.bold() : .title2.weight(.bold)
+        .title3.bold()
         #endif
     }
     let title: String
@@ -1981,8 +1972,7 @@ struct PosterCard: View {
     @Environment(\.posterTitleRows) private var titleRows
     @State private var titleRow: Int?
     var body: some View {
-        let angel = ColorThemes.shared.usesAngelStyle
-        VStack(alignment: .leading, spacing: angel ? 7 : 10) {
+        VStack(alignment: .leading, spacing: 7) {
             Color.clear.aspectRatio(shape, contentMode: .fit)
                 .overlay { PosterImage(url: poster, headers: headers, symbol: symbol, aspect: measuredAspect, shape: shape) }
                 .posterClip(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -2004,7 +1994,7 @@ struct PosterCard: View {
             // card of a row takes the height of the row's tallest title, so what is under the titles stays level. A
             // title too long for two lines is still cut in the middle, not at the tail: the season number usually sits
             // at the end of the title (#3244). Leading, because a button centres its label's wrapped lines.
-            Text(name).font(angel ? .subheadline.bold() : .subheadline.weight(.semibold)).foregroundStyle(.primary)
+            Text(name).font(.subheadline.bold()).foregroundStyle(.primary)
                 .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading).cardCaption()
                 .background {
                     if titleRows != nil {
@@ -2472,7 +2462,7 @@ private struct ContentControlStyle: ButtonStyle {
     @Environment(\.controlSize) private var size
     @Environment(\.glassControls) private var glass
     func makeBody(configuration: Configuration) -> some View {
-        let compact = ColorThemes.shared.usesAngelStyle && size != .large
+        let compact = size != .large
         configuration.label
             .font(compact ? .footnote.weight(.semibold) : (size == .large ? .body.weight(.semibold) : .subheadline.weight(.semibold)))
             .foregroundStyle(prominent ? Brand.onAccent : Color.primary)

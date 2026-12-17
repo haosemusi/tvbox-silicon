@@ -124,7 +124,7 @@ struct MobilePlayerView: View {
             trackAudio: hasTrackAudio,
             subtitleDelay: session.externalSubtitles.selected == nil && hasOwnSubtitles,
             speed: !session.isLive && !session.hasTimeline,
-            skips: session.canSkip && !session.isLive)
+            skips: offersSkipTimes)
         frozenFontSize = session.catalogDanmaku.fontSize
         frozenOpacity = session.catalogDanmaku.opacity
     }
@@ -198,6 +198,7 @@ struct MobilePlayerView: View {
     @StoredSetting(PlayerButtons.pictureAspectKey) private var showsPictureAspectButton = true
     @StoredSetting(PlayerButtons.danmakuKey) private var showsDanmakuButton = true
     @StoredSetting(PlayerButtons.subtitlesKey) private var showsSubtitlesButton = true
+    @StoredSetting(PlayerButtons.skipTimesKey) private var showsSkipTimesButton = true
     @StoredSetting(PlayerButtons.saveFrameKey) private var showsSaveFrameButton = false
     @StoredSetting(PlayerButtons.favoriteKey) private var showsFavoriteButton = true
     /// Leaving the app keeps the sound playing instead of floating the picture (#2968).
@@ -216,8 +217,6 @@ struct MobilePlayerView: View {
     @State private var systemVolume = MusicVolumeSlider.SystemSlider()
     @State private var mountsVolume = false
     @State private var keyboardVolume: Double?
-    /// The screen's brightness before the first slide changed it, put back when the player closes.
-    @State private var brightnessBefore: CGFloat?
     /// Full screen, the controls and every touch on the picture can be locked, so a hand on the screen doesn't skip or
     /// pause. A tap then shows the lock button alone for a moment.
     @State private var locked = false
@@ -254,9 +253,6 @@ struct MobilePlayerView: View {
             nowPlaying.update(title: channel.name, session: session)
             tvBrowser.start()
             CastController.shared.refresh()
-            if let chosen = PlayerBrightness.chosen, let screen, brightnessBefore == nil {
-                brightnessBefore = screen.brightness; screen.brightness = chosen
-            }
             #if DEBUG
             qaSlide()
             #endif
@@ -264,7 +260,6 @@ struct MobilePlayerView: View {
         .onDisappear {
             cancelPendingTap()
             clock.detach(); nowPlaying.stop(); tvBrowser.stop(); CastController.shared.detach()
-            if let brightnessBefore { screen?.brightness = brightnessBefore }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, isLivePlayback, !session.paused { refreshesLiveOnNextPlay = true }
@@ -358,7 +353,7 @@ struct MobilePlayerView: View {
     }
 
     @ViewBuilder private var playerSurface: some View {
-        if isLivePlayback && !inline {
+        if usesLiveControls {
             GeometryReader { geometry in
                 let size = geometry.size
                 let portrait = size.height > size.width
@@ -1068,7 +1063,6 @@ struct MobilePlayerView: View {
             guard volume || screen != nil else { return }
             keyboardVolume = nil
             let start = volume ? Double(AVAudioSession.sharedInstance().outputVolume) : Double(screen?.brightness ?? 0)
-            if !volume, brightnessBefore == nil { brightnessBefore = screen?.brightness }
             levelTask?.cancel()
             if volume { mountsVolume = true }
             level = (volume, start, start)
@@ -1085,7 +1079,8 @@ struct MobilePlayerView: View {
             } else if leveling, var level {
                 level.value = PictureLevel.value(from: level.start, moved: moved.height, height: size.height)
                 self.level = level
-                if level.volume { systemVolume.set(level.value) } else { screen?.brightness = CGFloat(level.value); PlayerBrightness.choose(level.value) }
+                // Only a slide changes brightness. Opening or closing a player respects the current screen level.
+                if level.volume { systemVolume.set(level.value) } else { screen?.brightness = CGFloat(level.value) }
             }
         case .ended:
             if swipeStart != nil {
@@ -1447,6 +1442,8 @@ struct MobilePlayerView: View {
     }
     /// A platform room whose comments arrive from the platform's chat, not a playlist's TV channel.
     private var isLiveRoom: Bool { LiveCatalog.isRoomAddress(channel.url) }
+    private var usesLiveControls: Bool { isLivePlayback && !inline }
+    private var offersSkipTimes: Bool { session.canSkip && !isLivePlayback }
     /// A live room shows its chat in the danmaku menu; a TV channel has neither chat nor danmaku here.
     private var showsDanmakuControl: Bool { !isLivePlayback || isLiveRoom }
     /// A live stream has no subtitles to choose from here, room or TV channel.
@@ -1463,7 +1460,7 @@ struct MobilePlayerView: View {
             }
             .playerBleed(!compact)
             .allowsHitTesting(false)
-            if isLivePlayback && !inline {
+            if usesLiveControls {
                 liveControls(detail: pinnedAtTop)
             } else {
                 controlRows
@@ -1503,7 +1500,7 @@ struct MobilePlayerView: View {
     /// next one to itself, as in YouTube's player.
     @ViewBuilder private var topRow: some View {
         if inline {
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 Button(action: close) { Image(systemName: "chevron.backward").font(.playerGlyph).frame(width: 24, height: 24) }
                     .chromeButton(reach: 8)
                     .accessibilityLabel(L10n.text("Back"))
@@ -1537,7 +1534,7 @@ struct MobilePlayerView: View {
                     Spacer(minLength: 8)
                     HStack(spacing: 0) {
                         castControls
-                        if pip.supported && allowsPictureInPicture {
+                        if !detail && pip.supported && allowsPictureInPicture {
                             Button { pip.toggle() } label: { Image(systemName: "pip.enter") }
                                 .chromeButton().disabled(!pip.possible)
                                 .accessibilityLabel(L10n.text("Picture in Picture"))
@@ -1738,7 +1735,10 @@ struct MobilePlayerView: View {
 
     private var danmakuItems: some View {
         Group {
-            Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
+            // The live control toggles comments directly. Keep the style and list here.
+            if !usesLiveControls || !showsDanmakuButton {
+                Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
+            }
             // A room's comments come from its platform's chat, not a VOD source's danmaku index.
             if !isLiveRoom {
                 Button { showsDanmakuSettings = true } label: { Label(L10n.text("Danmaku Settings…"), menuIcon: "slider.horizontal.3") }
@@ -1797,6 +1797,13 @@ struct MobilePlayerView: View {
                 .simultaneousGesture(TapGesture().onEnded { freezeMenus() })
             }) }
             if showsSubtitlesButton, showsSubtitlesControl { subtitlesButton }
+            if showsSkipTimesButton, offersSkipTimes {
+                SkipTimesMenuButton(session: session) { showsSkip = true }
+                    .labelStyle(.iconOnly)
+                    .chromeButton()
+                    .accessibilityLabel(L10n.text("Skip intro / outro"))
+                    .accessibilityIdentifier("player.skipButton")
+            }
             // Qualities stay in Options with the live player's other stream settings. AirPlay, refresh and subtitles
             // already fill the top row, and a second quality menu there only repeated the one in Options.
         })
@@ -1895,9 +1902,10 @@ struct MobilePlayerView: View {
             if menuFreeze?.speed ?? (!session.isLive && !session.hasTimeline) {
                 Menu { speedPicker } label: { Label(L10n.text("Playback Speed"), menuIcon: "speedometer") }
             }
-            // A series' intro and outro (#1488), here with the player's other settings, on the video page too.
-            if menuFreeze?.skips ?? (session.canSkip && !session.isLive) {
-                SkipTimesMenuButton(session: session) { showsSkip = true }
+            if menuFreeze?.skips ?? offersSkipTimes {
+                if !showsSkipTimesButton {
+                    SkipTimesMenuButton(session: session) { showsSkip = true }
+                }
                 Toggle(isOn: Binding(get: { session.looksUpSkipsOnline }, set: { session.looksUpSkipsOnline = $0 })) {
                     Label(L10n.text("Look Up Intro and Outro Times Online"), menuIcon: "globe")
                 }
@@ -1908,27 +1916,33 @@ struct MobilePlayerView: View {
 
     private var menuPartC: AnyView {
         AnyView(Group {
-            if isLivePlayback && (isLiveRoom || session.liveChatDanmaku != nil) {
+            if usesLiveControls ? (isLiveRoom || session.liveChatDanmaku != nil) : (!showsDanmakuButton && showsDanmakuControl) {
                 Menu { danmakuItems } label: { Label(L10n.text("Danmaku"), menuIcon: "text.bubble") }
                     .accessibilityIdentifier("player.danmakuMenu")
             }
             SleepTimerMenu(item: .episode, offersEnd: !session.isLive)
-            Menu {
-                ForEach(VideoFill.allCases, id: \.self) { size in
-                    Button { videoFill = size } label: {
-                        Label(size.title, menuIcon: videoFill == size ? "checkmark" : size.symbol)
+            // Live controls omit the picture buttons. Inline playback has no Save Frame button.
+            if usesLiveControls || !showsPictureSizeButton {
+                Menu {
+                    ForEach(VideoFill.allCases, id: \.self) { size in
+                        Button { videoFill = size } label: {
+                            Label(size.title, menuIcon: videoFill == size ? "checkmark" : size.symbol)
+                        }
                     }
-                }
-            } label: { Label(L10n.text("Picture Size"), menuIcon: "arrow.up.left.and.arrow.down.right") }
-            .accessibilityIdentifier("player.videoFill")
-            Menu {
-                pictureAspectPicker
-            } label: { Label(L10n.text("Picture Aspect Ratio"), menuIcon: "aspectratio") }
-            .accessibilityIdentifier("player.pictureAspect")
-            // The frame on screen, to Photos at the video's own size (#1342, #1332).
-            Button { frames.save(session.player, title: channel.name) } label: { Label(L10n.text("Save Frame"), menuIcon: "camera") }
-                .disabled(!session.showsPicture || frames.busy || playingOn != nil)
-                .accessibilityIdentifier("player.saveFrame")
+                } label: { Label(L10n.text("Picture Size"), menuIcon: "arrow.up.left.and.arrow.down.right") }
+                .accessibilityIdentifier("player.videoFill")
+            }
+            if usesLiveControls || !showsPictureAspectButton {
+                Menu {
+                    pictureAspectPicker
+                } label: { Label(L10n.text("Picture Aspect Ratio"), menuIcon: "aspectratio") }
+                .accessibilityIdentifier("player.pictureAspect")
+            }
+            if inline || !showsSaveFrameButton {
+                Button { frames.save(session.player, title: channel.name) } label: { Label(L10n.text("Save Frame"), menuIcon: "camera") }
+                    .disabled(!session.showsPicture || frames.busy || playingOn != nil)
+                    .accessibilityIdentifier("player.saveFrame")
+            }
             Group {
                 Toggle(isOn: $showsPlaybackInfo) { Label(L10n.text("Show Video Info"), menuIcon: "info.circle") }
                 if !inline {
@@ -2017,15 +2031,15 @@ struct MobilePlayerView: View {
 
     // MARK: Middle and bottom
 
-    /// The middle row: play/pause, with skip buttons beside it — unless two taps on a side already skip (#2061),
-    /// in which case the buttons would only duplicate the gesture. Inline, at the top of a watch page, the skip
-    /// buttons were left out entirely (#3207): smaller ones, as the play button already shrinks there.
+    /// The watch page keeps only play/pause in the middle. Full screen also offers skip buttons
+    /// unless double-tapping the sides already skips (#2061).
     private func centerRow(compact: Bool) -> some View {
-        HStack(spacing: 20) {
-            if seekable && !tapsSkip {
+        let showsSkipButtons = !inline && seekable && !tapsSkip
+        return HStack(spacing: 20) {
+            if showsSkipButtons {
                 let step = SkipInterval.seconds(skipInterval)
                 Button { session.skip(-step); sought() } label: { Image(systemName: SkipInterval.symbol(forward: false, seconds: step)) }
-                    .buttonStyle(PlayerCircleStyle(size: compact ? 40 : 52))
+                    .buttonStyle(PlayerCircleStyle(size: 52))
                     .accessibilityLabel(L10n.text("Back %@ seconds", String(Int(step))))
             }
             Button { togglePlaybackFromCenter() } label: {
@@ -2035,10 +2049,10 @@ struct MobilePlayerView: View {
                 .buttonStyle(PlayerCircleStyle(size: compact ? 50 : 68))
                 .accessibilityLabel(L10n.text(session.paused ? "Play" : "Pause"))
                 .accessibilityIdentifier("player.playPause")
-            if seekable && !tapsSkip {
+            if showsSkipButtons {
                 let step = SkipInterval.seconds(skipInterval)
                 Button { session.skip(step); sought() } label: { Image(systemName: SkipInterval.symbol(forward: true, seconds: step)) }
-                    .buttonStyle(PlayerCircleStyle(size: compact ? 40 : 52))
+                    .buttonStyle(PlayerCircleStyle(size: 52))
                     .accessibilityLabel(L10n.text("Forward %@ seconds", String(Int(step))))
             }
         }
@@ -4256,19 +4270,4 @@ private struct LockButtonStyle: ViewModifier {
     }
 }
 
-/// The brightness the viewer slid to in the player, put on again in the next video (#1174), until the app goes to the
-/// background: the system puts its own back then, and a later sitting starts from that. Leaving the player still puts
-/// the screen's own brightness back.
-@MainActor enum PlayerBrightness {
-    private(set) static var chosen: CGFloat?
-    private static var observer: NSObjectProtocol?
-
-    static func choose(_ value: Double) {
-        chosen = CGFloat(value)
-        guard observer == nil else { return }
-        observer = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { chosen = nil }
-        }
-    }
-}
 #endif

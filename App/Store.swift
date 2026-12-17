@@ -43,6 +43,7 @@ import TVCore
     /// Keeps the viewer's library the same on their other devices; nil for tests and QA's isolated data. Only the main
     /// profile's library syncs: it is suspended while another profile is open.
     let cloudSync: CloudSync?
+    private(set) var unsyncedImportedFiles: [String] = []
     /// The history entry being resumed; another entry, or leaving the page, replaces or cancels it.
     private(set) var resumingHistoryID: String?
     private var resumeTask: Task<Void, Never>?
@@ -465,7 +466,11 @@ import TVCore
         #endif
         sourceOrder = SourceOrder(defaults: library.playback)
         sourceFolders = SourceFolders(defaults: library.playback)
-        cloudSync = defaults === UserDefaults.standard && !Self.isolated(defaults) ? CloudSync() : nil
+        #if DEBUG
+        cloudSync = Self.isolated(defaults) ? QALaunch.isolatedCloudSync() : (defaults === UserDefaults.standard ? CloudSync() : nil)
+        #else
+        cloudSync = defaults === UserDefaults.standard ? CloudSync() : nil
+        #endif
         let profileFavorites = Favorites(defaults: Self.qaLibraryDefaults(base: defaults) ?? library.defaults)
         favorites = profileFavorites
         MusicOwnModel.install(profileFavorites)
@@ -1377,10 +1382,13 @@ import TVCore
             "importedFiles", content: .subscriptions, limit: ImportedFiles.largestSyncBudget + 64 * 1024,
             current: { [weak self] () -> [String: String] in
                 guard let self else { return [:] }
-                let synced = self.subscriptions.lazy.filter(\.syncsWithICloud).map(\.address)
+                let addresses = self.subscriptions.filter(\.syncsWithICloud).map(\.address)
                 var excluded: [String: Set<String>] = [:]
                 for entry in self.subscriptions { excluded[entry.address] = entry.excludedSiteIDs }
-                return ImportedFiles.syncedTexts(for: Array(synced), excluding: self.localOnlyImportedFileNames, excludedSites: excluded, budget: self.importedFilesSyncBudget)
+                let texts = ImportedFiles.syncedTexts(for: addresses, excluding: self.localOnlyImportedFileNames,
+                                                     excludedSites: excluded, budget: self.importedFilesSyncBudget)
+                self.unsyncedImportedFiles = ImportedFiles.unsyncedNames(for: addresses, synced: texts)
+                return texts
             },
             apply: { [weak self] items in
                 guard let self else { return }
@@ -1624,7 +1632,7 @@ import TVCore
         "player.keepControlsVisible": .bool, "player.controlsHideDelay": .double, "player.lockSide": .string, "player.backgroundSound": .bool,
         "player.doubleTap": .string, "player.holdSpeed": .double, "player.skipSeconds": .double, "player.slidesLevels": .bool,
         "player.scrubThumbnails": .bool, "player.button.pictureSize": .bool, "player.button.pictureAspect": .bool, "player.button.danmaku": .bool, "player.button.subtitles": .bool,
-        "player.button.saveFrame": .bool, "player.button.favorite": .bool,
+        PlayerButtons.skipTimesKey: .bool, "player.button.saveFrame": .bool, "player.button.favorite": .bool,
         // Danmaku
         "danmakuArea": .int, "danmakuFontSize": .double, "danmakuOpacity": .double, "danmakuSpeed": .double,
         "danmakuLineSpacing": .double, "danmakuDensity": .int, "danmakuScroll": .bool, "danmakuTop": .bool,

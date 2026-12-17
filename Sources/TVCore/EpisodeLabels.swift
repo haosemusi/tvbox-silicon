@@ -63,11 +63,50 @@ public enum EpisodeLabels {
     }
 
     /// A source's bare episode number ("1", "02") as the localized short label (第1集 / Episode 1).
-    /// Other episode names are returned unchanged.
+    /// Other names are shown as they are, without a leading date the name itself repeats (see `displayName`).
     public static func displayLabel(_ text: String, language: String? = nil) -> String {
         let number = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !number.isEmpty, number.allSatisfy({ $0.isASCII && $0.isNumber }), let episode = Int(number) else { return text }
+        guard !number.isEmpty, number.allSatisfy({ $0.isASCII && $0.isNumber }), let episode = Int(number) else { return displayName(text) }
         return L10n.text("Episode %1$@", String(episode), language: language)
+    }
+
+    /// Some VOD lines put an air date before a name that already carries the same day: the date in
+    /// "2026.11.06·20261106（第一期上）" is stored twice. Drop the leading copy for display; a leading date with no
+    /// repeat after it stays, since a daily show can be named by its date alone. Display only: playback, history,
+    /// downloads and matching still see the full name.
+    public static func displayName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("19") || trimmed.hasPrefix("20") else { return name }
+        for (expression, separated) in [(separatedLeadingDate, true), (compactLeadingDate, false)] {
+            guard let match = expression.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+                  let range = Range(match.range, in: trimmed) else { continue }
+            let parts = (1..<match.numberOfRanges).map { index in
+                Range(match.range(at: index), in: trimmed).map { String(trimmed[$0]) } ?? ""
+            }
+            let year = parts[0]
+            let month = parts[separated ? 2 : 1]
+            let day = parts[separated ? 3 : 2]
+            var rest = trimmed[range.upperBound...]
+            var afterSeparator = false
+            while let character = rest.first, character.isWhitespace { rest = rest.dropFirst(); afterSeparator = true }
+            if let character = rest.first, leadingDateSeparators.contains(character) {
+                rest = rest.dropFirst(); afterSeparator = true
+                while let character = rest.first, character.isWhitespace { rest = rest.dropFirst() }
+            }
+            guard afterSeparator else { return name }
+            let remainder = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !remainder.isEmpty, containsDate(year: year, month: month, day: day, in: remainder) else { return name }
+            return remainder
+        }
+        return name
+    }
+
+    /// Whether `text` already carries the date in the normalized form `year`, `month`, `day` (2-digit month and day),
+    /// with or without separators: 2026.11.06, 2026-11-06, 20261106.
+    private static func containsDate(year: String, month: String, day: String, in text: String) -> Bool {
+        let month = month.count == 1 ? "0" + month : month
+        let day = day.count == 1 ? "0" + day : day
+        return text.range(of: "(?<!\\d)\(year)[._/-]?\(month)[._/-]?\(day)(?!\\d)", options: .regularExpression) != nil
     }
 
     /// The label History and Watch Now show for one stored episode name (#521, #522), or the name itself when it gives
@@ -281,11 +320,24 @@ extension EpisodeLabels {
         return key(name)
     }
 
-    /// The name as the card shows it: without the size tag, the share's tag (【太阳鱼】, 「HHYQ」) and the extension.
+    /// The name as the card shows it: without the size tag, the share's tag (【太阳鱼】, 「HHYQ」), the extension and a
+    /// leading date the name repeats.
     public static func cardName(_ name: String) -> String {
         let text = replacing(cornerTag, in: replacing(sizeTag, in: name))
         let cleaned = clean(text)
-        return cleaned.isEmpty ? name : cleaned
+        return cleaned.isEmpty ? name : displayName(cleaned)
+    }
+
+    /// An episode card's heading: the episode's key (第5期下, E12, an air date) before the name unless the name
+    /// already shows it. A date key counts as shown when the name carries the same day in another form
+    /// ("2026.11.06" in "20261106（第一期上）").
+    public static func cardHeading(_ heading: String, key: String?) -> String {
+        guard let key, !key.isEmpty, !heading.contains(key) else { return heading }
+        let parts = key.split(separator: ".").map(String.init)
+        if parts.count == 3, parts[0].count == 4, parts[1].count == 2, parts[2].count == 2,
+           Int(parts[0]) != nil, Int(parts[1]) != nil, Int(parts[2]) != nil,
+           containsDate(year: parts[0], month: parts[1], day: parts[2], in: heading) { return heading }
+        return "\(key) · \(heading)"
     }
 
     private static func findKey(_ text: String) -> String? {
@@ -309,6 +361,12 @@ extension EpisodeLabels {
     private static let chineseKey = regex(#"第\s*([0-9]{1,4}|[零〇一二两三四五六七八九十百]+)\s*([集话話回期])(?:\s*[（(\[【]?\s*([上中下])(?:[篇集部])?\s*[）)\]】]?)?"#)
     /// A date a variety show names its episodes by: 2026.11.12, 2026-11-12, 20261112.
     private static let airDate = regex(#"(?<!\d)((?:19|20)\d{2})[._-]?(0[1-9]|1[0-2])[._-]?(0[1-9]|[12]\d|3[01])(?!\d)"#)
+    /// A leading air date in one format: 2026.11.06, 2026-11-06, 2026_11_06, 2026/11/06.
+    private static let separatedLeadingDate = regex(#"^\s*((?:19|20)\d{2})([._/-])(0?[1-9]|1[0-2])\2(0?[1-9]|[12]\d|3[01])(?!\d)"#)
+    /// A leading air date as eight digits: 20261106.
+    private static let compactLeadingDate = regex(#"^\s*((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)"#)
+    /// What may stand between a leading date and the rest of the name.
+    private static let leadingDateSeparators: Set<Character> = ["·", "•", "・", "|", ":", "：", ",", "，", "、", "-", "_", "/", "—", "–", "."]
     /// The share's tag in corner brackets at the end: "第5期下.mp4「HHYQ」".
     private static let cornerTag = regex(#"\s*「[^「」]*」\s*$"#)
 }

@@ -99,10 +99,20 @@ struct HomeView: View {
         // As Discover: no title and no toolbar band, so the toolbar's buttons float over the page.
         .navigationTitle("")
         .bandlessToolbar()
-        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowSearchButton() } }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                WatchNowHistoryButton()
+                WatchNowSearchButton()
+            }
+        }
         #else
         .screenTitle(L10n.text("Watch Now"))
-        .toolbar { ToolbarItem(placement: .primaryAction) { WatchNowSearchButton() } }
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                WatchNowHistoryButton()
+                WatchNowSearchButton()
+            }
+        }
         #endif
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -112,11 +122,6 @@ struct HomeView: View {
     @ViewBuilder private var sections: some View {
         let history = store.visibleHistory
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-            #if !os(tvOS)
-            if store.subscription == nil || !showsRecommendations {
-                WatchNowHistoryButton().frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            #endif
             if let config = store.subscription {
                 let rows = store.watchNowRows(config, shown: shownSections)
                 ForEach(rows) { row in
@@ -344,25 +349,16 @@ struct ContinueWatchingGrid: View {
     }
 }
 
-/// The shortcut to every watched title, beside the recommendation source name on Watch Now.
+/// The shortcut to every watched title, before Search in Watch Now's top toolbar.
 struct WatchNowHistoryButton: View {
     private var openSection = SectionOpener()
 
     var body: some View {
         Button { openSection(.history) } label: {
-            Text(L10n.text("Playback History"))
-                #if !os(tvOS)
-                .font(.subheadline.weight(.semibold))
-                .padding(.horizontal, 14)
-                .frame(height: SourceStrip.controlSize)
-                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
-                .contentShape(Capsule())
-                #endif
+            WatchNowTopActionLabel(systemImage: AppSection.history.icon)
         }
-        #if !os(tvOS)
-        .buttonStyle(.plain)
-        #endif
-        .help(L10n.text("Playback History"))
+        .help(AppSection.history.title)
+        .accessibilityLabel(AppSection.history.title)
         .accessibilityIdentifier("watchnow.history")
     }
 }
@@ -380,14 +376,23 @@ struct WatchNowSearchButton: View {
                 store.presentGlobalSearch()
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                #if os(tvOS)
-                .frame(width: 34)
-                #endif
+            WatchNowTopActionLabel(systemImage: "magnifyingglass")
         }
         .help(L10n.text("Global Search"))
         .accessibilityLabel(L10n.text("Global Search"))
         .accessibilityIdentifier("watchnow.search")
+    }
+}
+
+/// The icon shared by Watch Now's history and search buttons, so both take the same toolbar or TV glass style.
+private struct WatchNowTopActionLabel: View {
+    let systemImage: String
+
+    var body: some View {
+        Image(systemName: systemImage)
+            #if os(tvOS)
+            .frame(width: 34)
+            #endif
     }
 }
 

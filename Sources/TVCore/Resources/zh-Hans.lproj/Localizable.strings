@@ -1254,7 +1254,7 @@
 "Episode Titles" = "剧集标题";
 "Episode Synopsis" = "剧集简介";
 "Episode Runtime" = "剧集时长";
-"Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses." = "在视频页面显示来自 TMDB 的演员、海报和剧集信息。会把视频的标题、来源提供的简介和剧集名称，以及来源的名称发送给映匣的查找服务，绝不发送你的账号或订阅地址。";
+"Shows cast, artwork and episode details from TMDB on video pages. With your own API key, TMDB is asked directly first; otherwise, or when it can't be reached, the video's title, its details from the source and the source's name go to Yingxia's lookup service. Never your accounts or subscription addresses." = "在视频页面显示来自 TMDB 的演员、海报和剧集信息。填写自己的 API 密钥后，会优先直接向 TMDB 查询；否则，或无法连接 TMDB 时，会把视频的标题、来源提供的简介和剧集名称，以及来源的名称发送给映匣的查找服务。绝不发送你的账号或订阅地址。";
 "You May Like" = "猜你喜欢";
 
 /* Short-drama sources */
@@ -1477,6 +1477,14 @@
 
 "TV Movie" = "电视电影";
 
+"Nothing Selected" = "未选择同步内容";
+"Sync is off. Choose what to sync before turning it back on. Existing data stays in place." = "同步已关闭，已有数据会保留。你可以先选择内容，再开启同步。";
+"Select at least one category below to start syncing." = "请在下方至少选择一项内容，以开始同步。";
+"Sync Enabled" = "已开启";
+"Sync This Device" = "同步此设备";
+"Last request %@" = "上次请求 %@";
+"App Sync Storage" = "应用同步空间";
+"None this session" = "本次启动后暂无";
 "iCloud Sync" = "iCloud 同步";
 "Needs Attention" = "需要处理";
 "Only the main profile syncs with iCloud." = "只有主档案会与 iCloud 同步。";
@@ -2577,7 +2585,7 @@
 "Nothing is skipped until you set where the intro ends or the outro starts. Play to that place and tap Use current position." = "还没有设置片头结束或片尾开始的位置，所以不会跳过任何内容。播放到那个位置，再点“使用当前播放位置”。";
 "Times apply to this book and all its chapters. Automatic skipping is a global switch. The outro is remembered as time remaining." = "时间用于这本书的所有章节，自动跳过开关为全局开关。片尾按剩余时长记忆。";
 "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends." = "每部剧和每本有声书各自记住时间。播放时打开播放控制里的菜单，选择“跳过片头片尾”，在片头结束时选“片头到此结束”。";
-"Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu." = "每部剧和每本有声书各自记住时间。播放时在播放器的设置菜单里选择“跳过片头片尾”；有声书在“更多”菜单里。";
+"Each series and audiobook keeps its own times. Choose Skip intro / outro in the player or in an audiobook's More menu." = "每部剧和每本有声书分别记住跳过时间。播放时，在播放器里选择“跳过片头片尾”。有声书的入口在“更多”菜单里。";
 "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some." = "网盘只给这个账号播放这部视频的压缩副本，不含视频自带的字幕。可以用“在线搜索”添加字幕。";
 "Telegram returned a page JustSee can't read." = "Telegram 返回了 JustSee 无法读取的页面。";
 "This Telegram post is no longer in the channel's public preview." = "这条 Telegram 帖子已不在频道的公开预览中。";
@@ -3346,7 +3354,7 @@
 "With Double-Tap set to Seek, a double tap on the left or right of the video skips back or forward, and one in the middle plays or pauses." = "双击设为“快进快退”时，双击视频左侧或右侧可快退或快进，双击中间可播放或暂停。";
 "With Off, a tap shows or hides the controls at once." = "设为“关”时，轻点一下会立即显示或隐藏控制项。";
 "With Play Sound in Background on, only its sound carries on instead, and the picture is back when you return." = "打开“后台播放声音”后，离开时改为只继续播放声音，返回时画面会恢复。";
-"Picture Size and Save Frame are in the player's Settings menu too." = "“画面尺寸”和“截图”也在播放器的设置菜单中。";
+"Controls shown on the player are hidden from its Settings menu." = "已显示在播放器上的按钮不会重复出现在播放器的设置菜单中。";
 "Press Back Twice to Stop" = "按两次返回键停止播放";
 "While a video plays, the first Back says a second one stops it." = "播放视频时，按第一下返回键会提示再按一次才停止播放。";
 "Press Back again to stop playing" = "再按一次返回键停止播放";
@@ -4364,3 +4372,13 @@
 "Switch Channel" = "换台";
 "Live Chat" = "聊天";
 "No danmaku yet." = "暂时没有弹幕";
+"Your Own TMDB API Key" = "你自己的 TMDB API 密钥";
+"v3 API Key or v4 Read Access Token" = "v3 API 密钥或 v4 读取访问令牌";
+"Save API Key" = "保存 API 密钥";
+"Saved on This Device" = "已保存在此设备";
+"Connected to TMDB" = "已连接到 TMDB";
+"Paste your TMDB API key" = "粘贴你的 TMDB API 密钥";
+"TMDB didn't accept this API key. Check that you pasted a v3 API Key or v4 Read Access Token." = "TMDB 不接受这个 API 密钥。请确认粘贴的是 v3 API 密钥或 v4 读取访问令牌。";
+"Couldn't reach TMDB. Check your network and try again." = "无法连接到 TMDB。请检查网络后重试。";
+"Couldn't save the API key in this device's Keychain." = "无法将 API 密钥保存到此设备的钥匙串。";
+"Optional. With a key, this app asks TMDB directly first and falls back to Yingxia's lookup service if TMDB can't be reached. The key stays in this device's Keychain and is never synced." = "可选。填写密钥后，App 会优先直接向 TMDB 查询；无法连接 TMDB 时，回退到映匣的查找服务。密钥只保存在此设备的钥匙串中，不会同步。";

@@ -396,30 +396,6 @@ To release: add the new version's entry at the top of `releases.json` before bui
 
 QA (Debug builds): `-qaReleaseFeed <url>` reads another feed (a `file://` path works on simulators), `-qaVersion 1.0.1` pretends to be another version, `-qaTestFlight 1 -qaBuild 29` acts as TestFlight build 29, and launch-argument defaults such as `-updates.lastVersion 1.0.1` or `-updates.announcedVersion 1.1` set the recorded state for one run. With `-qaSection`, update checks only run when `-qaReleaseFeed` is given. Debug Mac builds leave Sparkle off, so an update can't replace a build in DerivedData; `-qaAppcast <url>` turns it on against another appcast (a local `python3 -m http.server` works), and `-qaInstallUpdate 1` presses Install and Relaunch four seconds after launch. Run such a build from a copy outside DerivedData, as the update replaces it.
 
-### Messages to users
+### Legacy website notices
 
-To tell people something without a release, add a message to `website/public/messages.json` and deploy the website. Every build from the first one with this feature reads it, App Store and TestFlight builds included (`App/Announcements.swift`, model `Sources/TVCore/MessageFeed.swift`). Each message shows once per device, in an alert, after any update sheet and never over a playing video. On iPhone, More → Messages lists every live message for the device, with a count on its tile and a New badge while one is unread; opening it counts as reading them, so they no longer pop up:
-
-```json
-{
-  "messages": [
-    {
-      "id": "2026-10-24-search-crash",
-      "title": { "en": "Search crash fixed", "zh-Hans": "搜索闪退已修复" },
-      "body": { "en": "Update to build 28 in TestFlight.", "zh-Hans": "请在 TestFlight 中更新到 28 版本。" },
-      "link": "https://yingxia.getmegaportal.com/",
-      "linkTitle": { "en": "Open Website", "zh-Hans": "打开网站" },
-      "platforms": ["ios", "tvos"],
-      "channels": ["appstore"],
-      "maxBuild": 27,
-      "end": "2026-11-30"
-    }
-  ]
-}
-```
-
-Only `id`, `title` and `body` are required. Texts are keyed `en`, `zh-Hans`, `zh-Hant` and `ja`; a missing language shows English, and a plain string counts as English. A device remembers the IDs it showed, so a new message needs a new ID, and editing a shown message does not show it again. Optional limits: `platforms` (`macos`, `ios`, `tvos`), `channels` (`direct` for downloads and sideloading, `appstore` for App Store and TestFlight), `minVersion`/`maxVersion` and `minBuild`/`maxBuild` (inclusive; TestFlight builds all carry version 1.7.7, so use build numbers there), and `start`/`end` as ISO 8601 times or dates (a date is midnight UTC). `link` adds a button, titled Learn More unless `linkTitle` says otherwise; Apple TV can't open web pages and leaves it out. Messages show in the file's order, as alerts and on the Messages page, so keep the newest at the top. `MessageFeedTests` checks the published file, so run `swift test` before deploying: a file that doesn't decode hides every message.
-
-The app asks at launch and whenever it becomes active, at most every 15 minutes. It sends back the `ETag` (and `Last-Modified`, if present) of the copy it saved, so an unchanged file costs a `304 Not Modified` without a body; the website serves the file with `cache-control: max-age=0, must-revalidate`, so a deploy reaches devices at their next check.
-
-QA (Debug builds): `-qaMessageFeed <url>` reads another feed (a `file://` path works on simulators), `-qaVersion` and `-qaBuild` pretend to be another build, and `-qaAppStore 1` acts as an App Store build. With `-qaSection`, the launch check only runs when `-qaMessageFeed` is given. Shown IDs are in the defaults key `messages.seen`.
+Older builds still read `website/public/messages.json`. Keep the feed valid for those clients. The current app has no Messages page and does not fetch or display these notices. Release notes use the separate release feed described above.

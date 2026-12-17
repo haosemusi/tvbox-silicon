@@ -122,6 +122,16 @@ public enum TMDBCalendar {
 
     /// `region` is for series; anime ignores it.
     public static func week(_ kind: Kind, region: Region = .preferred, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Week {
+        // The TV week is TMDB's alone, so a viewer's own key fetches it directly. Anime comes from Bangumi and
+        // bangumi-data through the Worker.
+        if kind == .tv, base == TMDBMatch.base, let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.tvCalendar(client, region: region, language: language)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct calendar failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: base.appending(path: "calendar"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "kind", value: kind.rawValue), URLQueryItem(name: "language", value: language)]
         if kind == .tv { parts.queryItems!.append(URLQueryItem(name: "region", value: region.rawValue)) }

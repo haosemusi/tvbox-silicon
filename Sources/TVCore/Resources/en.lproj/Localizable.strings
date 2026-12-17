@@ -1254,7 +1254,7 @@
 "Episode Titles" = "Episode Titles";
 "Episode Synopsis" = "Episode Synopsis";
 "Episode Runtime" = "Episode Runtime";
-"Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses." = "Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses.";
+"Shows cast, artwork and episode details from TMDB on video pages. With your own API key, TMDB is asked directly first; otherwise, or when it can't be reached, the video's title, its details from the source and the source's name go to Yingxia's lookup service. Never your accounts or subscription addresses." = "Shows cast, artwork and episode details from TMDB on video pages. With your own API key, TMDB is asked directly first; otherwise, or when it can't be reached, the video's title, its details from the source and the source's name go to Yingxia's lookup service. Never your accounts or subscription addresses.";
 "You May Like" = "You May Like";
 
 /* Short-drama sources */
@@ -1477,6 +1477,14 @@
 
 "TV Movie" = "TV Movie";
 
+"Nothing Selected" = "Nothing Selected";
+"Sync is off. Choose what to sync before turning it back on. Existing data stays in place." = "Sync is off. Choose what to sync before turning it back on. Existing data stays in place.";
+"Select at least one category below to start syncing." = "Select at least one category below to start syncing.";
+"Sync Enabled" = "Sync Enabled";
+"Sync This Device" = "Sync This Device";
+"Last request %@" = "Last request %@";
+"App Sync Storage" = "App Sync Storage";
+"None this session" = "None this session";
 "iCloud Sync" = "iCloud Sync";
 "Needs Attention" = "Needs Attention";
 "Only the main profile syncs with iCloud." = "Only the main profile syncs with iCloud.";
@@ -2577,7 +2585,7 @@
 "Nothing is skipped until you set where the intro ends or the outro starts. Play to that place and tap Use current position." = "Nothing is skipped until you set where the intro ends or the outro starts. Play to that place and tap Use current position.";
 "Times apply to this book and all its chapters. Automatic skipping is a global switch. The outro is remembered as time remaining." = "Times apply to this book and all its chapters. Automatic skipping is a global switch. The outro is remembered as time remaining.";
 "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends." = "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends.";
-"Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu." = "Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu.";
+"Each series and audiobook keeps its own times. Choose Skip intro / outro in the player or in an audiobook's More menu." = "Each series and audiobook keeps its own times. Choose Skip intro / outro in the player or in an audiobook's More menu.";
 "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some." = "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some.";
 "Telegram returned a page JustSee can't read." = "Telegram returned a page JustSee can't read.";
 "This Telegram post is no longer in the channel's public preview." = "This Telegram post is no longer in the channel's public preview.";
@@ -3346,7 +3354,7 @@
 "With Double-Tap set to Seek, a double tap on the left or right of the video skips back or forward, and one in the middle plays or pauses." = "With Double-Tap set to Seek, a double tap on the left or right of the video skips back or forward, and one in the middle plays or pauses.";
 "With Off, a tap shows or hides the controls at once." = "With Off, a tap shows or hides the controls at once.";
 "With Play Sound in Background on, only its sound carries on instead, and the picture is back when you return." = "With Play Sound in Background on, only its sound carries on instead, and the picture is back when you return.";
-"Picture Size and Save Frame are in the player's Settings menu too." = "Picture Size and Save Frame are in the player's Settings menu too.";
+"Controls shown on the player are hidden from its Settings menu." = "Controls shown on the player are hidden from its Settings menu.";
 "Press Back Twice to Stop" = "Press Back Twice to Stop";
 "While a video plays, the first Back says a second one stops it." = "While a video plays, the first Back says a second one stops it.";
 "Press Back again to stop playing" = "Press Back again to stop playing";
@@ -4364,3 +4372,13 @@
 "Switch Channel" = "Switch Channel";
 "Live Chat" = "Live Chat";
 "No danmaku yet." = "No danmaku yet.";
+"Your Own TMDB API Key" = "Your Own TMDB API Key";
+"v3 API Key or v4 Read Access Token" = "v3 API Key or v4 Read Access Token";
+"Save API Key" = "Save API Key";
+"Saved on This Device" = "Saved on This Device";
+"Connected to TMDB" = "Connected to TMDB";
+"Paste your TMDB API key" = "Paste your TMDB API key";
+"TMDB didn't accept this API key. Check that you pasted a v3 API Key or v4 Read Access Token." = "TMDB didn't accept this API key. Check that you pasted a v3 API Key or v4 Read Access Token.";
+"Couldn't reach TMDB. Check your network and try again." = "Couldn't reach TMDB. Check your network and try again.";
+"Couldn't save the API key in this device's Keychain." = "Couldn't save the API key in this device's Keychain.";
+"Optional. With a key, this app asks TMDB directly first and falls back to Yingxia's lookup service if TMDB can't be reached. The key stays in this device's Keychain and is never synced." = "Optional. With a key, this app asks TMDB directly first and falls back to Yingxia's lookup service if TMDB can't be reached. The key stays in this device's Keychain and is never synced.";

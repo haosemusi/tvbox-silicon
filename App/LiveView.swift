@@ -45,7 +45,7 @@ struct LiveView: View {
                 ScrollView {
                     Group {
                         if trimmed.isEmpty {
-                            VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
+                            VStack(alignment: .leading, spacing: LivePreviewMetrics.sectionSpacing) {
                                 if searching {
                                     let past = SearchHistory.decode(historyData)
                                     RecentSearches(history: past, clear: { historyData = Data() },
@@ -147,36 +147,42 @@ struct LiveView: View {
         let sources: [LiveSource]
     }
 
-    private var favoriteRooms: some View {
+    @ViewBuilder private var favoriteRooms: some View {
         let channels = favoriteChannels
         let liveRoomCount = channels.filter { liveFavorites[$0.id] != nil }.count
         // One unreachable room among several is request noise, not a section-wide failure: the
         // other rooms still show, and the next refresh asks again. Only say so when nothing could
         // be checked at all.
         let allFailed = !channels.isEmpty && favoriteFailures.count == channels.count
-        return VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            HStack {
-                SectionHeader(title: L10n.text("Live Now"))
-                if checkingFavorites { ProgressView().appControlSize(.small) }
-                Spacer(minLength: 0)
-                if liveRoomCount > LivePreviewMetrics.limit {
-                    LiveSeeAllLink(id: "live.rooms.seeAll") {
-                        FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision)
+        if !channels.isEmpty {
+            VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
+                HStack(spacing: 10) {
+                    SectionHeader(title: L10n.text("Live Now"))
+                    if liveRoomCount > 0 {
+                        Text(liveRoomCount, format: .number)
+                            .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    if checkingFavorites { ProgressView().appControlSize(.small) }
+                    Spacer(minLength: 0)
+                    if liveRoomCount > 4 {
+                        LiveSeeAllLink(id: "live.rooms.seeAll") {
+                            FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision)
+                        }
                     }
                 }
+                if liveRoomCount > 0 {
+                    FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision, preview: true)
+                } else if !checkingFavorites, !allFailed {
+                    Text(L10n.text("No Favorite Rooms Are Live"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                if allFailed {
+                    Text(L10n.text("Some favorite rooms could not be checked."))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
             }
-            if liveRoomCount > 0 {
-                FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision, horizontal: true)
-            } else if !checkingFavorites, !allFailed {
-                Text(L10n.text(channels.isEmpty ? "No Favorite Live Rooms Yet" : "No Favorite Rooms Are Live"))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            if allFailed {
-                Text(L10n.text("Some favorite rooms could not be checked."))
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
+            .tvFocusSection()
         }
-        .tvFocusSection()
     }
 
     private var refreshButton: some View {
@@ -264,12 +270,12 @@ private struct FavoriteLiveRooms: View {
     @Environment(\.dismiss) private var dismiss
     @Binding var rooms: [String: LiveRoom]
     @Binding var previewRevision: UUID
-    var horizontal = false
+    var preview = false
 
     var body: some View {
         let channels = store.favoriteRoomChannels.filter { rooms[$0.id] != nil }
-        if horizontal {
-            LivePreviewRow { cards(channels) }
+        if preview {
+            LiveRoomPreviewGrid(count: channels.count) { cards(channels) }
         } else {
             ScrollView {
                 Group {
@@ -296,7 +302,7 @@ private struct FavoriteLiveRooms: View {
         let revision = store.playing == nil ? previewRevision : nil
         return ForEach(channels) { channel in
             if let room = rooms[channel.id] {
-                LiveRoomCard(room: room, savedChannel: channel, previewRevision: revision, compactPreview: horizontal) {
+                LiveRoomCard(room: room, savedChannel: channel, previewRevision: revision, compactPreview: preview) {
                     channels.compactMap { item in rooms[item.id].map { (item, $0) } }
                 }
             }
@@ -310,9 +316,20 @@ private struct LiveSeeAllLink<Destination: View>: View {
 
     var body: some View {
         RouteLink { destination() } label: {
-            Image(systemName: "chevron.forward").frame(minWidth: 16)
+            Image(systemName: "chevron.forward")
+                #if os(tvOS)
+                .frame(minWidth: 16)
+                #else
+                .font(.subheadline.bold()).foregroundStyle(.secondary)
+                .frame(width: 44, height: 44, alignment: .trailing).contentShape(Rectangle())
+                #endif
         }
+        #if os(tvOS)
         .controlButton()
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .padding(.vertical, -8)
         .accessibilityLabel(L10n.text("See All"))
         .accessibilityIdentifier(id)
     }
@@ -367,9 +384,9 @@ struct LiveSourceGrid: View {
         let platforms = sources.compactMap(\.platform)
         let playlists = sources.filter { !$0.isBuiltIn }
         let groups = grouped ? store.livePlaylistGroups(playlists) : []
-        VStack(alignment: .leading, spacing: titled ? Layout.sectionSpacing : Layout.cardSpacing) {
+        VStack(alignment: .leading, spacing: titled ? LivePreviewMetrics.sectionSpacing : Layout.cardSpacing) {
             if !platforms.isEmpty {
-                VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+                VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
                     HStack {
                         if titled { SectionHeader(title: L10n.text("Live Platforms")) }
                         Spacer(minLength: 0)
@@ -380,7 +397,7 @@ struct LiveSourceGrid: View {
                     if titled {
                         LivePreviewRow {
                             ForEach(platforms.prefix(LivePreviewMetrics.limit)) { platform in
-                                LivePlatformLink(platform: platform)
+                                LivePlatformLink(platform: platform, tileWidth: LivePreviewMetrics.platformTileWidth)
                             }
                         }
                     } else {
@@ -390,11 +407,17 @@ struct LiveSourceGrid: View {
                     }
                 }.tvFocusSection()
             }
-            // One subscription's playlists keep the one heading they always had.
-            if groups.count > 1 {
-                ForEach(groups) { group in playlistSection(group.title ?? L10n.text("Live Playlists"), group.sources) }
-            } else if !playlists.isEmpty {
-                playlistSection(L10n.text("Live Playlists"), groups.first?.sources ?? playlists)
+            if !playlists.isEmpty {
+                VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
+                    if titled { SectionHeader(title: L10n.text("Live Playlists")) }
+                    if groups.count > 1 {
+                        ForEach(groups) { group in
+                            playlistSection(group.title, group.sources, showsTitle: true)
+                        }
+                    } else {
+                        playlistSection(nil, groups.first?.sources ?? playlists, showsTitle: false)
+                    }
+                }.tvFocusSection()
             }
         }
         .confirmationDialog(removing.map { L10n.text("Remove the playlist %@?", $0.entry.title) } ?? "",
@@ -406,22 +429,34 @@ struct LiveSourceGrid: View {
         }
     }
 
-    private func playlistSection(_ title: String, _ playlists: [LiveSource]) -> some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
-            if titled { SectionHeader(title: title) }
+    private func playlistSection(_ title: String?, _ playlists: [LiveSource], showsTitle: Bool) -> some View {
+        VStack(alignment: .leading, spacing: showsTitle ? 8 : 0) {
+            if showsTitle, let title, !title.isEmpty {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            }
             if titled {
-                LivePreviewRow { playlistCards(playlists) }
+                LazyVGrid(columns: LivePreviewMetrics.playlistColumns,
+                          spacing: LivePreviewMetrics.playlistSpacing) {
+                    playlistCards(playlists, groupTitle: title)
+                }
             } else {
                 LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
                     playlistCards(playlists)
                 }
             }
-        }.tvFocusSection()
+        }
     }
 
-    private func playlistCards(_ playlists: [LiveSource]) -> some View {
+    @ViewBuilder private func playlistCards(_ playlists: [LiveSource], groupTitle: String? = nil) -> some View {
         ForEach(playlists) { source in
-            RouteLink { ChannelListView(source: source) } label: { LiveSourceCard(source: source) }.tileButton()
+            RouteLink { ChannelListView(source: source) } label: {
+                if titled {
+                    LivePlaylistRow(source: source, groupTitle: groupTitle)
+                } else {
+                    LiveSourceCard(source: source)
+                }
+            }
+            .tileButton()
                 .contextMenu {
                     hideButton(source)
                     if let entry = store.playlistSubscription(source) {
@@ -441,12 +476,68 @@ struct LiveSourceGrid: View {
 }
 
 private enum LivePreviewMetrics {
-    static let limit = 5
     #if os(tvOS)
-    static let width: CGFloat = 320
+    static let limit = 6
+    static let sectionSpacing: CGFloat = 28, headerSpacing: CGFloat = 10, gap: CGFloat = 22
+    static let roomMin: CGFloat = 242, inset: CGFloat = 10
+    static let mark: CGFloat = 40, padding: CGFloat = 12, radius: CGFloat = 18
+    static let titleFont = Font.system(size: 25, weight: .semibold), detailFont = Font.system(size: 19)
+    static let categoryTileWidth: CGFloat = 214, platformTileWidth: CGFloat = 208
+    static let playlistSpacing: CGFloat = 14
+    static let playlistColumns = [GridItem(.adaptive(minimum: 620), spacing: playlistSpacing)]
     #else
-    static let width: CGFloat = 180
+    static let limit = 5
+    static let sectionSpacing: CGFloat = 26, headerSpacing: CGFloat = 10, gap: CGFloat = 10
+    static let roomMin: CGFloat = 158, inset: CGFloat = 0
+    static let mark: CGFloat = 24, padding: CGFloat = 9, radius: CGFloat = 14
+    static let titleFont = Font.subheadline.weight(.semibold), detailFont = Font.caption
+    #if os(macOS)
+    static let categoryTileWidth: CGFloat = 168, platformTileWidth: CGFloat = 156
+    #else
+    static var categoryTileWidth: CGFloat { Layout.isPad ? 190 : 156 }
+    static var platformTileWidth: CGFloat { Layout.isPad ? 176 : 140 }
     #endif
+    static let playlistSpacing: CGFloat = 10
+    #if os(macOS) || os(iOS)
+    static var playlistColumns: [GridItem] {
+        #if os(macOS)
+        [GridItem(.flexible(), spacing: playlistSpacing), GridItem(.flexible(), spacing: playlistSpacing)]
+        #else
+        Layout.isPad
+            ? [GridItem(.flexible(), spacing: playlistSpacing), GridItem(.flexible(), spacing: playlistSpacing)]
+            : [GridItem(.flexible())]
+        #endif
+    }
+    #endif
+    #endif
+}
+
+/// Keep a single line when all rooms fit. A second line adds capacity without taking over the page.
+private struct LiveRoomPreviewGrid<Content: View>: View {
+    let count: Int
+    @ViewBuilder let content: Content
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let gap = LivePreviewMetrics.gap
+        let inset = LivePreviewMetrics.inset
+        let available = max(0, width - 2 * inset)
+        let columns = max(2, Int((available + gap) / (LivePreviewMetrics.roomMin + gap)))
+        let cardWidth = max(0, (available + gap) / CGFloat(columns) - gap)
+        let rows = Array(repeating: GridItem(.fixed(cardWidth * 9 / 16), spacing: gap), count: count > columns ? 2 : 1)
+        ScrollView(.horizontal) {
+            if cardWidth > 0 {
+                LazyHGrid(rows: rows, spacing: gap) {
+                    content.frame(width: cardWidth)
+                }
+                .padding(inset)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        #if !os(macOS)
+        .scrollIndicators(.hidden)
+        #endif
+    }
 }
 
 private struct LivePreviewRow<Content: View>: View {
@@ -454,16 +545,58 @@ private struct LivePreviewRow<Content: View>: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: Layout.cardSpacing) {
-                content.frame(width: LivePreviewMetrics.width, height: LivePreviewMetrics.width * 9 / 16)
-            }
-            #if os(tvOS)
-            .padding(.horizontal, 20).padding(.vertical, 18)
-            #endif
+            LazyHStack(spacing: LivePreviewMetrics.gap) { content }
+                .padding(LivePreviewMetrics.inset)
         }
         #if !os(macOS)
         .scrollIndicators(.hidden)
         #endif
+    }
+}
+
+/// Secondary destinations use just a mark and text. Only live rooms need a full-size picture.
+private struct LiveShortcut<Mark: View>: View {
+    let title: String
+    var subtitle = ""
+    var playlist = false
+    let tint: Color
+    @ViewBuilder let mark: Mark
+    @Environment(\.isFocused) private var focused
+
+    var body: some View {
+        let padding = LivePreviewMetrics.padding
+        let shape = RoundedRectangle(cornerRadius: LivePreviewMetrics.radius, style: .continuous)
+        HStack(spacing: padding * 0.8) {
+            mark
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(LivePreviewMetrics.titleFont).foregroundStyle(.primary)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(LivePreviewMetrics.detailFont).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.84)
+            .multilineTextAlignment(.leading)
+        }
+        .padding(.horizontal, padding)
+        .padding(.vertical, padding * 0.8)
+        .frame(maxWidth: .infinity, minHeight: max(44, LivePreviewMetrics.mark + 2 * padding), alignment: .leading)
+        .containerRelativeFrame(.horizontal) { width, _ in
+            let available = width - 2 * LivePreviewMetrics.inset
+            let gap = LivePreviewMetrics.gap
+            #if os(tvOS)
+            let minimum = LivePreviewMetrics.roomMin
+            #else
+            let minimum: CGFloat = playlist ? 154 : 103
+            #endif
+            let columns = max(1, Int((available + gap) / (minimum + gap)))
+            return max(0, (available + gap) / CGFloat(columns) - gap)
+        }
+        .background(Color.primary.opacity(0.035), in: shape)
+        .background(tint.opacity(0.09), in: shape)
+        .overlay { shape.strokeBorder(focused ? Color.primary : tint.opacity(0.14), lineWidth: focused ? 4 : 1) }
+        .contentShape(shape)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -608,15 +741,66 @@ private struct LiveBannerCard<Mark: View>: View {
 private struct LivePlatformLink: View {
     @Environment(Store.self) private var store
     let platform: LivePlatform
+    var compact = false
+    var tileWidth: CGFloat? = nil
 
     var body: some View {
-        RouteLink { LivePlatformView(platform: platform) } label: { LivePlatformCard(platform: platform) }
-            .tileButton()
-            .contextMenu {
-                Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([platform.source], hidden: true) } } label: {
-                    Label(L10n.text("Hide"), systemImage: "eye.slash")
+        RouteLink { LivePlatformView(platform: platform) } label: {
+            if compact {
+                LiveShortcut(title: platform.brandName, tint: platform.color) {
+                    LiveBrandMark(platform: platform, height: LivePreviewMetrics.mark)
+                }
+                .accessibilityLabel(platform.name)
+            } else {
+                LivePlatformCard(platform: platform).frame(width: tileWidth)
+            }
+        }
+        .tileButton()
+        .contextMenu {
+            Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([platform.source], hidden: true) } } label: {
+                Label(L10n.text("Hide"), systemImage: "eye.slash")
+            }
+        }
+    }
+}
+
+/// A playlist on the Live tab: a compact list row that can sit beside another row, unlike a banner tile.
+private struct LivePlaylistRow: View {
+    let source: LiveSource
+    var groupTitle: String? = nil
+    @Environment(\.isFocused) private var focused
+    private var artwork: LiveBannerArtwork.Playlist? { LiveBannerArtwork.shared.playlists[source.id] }
+
+    var body: some View {
+        let split = LiveSourceCard.split(source.name)
+        let label = SourceLabel(split.title)
+        let note = (label.parts.dropFirst() + [split.note].compactMap { $0 }).joined(separator: " · ")
+        let detail = [groupTitle, artwork.map { L10n.text("Channels: %lld", $0.channelCount) },
+                      note.isEmpty ? nil : note].compactMap { $0 }.joined(separator: " · ")
+        let shape = RoundedRectangle(cornerRadius: LivePreviewMetrics.radius, style: .continuous)
+        HStack(spacing: LivePreviewMetrics.padding * 0.8) {
+            MonogramIcon(seed: source.name, label: label, size: LivePreviewMetrics.mark)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label.parts[0]).font(LivePreviewMetrics.titleFont).lineLimit(1)
+                if !detail.isEmpty {
+                    Text(detail).font(LivePreviewMetrics.detailFont).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, LivePreviewMetrics.padding)
+        .padding(.vertical, LivePreviewMetrics.padding * 0.75)
+        .frame(maxWidth: .infinity, minHeight: max(52, LivePreviewMetrics.mark + 2 * LivePreviewMetrics.padding * 0.75),
+               alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: shape)
+        .overlay { shape.strokeBorder(focused ? Color.primary : Color.primary.opacity(0.1),
+                                      lineWidth: focused ? 4 : 1) }
+        .contentShape(shape)
+        .onAppear { LiveBannerArtwork.shared.loadPlaylist(source) }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -650,6 +834,7 @@ private struct LivePlatformsPage: View {
 /// its name carries in brackets ("需开启V6网络") as a quiet second line. Use with `tileButton()`.
 struct LiveSourceCard: View {
     let source: LiveSource
+    var compact = false
     private var artwork: LiveBannerArtwork.Playlist? { LiveBannerArtwork.shared.playlists[source.id] }
 
     var body: some View {
@@ -657,10 +842,18 @@ struct LiveSourceCard: View {
         let label = SourceLabel(name.title)
         let note = (label.parts.dropFirst() + [name.note].compactMap { $0 }).joined(separator: " · ")
         let detail = note.isEmpty ? artwork.map { L10n.text("Channels: %lld", $0.channelCount) } ?? "" : note
-        LiveBannerCard(title: label.parts[0], subtitle: detail, covers: artwork?.logos ?? [],
-                       headers: source.headers, tint: MonogramIcon.tint(for: source.name),
-                       symbol: "play.rectangle.on.rectangle", style: .logos) {
-            MonogramIcon(seed: source.name, label: label, size: LiveBannerMetrics.mark)
+        Group {
+            if compact {
+                LiveShortcut(title: label.parts[0], subtitle: detail, playlist: true, tint: MonogramIcon.tint(for: source.name)) {
+                    MonogramIcon(seed: source.name, label: label, size: LivePreviewMetrics.mark)
+                }
+            } else {
+                LiveBannerCard(title: label.parts[0], subtitle: detail, covers: artwork?.logos ?? [],
+                               headers: source.headers, tint: MonogramIcon.tint(for: source.name),
+                               symbol: "play.rectangle.on.rectangle", style: .logos) {
+                    MonogramIcon(seed: source.name, label: label, size: LiveBannerMetrics.mark)
+                }
+            }
         }
         .onAppear { LiveBannerArtwork.shared.loadPlaylist(source) }
     }
@@ -1457,7 +1650,7 @@ private struct FavoriteLiveAreasSection: View {
     let platforms: [LivePlatform]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+        VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
             HStack {
                 SectionHeader(title: L10n.text("Favorite Live Categories"))
                 Spacer(minLength: 0)
@@ -1469,6 +1662,7 @@ private struct FavoriteLiveAreasSection: View {
                 ForEach(areas.prefix(LivePreviewMetrics.limit)) { favorite in
                     FavoriteLiveAreaCard(favorite: favorite,
                                          platform: platforms.first { $0.id == favorite.platformID })
+                        .frame(width: LivePreviewMetrics.categoryTileWidth)
                 }
             }
         }
@@ -1528,6 +1722,7 @@ private struct FavoriteLiveAreaCard: View {
     @Environment(Store.self) private var store
     let favorite: FavoriteLiveArea
     let platform: LivePlatform?
+    var compact = false
 
     var body: some View {
         Group {
@@ -1544,9 +1739,15 @@ private struct FavoriteLiveAreaCard: View {
         .accessibilityIdentifier("live.favoriteCategory.\(favorite.platformID).\(favorite.area.id)")
     }
 
-    private var label: some View {
-        LiveCategoryCard(platform: platform, title: favorite.area.name,
-                         subtitle: platform?.name ?? favorite.platformName)
+    @ViewBuilder private var label: some View {
+        if compact, let platform {
+            LiveShortcut(title: favorite.area.name, subtitle: platform.name, tint: platform.color) {
+                LiveBrandMark(platform: platform, height: LivePreviewMetrics.mark)
+            }
+        } else {
+            LiveCategoryCard(platform: platform, title: favorite.area.name,
+                             subtitle: platform?.name ?? favorite.platformName)
+        }
     }
 }
 

@@ -170,3 +170,31 @@ private func labels(_ names: [String], language: String = "zh-Hans") -> [String]
     // No distinguishing part: nil, so the caller keeps the bare name (Apple TV truncates it as before).
     #expect(EpisodeLabels.pickerTitle("[4.7GB]2026….mkv", label: nil) == nil)
 }
+
+@Test func episodeLabelsDropALeadingDateTheNameRepeats() {
+    #expect(EpisodeLabels.displayName("2026.11.06·20261106（第一期上）") == "20261106（第一期上）")
+    #expect(EpisodeLabels.displayName("2026-11-06 · 20261106（第1期下）.mkv") == "20261106（第1期下）.mkv")
+    #expect(EpisodeLabels.displayName("20261106·2026.11.06（第一期上）") == "2026.11.06（第一期上）")
+    #expect(EpisodeLabels.displayName("2026.11.06 20261106（第一期上）") == "20261106（第一期上）")
+    #expect(EpisodeLabels.displayName("2026.11.06·20261106（第一期上） · 4K") == "20261106（第一期上） · 4K")
+    // A date that is the only one in the name, a different date, a non-leading date or a longer number stays put.
+    #expect(EpisodeLabels.displayName("2026.11.06·第1期上") == "2026.11.06·第1期上")
+    #expect(EpisodeLabels.displayName("2026.11.06") == "2026.11.06")
+    #expect(EpisodeLabels.displayName("2026.11.06·2026.11.07（第一期上）") == "2026.11.06·2026.11.07（第一期上）")
+    #expect(EpisodeLabels.displayName("Show.2026.11.06.S01E01.mkv") == "Show.2026.11.06.S01E01.mkv")
+    #expect(EpisodeLabels.displayName("2026.11.06·202611060") == "2026.11.06·202611060")
+    // Display helpers carry the cleaned name; the source's name stays for history storage and matching.
+    #expect(EpisodeLabels.displayLabel("2026.11.06·20261106（第一期上）", language: "zh-Hans") == "20261106（第一期上）")
+    #expect(EpisodeLabels.cardName("[1.4GB]2026.11.06·20261106（第一期上）.mkv") == "20261106（第一期上）")
+    #expect(EpisodeLabels.historyLabel("2026.11.06·20261106（第一期上）", language: "zh-Hans") == "20261106（第一期上）")
+    #expect(EpisodeLabels.key("[1.4GB]2026.11.06·20261106（第一期上）.mp4") == "第1期上")
+}
+
+@Test func episodeCardHeadingSkipsAKeyTheHeadingAlreadyCarries() {
+    #expect(EpisodeLabels.cardHeading("20261106（第一期上）", key: "2026.11.06") == "20261106（第一期上）")
+    #expect(EpisodeLabels.cardHeading("2026-11-06 先出发", key: "2026.11.06") == "2026-11-06 先出发")
+    #expect(EpisodeLabels.cardHeading("2026.11.12-第5期下", key: "第5期下") == "2026.11.12-第5期下")
+    #expect(EpisodeLabels.cardHeading("20261106（第一期上）", key: "第1期上") == "第1期上 · 20261106（第一期上）")
+    #expect(EpisodeLabels.cardHeading("第十二集 重逢", key: "2026.12.04") == "2026.12.04 · 第十二集 重逢")
+    #expect(EpisodeLabels.cardHeading("第一期", key: nil) == "第一期")
+}

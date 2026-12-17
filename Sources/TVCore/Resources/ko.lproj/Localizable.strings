@@ -1228,7 +1228,7 @@
 "Episode Titles" = "에피소드 제목";
 "Episode Synopsis" = "에피소드 줄거리";
 "Episode Runtime" = "에피소드 재생 시간";
-"Shows cast, artwork and episode details from TMDB on video pages. Sends the video's title, its details from the source and the source's name to Yingxia's lookup service, never your accounts or subscription addresses." = "비디오 페이지에 TMDB의 출연진, 아트워크 및 회차 정보를 표시합니다. 비디오 제목, 소스에서 제공한 세부 정보 및 소스 이름을 Yingxia의 조회 서비스로 보내며, 계정이나 구독 주소는 절대 보내지 않습니다.";
+"Shows cast, artwork and episode details from TMDB on video pages. With your own API key, TMDB is asked directly first; otherwise, or when it can't be reached, the video's title, its details from the source and the source's name go to Yingxia's lookup service. Never your accounts or subscription addresses." = "비디오 페이지에 TMDB의 출연진, 아트워크 및 회차 정보를 표시합니다. 자신의 API 키를 입력하면 먼저 TMDB에 직접 요청합니다. 키가 없거나 TMDB에 연결할 수 없으면 비디오 제목, 소스에서 제공한 세부 정보 및 소스 이름을 Yingxia의 조회 서비스로 보내며, 계정이나 구독 주소는 절대 보내지 않습니다.";
 "You May Like" = "좋아할 만한 콘텐츠";
 
 /* Short-drama sources */
@@ -1451,6 +1451,14 @@
 
 "TV Movie" = "TV 영화";
 
+"Nothing Selected" = "선택 항목 없음";
+"Sync is off. Choose what to sync before turning it back on. Existing data stays in place." = "동기화가 꺼져 있습니다. 기존 데이터는 유지됩니다. 동기화할 항목을 먼저 선택한 다음 켜세요.";
+"Select at least one category below to start syncing." = "동기화를 시작하려면 아래에서 한 가지 이상 선택하세요.";
+"Sync Enabled" = "동기화 켜짐";
+"Sync This Device" = "이 기기 동기화";
+"Last request %@" = "마지막 요청 %@";
+"App Sync Storage" = "앱 동기화 공간";
+"None this session" = "이번 실행 중 없음";
 "iCloud Sync" = "iCloud 동기화";
 "Needs Attention" = "확인 필요";
 "Only the main profile syncs with iCloud." = "기본 프로필만 iCloud와 동기화됩니다.";
@@ -2548,7 +2556,7 @@
 "Nothing is skipped until you set where the intro ends or the outro starts. Play to that place and tap Use current position." = "오프닝이 끝나는 위치나 엔딩이 시작되는 위치를 설정하기 전에는 아무것도 건너뛰지 않습니다. 해당 위치까지 재생한 다음 ‘현재 위치 사용’을 탭하세요.";
 "Times apply to this book and all its chapters. Automatic skipping is a global switch. The outro is remembered as time remaining." = "시간은 이 책과 모든 챕터에 적용됩니다. 자동 건너뛰기는 전체에 적용되는 설정입니다. 엔딩은 남은 시간 기준으로 기억됩니다.";
 "Each series and audiobook keeps its own times. While one plays, open the menu in the playback controls, choose Skip intro / outro, and pick Intro Ends Here when the intro ends." = "시리즈와 오디오북마다 시간이 따로 저장됩니다. 재생 중에 재생 컨트롤의 메뉴를 열고 ‘오프닝/엔딩 건너뛰기’를 선택한 다음, 오프닝이 끝나면 ‘여기서 오프닝 끝’을 선택하세요.";
-"Each series and audiobook keeps its own times. While one plays, choose Skip intro / outro in the player's settings menu, or in an audiobook's More menu." = "시리즈와 오디오북마다 시간이 따로 저장됩니다. 재생 중에 플레이어의 설정 메뉴나 오디오북의 ‘더 보기’ 메뉴에서 ‘오프닝/엔딩 건너뛰기’를 선택하세요.";
+"Each series and audiobook keeps its own times. Choose Skip intro / outro in the player or in an audiobook's More menu." = "시리즈와 오디오북마다 시간을 따로 저장합니다. 플레이어에서 ‘오프닝/엔딩 건너뛰기’를 선택하세요. 오디오북에서는 ‘더 보기’ 메뉴에 있습니다.";
 "The drive plays only a compressed copy of this video for this account, without its own subtitles. Use Search Online to add some." = "이 계정에서는 드라이브가 이 비디오의 압축본만 재생하므로 비디오 자체 자막이 포함되지 않습니다. ‘온라인 검색’을 사용하여 자막을 추가하세요.";
 "Telegram returned a page JustSee can't read." = "Telegram이 JustSee에서 읽을 수 없는 페이지를 반환했습니다.";
 "This Telegram post is no longer in the channel's public preview." = "이 Telegram 게시물은 더 이상 채널의 공개 미리보기에 없습니다.";
@@ -3303,7 +3311,7 @@
 "With Double-Tap set to Seek, a double tap on the left or right of the video skips back or forward, and one in the middle plays or pauses." = "이중 탭을 ‘앞뒤로 건너뛰기’로 설정하면 비디오의 왼쪽이나 오른쪽을 이중 탭하여 뒤로 또는 앞으로 건너뛰고, 가운데를 이중 탭하여 재생하거나 일시 정지합니다.";
 "With Off, a tap shows or hides the controls at once." = "‘끔’으로 설정하면 탭하는 즉시 컨트롤을 보거나 가립니다.";
 "With Play Sound in Background on, only its sound carries on instead, and the picture is back when you return." = "‘백그라운드에서 소리 재생’을 켜면 대신 소리만 계속 재생되고, 돌아오면 화면이 다시 나타납니다.";
-"Picture Size and Save Frame are in the player's Settings menu too." = "‘화면 크기’와 ‘프레임 저장’은 플레이어의 설정 메뉴에도 있습니다.";
+"Controls shown on the player are hidden from its Settings menu." = "플레이어에 표시되는 버튼은 플레이어 설정 메뉴에 중복으로 표시되지 않습니다.";
 "Press Back Twice to Stop" = "뒤로 버튼을 두 번 눌러 정지";
 "While a video plays, the first Back says a second one stops it." = "비디오 재생 중에 뒤로 버튼을 처음 누르면 한 번 더 눌러야 정지된다고 알려 줍니다.";
 "Press Back again to stop playing" = "뒤로 버튼을 한 번 더 누르면 재생을 정지합니다";
@@ -4364,3 +4372,13 @@
 "Switch Channel" = "채널 변경";
 "Live Chat" = "실시간 채팅";
 "No danmaku yet." = "아직 댓글이 없습니다.";
+"Your Own TMDB API Key" = "내 TMDB API 키";
+"v3 API Key or v4 Read Access Token" = "v3 API 키 또는 v4 읽기 액세스 토큰";
+"Save API Key" = "API 키 저장";
+"Saved on This Device" = "이 기기에 저장됨";
+"Connected to TMDB" = "TMDB에 연결됨";
+"Paste your TMDB API key" = "TMDB API 키를 붙여넣으세요";
+"TMDB didn't accept this API key. Check that you pasted a v3 API Key or v4 Read Access Token." = "TMDB가 이 API 키를 수락하지 않았습니다. v3 API 키 또는 v4 읽기 액세스 토큰을 붙여넣었는지 확인하세요.";
+"Couldn't reach TMDB. Check your network and try again." = "TMDB에 연결할 수 없습니다. 네트워크를 확인한 후 다시 시도하세요.";
+"Couldn't save the API key in this device's Keychain." = "이 기기의 키체인에 API 키를 저장할 수 없습니다.";
+"Optional. With a key, this app asks TMDB directly first and falls back to Yingxia's lookup service if TMDB can't be reached. The key stays in this device's Keychain and is never synced." = "선택 사항. 키를 입력하면 먼저 TMDB에 직접 요청하고, TMDB에 연결할 수 없으면 Yingxia의 조회 서비스로 전환합니다. 키는 이 기기의 키체인에만 저장되며 동기화되지 않습니다.";

@@ -421,11 +421,17 @@ public struct CatalogPage: Sendable {
     init(videos: [Video], pageCount: Int = 1) {
         categories = []; self.videos = videos; self.pageCount = pageCount; coverRatio = nil
     }
+    private init(categories: [Category], videos: [Video], pageCount: Int, coverRatio: Double?) {
+        self.categories = categories; self.videos = videos; self.pageCount = pageCount; self.coverRatio = coverRatio
+    }
     public init(json: [String: JSONValue], origin: URL) {
         categories = Self.categories(from: json)
         videos = (json["list"]?.array ?? []).compactMap { $0.object.flatMap { Video(json: $0, origin: origin) } }
         pageCount = max(1, json["pagecount"]?.int ?? 1)
         coverRatio = CoverShape.ratio(style: json["style"])
+    }
+    func keepingVideos(_ videos: [Video]) -> CatalogPage {
+        CatalogPage(categories: categories, videos: videos, pageCount: pageCount, coverRatio: coverRatio)
     }
 
     static func categories(from json: [String: JSONValue]) -> [Category] {
@@ -681,63 +687,80 @@ public struct CatalogClient: Sendable {
     public func check() async throws {
         _ = try await PluginQueue.retrying(delays: [1, 2]) { try await request(site.type == 4 ? ["filter": "true"] : [:], fresh: true) }
     }
-    public func home() async throws -> CatalogPage {
-        let json = try await homeJSON()
-        return CatalogPage(json: try await addingHomePosters(to: json), origin: origin)
+    /// `waitForPosters: false` returns the home's names at once for callers that show its covers progressively.
+    public func home(waitForPosters: Bool = true) async throws -> CatalogPage {
+        let page = CatalogPage(json: try await homeJSON(), origin: origin)
+        return waitForPosters ? await fillingPosters(in: page) : page
     }
 
     private func homeJSON() async throws -> [String: JSONValue] {
         try await request(site.type == 4 ? ["filter": "true"] : [:])
     }
 
-    /// A CMS API (type 1) home can omit `vod_pic`. Fetch the missing posters in one `ac=detail` call.
-    private func addingHomePosters(to json: [String: JSONValue]) async throws -> [String: JSONValue] {
-        guard site.type == 1, let list = json["list"]?.array else { return json }
-        let ids = Self.idsMissingPosters(list)
-        guard !ids.isEmpty else { return json }
-        let details: [String: JSONValue]
-        do { details = try await request(["ac": "detail", "ids": ids.joined(separator: ",")]) }
-        catch {
-            if error is CancellationError || Task.isCancelled { throw CancellationError() }
+    /// A CMS API (type 1) home can omit `vod_pic`. Fill the missing covers after its names are already shown, or before
+    /// returning when a caller asked to wait.
+    public func fillingPosters(in page: CatalogPage) async -> CatalogPage {
+        page.keepingVideos(await fillingPosters(in: page.videos))
+    }
+
+    public func fillingPosters(in videos: [Video]) async -> [Video] {
+        guard site.type == 1, videos.contains(where: { $0.poster == nil }) else { return videos }
+        let ids = Self.uniqueIDs(videos.compactMap { $0.poster == nil ? $0.id : nil })
+        let posters = await posterResources(for: ids)
+        guard !posters.isEmpty, !Task.isCancelled else { return videos }
+        return videos.map { video in
+            guard video.poster == nil, let poster = posters[video.id] else { return video }
+            return video.keepingPoster(poster.url, headers: poster.headers)
+        }
+    }
+
+    public func fillingPosters(in recommendations: [Recommendation]) async -> [Recommendation] {
+        guard site.type == 1, recommendations.contains(where: { $0.poster == nil && $0.sourceID != nil }) else { return recommendations }
+        let ids = Self.uniqueIDs(recommendations.compactMap { $0.poster == nil ? $0.sourceID : nil })
+        let posters = await posterResources(for: ids)
+        guard !posters.isEmpty, !Task.isCancelled else { return recommendations }
+        return recommendations.map { item in
+            guard item.poster == nil, let sourceID = item.sourceID else { return item }
+            return item.keepingPoster(posters[sourceID])
+        }
+    }
+
+    private static func uniqueIDs(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    /// One `ac=detail` call for every missing CMS cover. A failure leaves the already shown names in place.
+    private func posterResources(for ids: [String]) async -> [String: PosterResource] {
+        guard site.type == 1, !ids.isEmpty, !Task.isCancelled else { return [:] }
+        do {
+            let details = try await request(["ac": "detail", "ids": ids.joined(separator: ",")])
+            var posters: [String: PosterResource] = [:]
+            for entry in details["list"]?.array ?? [] {
+                guard let fields = entry.object, let id = fields["vod_id"]?.string,
+                      let address = fields["vod_pic"]?.string,
+                      let poster = PosterResource(address: address, origin: origin) else { continue }
+                posters[id] = poster
+            }
+            return posters
+        } catch {
+            if error is CancellationError || Task.isCancelled { return [:] }
             Diagnostics.shared.record(.warning, "catalog", "\(reportContext) home posters: \(error.localizedDescription)")
-            return json
-        }
-        var result = json
-        result["list"] = .array(Self.fillingPosters(list, from: details["list"]?.array ?? []))
-        return result
-    }
-    static func idsMissingPosters(_ list: [JSONValue]) -> [String] {
-        list.compactMap { entry in
-            guard let fields = entry.object, (fields["vod_pic"]?.string ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-            return fields["vod_id"]?.string
-        }
-    }
-    /// `list` with each entry's missing `vod_pic` taken from the detail entry with the same `vod_id`.
-    static func fillingPosters(_ list: [JSONValue], from details: [JSONValue]) -> [JSONValue] {
-        var posters: [String: JSONValue] = [:]
-        for entry in details {
-            guard let fields = entry.object, let id = fields["vod_id"]?.string,
-                  let pic = fields["vod_pic"], !(pic.string ?? "").isEmpty else { continue }
-            posters[id] = pic
-        }
-        return list.map { entry in
-            guard var fields = entry.object, (fields["vod_pic"]?.string ?? "").trimmingCharacters(in: .whitespaces).isEmpty,
-                  let id = fields["vod_id"]?.string, let pic = posters[id] else { return entry }
-            fields["vod_pic"] = pic
-            return .object(fields)
+            return [:]
         }
     }
     public func recommendations() async throws -> [Recommendation] { try await recommendationPage().items }
     /// Watch Now opens the first browsable category for most sources. That category has its own covers.
-    public func recommendationPage(preferCategories: Bool = false) async throws -> (items: [Recommendation], categories: [Category]) {
+    public func recommendationPage(preferCategories: Bool = false,
+                                   waitForPosters: Bool = true) async throws -> (items: [Recommendation], categories: [Category]) {
         let json = try await homeJSON()
         let categories = CatalogPage.categories(from: json)
         let opensCategory = preferCategories && !site.isBilibili && categories.contains { !$0.isRecommendations }
-        let home = opensCategory ? json : try await addingHomePosters(to: json)
         var seen = Set<String>()
-        let items = (home["list"]?.array ?? []).compactMap { entry in
+        var items = (json["list"]?.array ?? []).compactMap { entry in
             entry.object.flatMap { Recommendation(json: $0, origin: origin, isIndex: (site.raw["indexs"]?.int ?? 0) == 1) }
         }.filter { seen.insert($0.id).inserted }
+        if waitForPosters, !opensCategory { items = await fillingPosters(in: items) }
         return (items, categories)
     }
     /// A search (`query`) or one page of a category, narrowed by the category's filter `choices` (key to value).

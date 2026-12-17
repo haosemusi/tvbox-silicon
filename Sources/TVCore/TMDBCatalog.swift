@@ -68,6 +68,14 @@ public enum TMDBCatalog {
     }
 
     public static func collections(language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Collections {
+        if let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                return try await TMDBDirect.collections(client, language: language)
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct collections failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: TMDBMatch.base.appending(path: "catalog/collections"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "language", value: language)]
         let (data, response) = try await session.data(from: parts.url!)
@@ -76,6 +84,14 @@ public enum TMDBCatalog {
     }
 
     public static func page(_ feed: Feed, page: Int = 1, language: String = TMDBMatch.language, session: URLSession = .shared) async throws -> Page {
+        if feed != .featured, let client = TMDBDirectRuntime.client(session: session) {
+            do {
+                if let value = try await TMDBDirect.catalogPage(client, feed: feed, page: page, language: language) { return value }
+            } catch {
+                if TMDBDirectRuntime.isCancellation(error) { throw error }
+                Diagnostics.shared.record(.warning, "tmdb", "direct catalog failed: \(error.localizedDescription)")
+            }
+        }
         var parts = URLComponents(url: TMDBMatch.base.appending(path: "catalog"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "feed", value: feed.rawValue), URLQueryItem(name: "page", value: String(page)),
                             URLQueryItem(name: "language", value: language)]

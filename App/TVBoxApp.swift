@@ -9,7 +9,6 @@ import TVCore
     @State private var store = Store()
     #endif
     @State private var updates = Updates()
-    @State private var announcements = Announcements()
     /// The assistant (App/Agent), shown on Watch Now and Discover once turned on in Settings.
     @State private var assistant = AssistantController()
     #if os(iOS)
@@ -47,7 +46,7 @@ import TVCore
     }
     var body: some Scene {
         WindowGroup {
-            // Store, Updates and Announcements go in last, below: sheets attached here show outside RootView.
+            // Store and Updates go in last, below: sheets attached here show outside RootView.
             RootView()
                 // Opening another profile starts every page again, so none of the last profile's stays on screen (#1456).
                 .id(store.profile.id)
@@ -94,12 +93,6 @@ import TVCore
                     if QALaunch.section != nil, UserDefaults.standard.string(forKey: "qaReleaseFeed") == nil { return }
                     #endif
                     await updates.check()
-                }
-                .task {
-                    #if DEBUG
-                    if QALaunch.section != nil, UserDefaults.standard.string(forKey: "qaMessageFeed") == nil { return }
-                    #endif
-                    await announcements.check()
                 }
                 .task(id: scenePhase == .active) {
                     guard scenePhase == .active else { return }
@@ -228,7 +221,7 @@ import TVCore
                     if phase == .background { FollowNotifications.scheduleBackgroundTask() }
                     #endif
                     // Apple TV and Mac sessions run for days; look again when the app comes back.
-                    if phase == .active { Task { await updates.check(); await announcements.check() } }
+                    if phase == .active { Task { await updates.check() } }
                 }
                 #if os(tvOS)
                 .preferredColorScheme(.dark)
@@ -238,7 +231,7 @@ import TVCore
                 #endif
                 // Outside every modifier above, so the import and Douyin sheets get them too: on RootView alone, a
                 // yingxia://import link stopped the app ("No Observable object of type Store found", TestFlight 49-51).
-                .environment(store).environment(updates).environment(announcements).environment(assistant)
+                .environment(store).environment(updates).environment(assistant)
         }
         #if os(macOS)
         .defaultSize(width: 1240, height: 820)

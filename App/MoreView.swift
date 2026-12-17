@@ -32,10 +32,8 @@ struct PhoneTabs: Equatable {
     static func slots(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?) -> Int {
         horizontal == .regular && vertical == .regular ? wideBarSlots : barSlots
     }
-    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .messages, .settings])
-    /// The iPad sidebar's order until the viewer arranges it. Messages is left out: only the phone lists it.
-    /// RSS (#6035) is not among them: it lives on the Sources page.
-    static let sidebarStandard: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
+    static let standard = PhoneTabs(bar: [.home, .discover, .live], more: [.music, .manga, .novels, .sites, .files, .history, .favorites, .downloads, .incognito, .settings])
+    static let sidebarStandard = standard.bar + standard.more
     var bar: [AppSection]
     var more: [AppSection]
     /// The editor saved a bar with fewer sections than its screen had places for, so it keeps that many (#3488):
@@ -52,17 +50,20 @@ struct PhoneTabs: Equatable {
     /// The sections of the iPad's sidebar (iOS 18 and later, full width), in the tab bar editor's order (#427).
     static func sidebar(stored: String, hiding hidden: [AppSection] = []) -> [AppSection] {
         let order = stored.isEmpty ? sidebarStandard : { let tabs = PhoneTabs(stored: stored); return tabs.bar + tabs.more }()
-        return order.filter { $0 != .messages && !hidden.contains($0) }
+        return order.filter { !hidden.contains($0) }
     }
 
     init(stored: String) {
-        let halves = stored.split(separator: "|", omittingEmptySubsequences: false).map {
+        let saved = stored.split(separator: "|", omittingEmptySubsequences: false).map { $0.split(separator: ",") }
+        guard saved.count == 2 else { self = .standard; return }
+        let retired = saved[0].filter { $0 == "Messages" || $0 == AppSection.rss.rawValue }.count
+        let halves = saved.map {
             // RSS moved into Sources and Global Search moved to Watch Now: saved orders still read, without them.
-            $0.split(separator: ",").compactMap { AppSection(rawValue: String($0)) }
+            $0.compactMap { AppSection(rawValue: String($0)) }
                 .filter { $0 != .more && $0 != .rss && $0 != .search }
         }
-        guard halves.count == 2, !halves[0].isEmpty else { self = .standard; return }
-        let trimmed = stored.split(separator: "|").first?.split(separator: ",").last.map(String.init) == AppSection.more.rawValue
+        guard !halves[0].isEmpty || retired > 0 else { self = .standard; return }
+        let trimmed = saved[0].last.map(String.init) == AppSection.more.rawValue
         var bar: [AppSection] = [], more: [AppSection] = []
         for section in halves[0] where !bar.contains(section) && bar.count < Self.wideBarSlots { bar.append(section) }
         // Add Discover once to an existing installation's visible tabs. Preserve their relative
@@ -72,10 +73,10 @@ struct PhoneTabs: Equatable {
         for section in halves[0] + halves[1] + Self.standard.more + Self.standard.bar where !bar.contains(section) && !more.contains(section) {
             more.append(section)
         }
-        // A bar that held RSS keeps its number of tabs: the first section in More takes RSS's place, rather than the
-        // bar reading as one the viewer trimmed.
-        let barHeldRSS = stored.split(separator: "|").first?.split(separator: ",").contains(Substring(AppSection.rss.rawValue)) == true
-        if barHeldRSS, bar.count < Self.wideBarSlots, !more.isEmpty { bar.append(more.removeFirst()) }
+        // Fill slots previously used by Messages or RSS in the viewer's saved order.
+        let replacements = min(retired, max(0, Self.wideBarSlots - bar.count), more.count)
+        bar.append(contentsOf: more.prefix(replacements))
+        more.removeFirst(replacements)
         self.init(bar: bar, more: more, trimmed: trimmed)
     }
 
@@ -111,7 +112,6 @@ extension AppSection {
         case .history: Brand.amber
         case .favorites: Brand.rose
         case .downloads: Brand.teal
-        case .messages: Color(red: 1.0, green: 0.60, blue: 0.20)
         case .files: Color(red: 0.25, green: 0.62, blue: 0.98)
         case .settings, .more: Color(white: 0.56)
         case .incognito: Color(red: 0.42, green: 0.40, blue: 0.62)
@@ -135,7 +135,6 @@ extension AppSection {
         case .history: "k-history-amber"
         case .favorites: "k-heart-rose"
         case .downloads: "k-download-teal"
-        case .messages: "k-megaphone-orange"
         case .files: "k-folder-blue"
         case .settings, .more: "k-settings-gray"
         case .incognito: "k-eye-off-violet"
@@ -192,7 +191,6 @@ enum MoreLayout: String, CaseIterable, Identifiable {
 struct MoreView: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
-    @Environment(Announcements.self) private var announcements
     @AppStorage(PhoneTabs.storageKey) private var storedTabs = ""
     /// Tiles or one list of rows (#2849); remembered.
     @AppStorage(Self.layoutKey) private var layout = MoreLayout.tiles
@@ -306,16 +304,11 @@ struct MoreView: View {
     }
 
     private func badge(_ section: AppSection) -> Bool {
-        switch section {
-        case .settings: !updates.available.isEmpty
-        case .messages: !announcements.unread.isEmpty
-        default: false
-        }
+        section == .settings && !updates.available.isEmpty
     }
 
     private func count(_ section: AppSection) -> Int? {
         switch section {
-        case .messages: announcements.all.count
         case .sites: store.subscription.map { store.orderedSites($0).count }
         case .history: store.visibleHistory.count
         // The starred Discover movies count too while they show on the Favorites page (#6854).

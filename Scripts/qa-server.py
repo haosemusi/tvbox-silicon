@@ -196,7 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                 if q['play'] == 'qa-autoplay':
                     time.sleep(6)
                     return self.send({'parse':0,'url':base+'/clip.mp4'})
-                if q['play'] == 'qa-portrait': return self.send({'parse':0,'url':base+'/portrait.mp4'})
+                if q['play'] in ('qa-portrait', 'qa-portrait-2'): return self.send({'parse':0,'url':base+'/portrait.mp4'})
                 if q.get('stream')=='expiring':
                     with lock:
                         token = len(links) + 1
@@ -219,9 +219,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({'list':[{'vod_id':'qa-line-fallback','vod_name':'Line fallback fixture',
                     'vod_play_from':'Primary Line$$$Backup Line',
                     'vod_play_url':'Part One$qa-line-unavailable#Primary Two$episode-2$$$Part One$episode-1#Backup Two$episode-2'}]})
+            if q.get('ids') == 'qa-portrait-series':
+                return self.send({'list':[{'vod_id':q['ids'],'vod_name':'归途','vod_class':'都市,情感',
+                    'vod_play_from':'Main','vod_play_url':'第一集$qa-portrait#第二集$qa-portrait-2'}]})
+            if q.get('ids') == 'qa-watch-portrait':
+                return self.send({'list':[{'vod_id':q['ids'],'vod_name':'豆瓣测试影片','vod_year':'2026','vod_class':'电影',
+                    'vod_pic':base+'/poster.png','vod_play_from':'Main 1080P','vod_play_url':'Movie$qa-portrait'}]})
             if q.get('ids') == 'qa-douban':
                 return self.send({'list':[{'vod_id':'qa-douban','vod_name':'豆瓣测试影片','vod_year':'2026','vod_class':'电影',
                     'vod_pic':base+'/poster.png','vod_play_from':'Main','vod_play_url':'Movie$episode-1'}]})
+            if q.get('ids') == 'qa-share-roots':
+                return self.send({'list':[{'vod_id':q['ids'],'vod_name':'网盘分享测试',
+                    'vod_play_from':'夸克$$$百度',
+                    'vod_play_url':'第一集$https://pan.quark.cn/s/series?pwd=1234&fid=one#第二集$https://pan.quark.cn/s/series?pwd=1234&fid=two'
+                                   '$$$第一集$https://pan.baidu.com/s/full?pwd=abcd$$one#第二集$https://pan.baidu.com/s/full?pwd=abcd$$two'}]})
             if q.get('ids')=='drive':
                 return self.send({'list':[{'vod_id':'drive','vod_name':'玩具总动员 5','vod_pic':base+'/poster.png','vod_remarks':'4K HDR',
                     'vod_content':'这是一段用于检查详情页布局的简介。 '*24,

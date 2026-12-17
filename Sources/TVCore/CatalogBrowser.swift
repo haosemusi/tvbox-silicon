@@ -38,6 +38,7 @@ import Observation
     private var pending: Task<CatalogPage, Error>?
     private var pendingCategories: Task<CatalogPage, Error>?
     private var pendingMore: Task<CatalogPage, Error>?
+    private var pendingPosters: Task<Void, Never>?
     public init() {}
 
     /// Release this page's work without discarding already displayed content.
@@ -46,15 +47,20 @@ import Observation
         pending?.cancel(); pending = nil
         pendingCategories?.cancel(); pendingCategories = nil
         pendingMore?.cancel(); pendingMore = nil
+        pendingPosters?.cancel(); pendingPosters = nil
         loadingMore = false; moreError = nil
         if busy { loaded = false }
         busy = false
     }
 
     public func load(_ request: Request, client: CatalogClient) async {
-        await load(request, context: client.reportContext, paginatesHome: client.site.isTelegram) { request in
+        let fill: @Sendable (CatalogPage) async -> CatalogPage = { page in
+            await client.fillingPosters(in: page)
+        }
+        await load(request, context: client.reportContext, paginatesHome: client.site.isTelegram,
+                   posters: client.site.type == 1 ? fill : nil) { request in
             switch request {
-            case .home: return try await client.home()
+            case .home: return try await client.home(waitForPosters: false)
             case let .list(category, query, page, filters): return try await client.list(category: category, query: query, page: page, filters: filters)
             }
         }
@@ -64,7 +70,7 @@ import Observation
     public func loadMore(client: CatalogClient) async {
         await loadMore(context: client.reportContext) { request in
             switch request {
-            case .home: return try await client.home()
+            case .home: return try await client.home(waitForPosters: false)
             case let .list(category, query, page, filters): return try await client.list(category: category, query: query, page: page, filters: filters)
             }
         }
@@ -92,7 +98,7 @@ import Observation
     /// The category bar for a page that opened on a search: categories only come with the home
     /// answer, so fetch it without touching the videos on screen.
     public func loadCategories(client: CatalogClient) async {
-        await loadCategories { try await client.home() }
+        await loadCategories { try await client.home(waitForPosters: false) }
     }
 
     public func loadCategories(fetch: @escaping @Sendable () async throws -> CatalogPage) async {
@@ -108,9 +114,11 @@ import Observation
     }
 
     public func load(_ request: Request, context: String = "-", paginatesHome: Bool = false,
+                     posters: (@Sendable (CatalogPage) async -> CatalogPage)? = nil,
                      fetch: @escaping @Sendable (Request) async throws -> CatalogPage) async {
         guard !Task.isCancelled else { return }
         pending?.cancel()
+        pendingPosters?.cancel(); pendingPosters = nil
         pendingCategories?.cancel(); pendingCategories = nil
         pendingMore?.cancel(); pendingMore = nil
         generation += 1
@@ -150,15 +158,42 @@ import Observation
             guard generation == current, !Task.isCancelled else { return }
             var seen = Set<String>()
             let fresh = result.videos.filter { seen.insert($0.id).inserted }
+            let previous = refreshing
+                ? Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                : [:]
+            let displayed = fresh.map { video in
+                guard video.poster == nil, let old = previous[video.id], old.poster != nil else { return video }
+                return video.keepingPoster(old.poster, headers: old.posterHeaders)
+            }
             // A refresh that answers the same leaves the shown covers untouched.
-            if !refreshing || fresh != videos { videos = fresh }
+            if !refreshing || displayed != videos { videos = displayed }
             pageCount = result.pageCount
             coverRatio = result.coverRatio
+            if let posters, displayed.contains(where: { $0.poster == nil }) {
+                let current = generation
+                let shown = result.keepingVideos(displayed)
+                pendingPosters = Task { @MainActor [weak self] in
+                    let updated = await posters(shown)
+                    guard !Task.isCancelled, let self, self.generation == current else { return }
+                    self.mergePosters(from: updated.videos)
+                    self.pendingPosters = nil
+                }
+            }
         } catch {
             guard generation == current, !Task.isCancelled else { return }
             Diagnostics.shared.failure("catalog", "\(request == .home ? "home" : "list") \(context)", error)
             if !refreshing { self.error = ErrorPresentation.reason(for: error) }
         }
+    }
+
+    /// Merge late covers into whatever the list currently holds, keeping an appended page or a concurrent update.
+    private func mergePosters(from updated: [Video]) {
+        let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let merged = videos.map { video in
+            guard video.poster == nil, let poster = byID[video.id]?.poster else { return video }
+            return video.keepingPoster(poster, headers: byID[video.id]?.posterHeaders)
+        }
+        if merged != videos { videos = merged }
     }
 
     /// Appends the next page without emptying what the list shows. The footer offers Retry from `moreError`;

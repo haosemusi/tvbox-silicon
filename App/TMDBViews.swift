@@ -1226,6 +1226,7 @@ struct TMDBBanner<Actions: View>: View {
     /// The words of the source's title outside TMDB's name, such as 第二季.
     let unmatched: String
     var source: String? = nil
+    var resolution: String? = nil
     var douban: DoubanScoreLink? = nil
     var fetchesDouban = true
     var display = TMDBDisplay()
@@ -1253,7 +1254,7 @@ struct TMDBBanner<Actions: View>: View {
                         let score = rating?.0 == work ? rating?.1 : nil
                         let info = display.shows(.information) ? details.facts(showsGenres: display.shows(.genres)) : sourceFacts
                         let facts = ContentText.display([info, display.shows(.title) ? unmatched : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                        VideoSourceFacts(facts: facts, source: source)
+                        VideoSourceFacts(facts: facts, source: source, resolution: resolution)
                             .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
                         let values = display.shows(.ratings) ? details.ratingValues(douban: score) : []
                         if fetchesDouban {
@@ -1338,6 +1339,7 @@ struct PosterBanner<Actions: View>: View {
     let title: String
     let subtitle: String
     var source: String? = nil
+    var resolution: String? = nil
     var ratings: DetailRatingRow? = nil
     /// The cover's width over height once it loads; landscape covers are common (Bilibili, short dramas).
     @Binding var aspect: CGFloat?
@@ -1365,7 +1367,7 @@ struct PosterBanner<Actions: View>: View {
                 VStack(alignment: .leading, spacing: TMDBBannerMetrics.spacing) {
                     Text(title).font(.system(size: TMDBBannerMetrics.title, weight: .bold)).lineLimit(2).minimumScaleFactor(0.7)
                         .shadow(color: .black.opacity(0.4), radius: 8)
-                    VideoSourceFacts(facts: subtitle, source: source)
+                    VideoSourceFacts(facts: subtitle, source: source, resolution: resolution)
                         .font(TMDBBannerMetrics.factsFont).foregroundStyle(.white.opacity(0.85))
                     if let ratings { ratings }
                     actions.padding(.top, 6)
@@ -1614,7 +1616,7 @@ struct EpisodePickerCard: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 if loading { ProgressView().appControlSize(.small) }
-                Text(key.map { heading.contains($0) ? heading : "\($0) · \(heading)" } ?? heading)
+                Text(EpisodeLabels.cardHeading(heading, key: key))
                     .font(.subheadline.weight(current ? .bold : .semibold))
                     .foregroundStyle(current ? Brand.accent : Color.primary)
                     .lineLimit(2, reservesSpace: true)

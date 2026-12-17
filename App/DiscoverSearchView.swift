@@ -29,6 +29,8 @@ struct DiscoverSearchView: View {
     @ViewBuilder private func pushed(_ page: some View) -> some View {
         #if os(tvOS)
         page
+        #elseif os(iOS)
+        page.assistantPushedPage().pageSwipeFade()
         #else
         page.assistantPushedPage()
         #endif

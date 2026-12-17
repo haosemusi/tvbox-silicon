@@ -5675,13 +5675,21 @@ private struct LiveSwipeDismissal: ViewModifier {
             }
     }
 
-    private func finish(_ target: CGFloat) {
+    private func finish(_ target: CGFloat, cover: UIViewController?) {
         closing = target != 0
-        withAnimation(.easeOut(duration: 0.2)) {
+        withAnimation(.easeOut(duration: 0.2), completionCriteria: .removed) {
             offset = target
         } completion: {
-            guard target != 0 else { return }
-            // Update the cover's source in this transaction. dismiss() can still animate the cover vertically.
+            guard let cover else { return }
+            guard cover.presentingViewController != nil,
+                  !cover.isBeingDismissed, cover.presentedViewController == nil else {
+                closing = false
+                offset = 0
+                return
+            }
+            // The horizontal slide is the entire exit. End this cover without UIKit's vertical transition
+            // before clearing the SwiftUI presentation binding.
+            cover.dismiss(animated: false)
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { store.playing = nil }
@@ -5694,7 +5702,7 @@ private struct LiveSwipeDismissal: ViewModifier {
 private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
     var enabled: Bool
     var drag: @MainActor (CGFloat) -> Void
-    var finish: @MainActor (CGFloat) -> Void
+    var finish: @MainActor (CGFloat, UIViewController?) -> Void
 
     func makeUIView(context: Context) -> Anchor {
         let view = Anchor()
@@ -5747,11 +5755,16 @@ private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
             anchor = nil
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            guard parent.enabled, let anchor, let window = anchor.window else { return false }
+        private var playerCover: UIViewController? {
+            guard let anchor, let window = anchor.window else { return nil }
             var top = window.rootViewController
             while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
-            return top.map { anchor.isDescendant(of: $0.view) } ?? false
+            guard let top, top.presentingViewController != nil, anchor.isDescendant(of: top.view) else { return nil }
+            return top
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            parent.enabled && playerCover != nil
         }
 
         @objc private func handle(_ pan: UIScreenEdgePanGestureRecognizer) {
@@ -5764,9 +5777,10 @@ private struct LivePlayerEdgeSwipeBack: UIViewRepresentable {
             case .ended:
                 let speed = pan.velocity(in: view).x * direction
                 let exits = inward > 80 || (inward > 20 && speed > 400)
-                parent.finish(exits ? direction * view.bounds.width : 0)
+                let cover = exits ? playerCover : nil
+                parent.finish(cover == nil ? 0 : direction * view.bounds.width, cover)
             case .cancelled, .failed:
-                parent.finish(0)
+                parent.finish(0, nil)
             default: break
             }
         }

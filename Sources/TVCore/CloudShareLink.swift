@@ -11,30 +11,62 @@ public struct CloudShareLink: Identifiable, Equatable, Sendable {
     /// Some catalogs put the share in the title ID, others in an episode's compound playback ID.
     public static func links(in videos: [Video]) -> [CloudShareLink] {
         var seen = Set<URL>()
-        var result: [CloudShareLink] = []
-        for video in videos {
-            for address in [video.id] + video.episodes.map(\.address) {
-                guard address.range(of: "://") != nil else { continue }
-                for match in addresses.matches(in: address, range: NSRange(address.startIndex..., in: address)) {
-                    guard let range = Range(match.range, in: address), let url = URL(string: String(address[range])),
-                          let provider = provider(for: url), seen.insert(url).inserted else { continue }
-                    result.append(CloudShareLink(url: url, provider: provider))
-                }
-            }
-        }
-        return result
+        return videos.flatMap { video in
+            ([video.id] + video.episodes.map(\.address)).flatMap { links(in: $0) }
+        }.filter { seen.insert($0.url).inserted }
     }
 
-    /// The first share link in one address, such as the video's own ID. Separate from `links(in:)`, which also reads
-    /// every episode: a catalog can give each episode a share of its own, and one of those is not the resource.
-    public static func link(in address: String) -> CloudShareLink? {
-        guard address.range(of: "://") != nil else { return nil }
-        for match in addresses.matches(in: address, range: NSRange(address.startIndex..., in: address)) {
+    /// The first share link in one address, such as the video's own ID.
+    public static func link(in address: String) -> CloudShareLink? { links(in: address).first }
+
+    private static func links(in address: String) -> [CloudShareLink] {
+        guard address.contains("://") else { return [] }
+        return addresses.matches(in: address, range: NSRange(address.startIndex..., in: address)).compactMap { match in
             guard let range = Range(match.range, in: address), let url = URL(string: String(address[range])),
-                  let provider = provider(for: url) else { continue }
+                  let provider = provider(for: url) else { return nil }
             return CloudShareLink(url: url, provider: provider)
         }
-        return nil
+    }
+
+    /// A title's own shares take precedence over any episode addresses on that drive. Otherwise a line
+    /// must point to the same share throughout. A lone bare episode URL doesn't establish a folder.
+    public static func resourceLinks(in videos: [Video]) -> [CloudShareLink] {
+        var seen = Set<URL>()
+        var roots = videos.flatMap { links(in: $0.id) }.compactMap(\.root).filter { seen.insert($0.url).inserted }
+        let explicit = Set(roots.map(\.provider))
+        for video in videos {
+            let lines = Dictionary(grouping: video.episodes, by: \.flag)
+            var checked = Set<String>()
+            for episode in video.episodes where checked.insert(episode.flag).inserted {
+                guard let line = lines[episode.flag], let link = link(in: episode.address),
+                      !explicit.contains(link.provider), let root = link.root, !seen.contains(root.url),
+                      line.count > 1 || episode.address.contains("$$") || link.hasFileSelector,
+                      line.dropFirst().allSatisfy({ Self.link(in: $0.address)?.root == root }) else { continue }
+                roots.append(root)
+                seen.insert(root.url)
+            }
+        }
+        return roots
+    }
+
+    private var hasFileSelector: Bool {
+        if url.path().split(separator: "/").count > 2 { return true }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+            ["fid", "file_id", "fileid", "fsid", "path"].contains($0.name.lowercased())
+        } == true
+    }
+
+    /// Keep the share identifier and access code, dropping file paths and playback parameters
+    /// such as TelegramSource's per-episode Quark fid.
+    private var root: CloudShareLink? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.percentEncodedPath = "/" + parts.percentEncodedPath.split(separator: "/").prefix(2).joined(separator: "/")
+        let access = parts.queryItems?.filter {
+            ["surl", "pwd", "password", "passcode", "code", "accesscode", "p"].contains($0.name.lowercased())
+        } ?? []
+        parts.queryItems = access.isEmpty ? nil : access
+        guard let url = parts.url else { return nil }
+        return CloudShareLink(url: url, provider: provider)
     }
 
     private static func provider(for url: URL) -> String? {

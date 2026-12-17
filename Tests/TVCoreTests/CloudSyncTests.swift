@@ -450,6 +450,45 @@ import Testing
     #expect(device.sync.status == .enabled)
 }
 
+@Test @MainActor func cloudSyncSelectionWhileOffAndEmptySelection() async {
+    let cloud = MemoryCloud(), device = Device(cloud, names: ["a": "Alpha"])
+    device.sync.setEnabled(false)
+    for kind in CloudSync.Content.allCases { device.sync.setEnabled(false, for: kind) }
+    #expect(device.sync.enabledContent.isEmpty)
+    #expect(device.sync.status == .off)
+    #expect(cloud.synchronizations == 0)
+    device.sync.setEnabled(true)
+    #expect(device.sync.status == .noContent)
+    let before = cloud.synchronizations
+    await device.sync.syncNow(answerWait: .zero)
+    #expect(cloud.synchronizations == before)
+    #expect(cloud.values.isEmpty)
+
+    device.sync.setEnabled(true, for: .favorites)
+    #expect(device.sync.enabledContent == [.favorites])
+    #expect(device.sync.status == .enabled)
+    #expect(cloud.values["sync.names"] != nil)
+}
+
+@Test @MainActor func cloudSyncRequestAndDeliveryRemainDistinctAfterFailure() async {
+    let cloud = MemoryCloud(), device = Device(cloud)
+    cloud.acceptsSynchronization = false
+    device.sync.start()
+    await device.sync.syncNow(answerWait: .zero)
+    #expect(device.sync.activity.lastRequest != nil)
+    #expect(device.sync.lastCloudUpdate == nil)
+    #expect(device.sync.activity.unavailable)
+
+    let delivery = Date()
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreServerChange, keys: ["sync.names"], now: delivery)
+    #expect(device.sync.lastCloudUpdate == delivery)
+    #expect(device.sync.status == .enabled)
+    #expect(!device.sync.activity.unavailable)
+    device.sync.receive(reason: NSUbiquitousKeyValueStoreAccountChange, keys: nil)
+    #expect(device.sync.activity.lastRequest == nil)
+    #expect(device.sync.lastCloudUpdate == nil)
+}
+
 @Test @MainActor func cloudSyncValueLimitWarningClearsAfterTheDataShrinks() {
     let cloud = MemoryCloud(), phone = Device(cloud)
     let bytes = Data((0..<CloudSync.valueLimit * 2).map { _ in UInt8.random(in: .min ... .max) })
