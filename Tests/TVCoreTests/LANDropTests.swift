@@ -181,16 +181,28 @@ private final class Received: @unchecked Sendable {
 private func exchange(_ port: UInt16, _ bytes: Data) async throws -> String {
     let connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
     let answer = OneShot<String>()
+    let timeout = DispatchWorkItem { answer.resume(.failure(URLError(.timedOut))) }
+    defer {
+        timeout.cancel()
+        connection.cancel()
+    }
     return try await withCheckedThrowingContinuation { continuation in
         answer.set(continuation)
-        connection.stateUpdateHandler = { state in if case .failed(let error) = state { answer.resume(.failure(error)) } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: timeout)
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .waiting(let error), .failed(let error): answer.resume(.failure(error))
+            case .cancelled: answer.resume(.failure(CancellationError()))
+            default: break
+            }
+        }
         connection.start(queue: .global())
         connection.send(content: bytes, completion: .contentProcessed { _ in })
         @Sendable func read(_ buffer: Data) {
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
                 var buffer = buffer
                 if let data { buffer.append(data) }
-                if complete || error != nil { connection.cancel(); answer.resume(.success(String(decoding: buffer, as: UTF8.self))) }
+                if complete || error != nil { answer.resume(.success(String(decoding: buffer, as: UTF8.self))) }
                 else { read(buffer) }
             }
         }
