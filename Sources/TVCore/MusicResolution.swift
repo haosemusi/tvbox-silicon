@@ -548,11 +548,10 @@ public struct MusicResolver: Sendable {
         // A source marked "Use Even If Lossy" settles it with a complete lossy stream under Lossless First, at its rank;
         // Lossless Only still takes only lossless.
         func wanted(_ found: Found) -> Bool {
-            if track.isKugouCloudFile { return found.probe.completeness == .complete }
-            if downloadQuality != nil { return Self.matchesQuality(quality, found.probe.format, assumeStandard: true) && found.probe.completeness == .complete }
-            let lossless = found.probe.format.isLossless
-            let kind = preference.wantsLossless ? lossless || (preference == .losslessPreferred && lossyFirst.contains(found.candidate.provider)) : !lossless
-            return kind && found.probe.completeness == .complete
+            guard found.probe.completeness == .complete else { return false }
+            if track.isKugouCloudFile { return true }
+            if downloadQuality == nil, preference == .losslessPreferred, lossyFirst.contains(found.candidate.provider) { return true }
+            return Self.matchesQuality(quality, found.probe.format, assumeStandard: downloadQuality != nil)
         }
         queue = sorted(queue)
         var attempts: [MusicAttempt] = [], found: [Found] = [], running: [String: MusicCandidate] = [:]

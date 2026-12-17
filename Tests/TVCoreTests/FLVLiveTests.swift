@@ -381,7 +381,8 @@ extension FLVLiveTests {
         let server = try await LiveServer.start([:])
         defer { server.stop() }
         let url = try #require(URL(string: "http://127.0.0.1:\(server.port)/drip?udp"))
-        let session = FLVLiveSession(url: url, headers: [:], device: RemuxSession.device(), cutter: OneCutPerRead(run: run))
+        let session = FLVLiveSession(url: url, headers: [:], device: RemuxSession.device(), cutter: OneCutPerRead(run: run),
+                                     usesLargerStartupBuffer: true)
         defer { session.close() }
 
         try await session.start()

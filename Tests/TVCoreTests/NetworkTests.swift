@@ -23,9 +23,18 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
             // One two-second fragment of 100 bytes, immediately after its 44-byte index.
             let words: [UInt32] = [44, 0x73696478, 0, 1, 1000, 0, 0, 1, 100, 2000, 0x9000_0000]
             let box = Data(words.flatMap { word in [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: word >> $0) } })
-            let response = HTTPURLResponse(url: request.url!, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: [:])!
+            let file = Data(count: 100) + box + Data(count: 100)
+            guard let range = request.value(forHTTPHeaderField: "Range"), range.hasPrefix("bytes="),
+                  let separator = range.firstIndex(of: "-"),
+                  let start = Int(range[..<separator].dropFirst(6)), let end = Int(range[range.index(after: separator)...]),
+                  start >= 0, start <= end, end < file.count else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            let response = HTTPURLResponse(url: request.url!, statusCode: 206, httpVersion: "HTTP/1.1",
+                                           headerFields: ["Content-Range": "bytes \(start)-\(end)/\(file.count)"])!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: box)
+            client?.urlProtocol(self, didLoad: file[start...end])
             client?.urlProtocolDidFinishLoading(self)
             return
         }
