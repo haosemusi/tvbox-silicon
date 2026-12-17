@@ -934,7 +934,7 @@ struct MusicLevelGlyph: View {
     }
     private static func catalogPlatform(_ platform: MusicPlatform) -> Bool {
         switch platform {
-        case .qq, .netease, .migu, .kuwo: true
+        case .qq, .netease, .migu, .kuwo, .kugou, .qishui, .bodian: true
         case .ext, .spider, .server, .local: false
         }
     }
