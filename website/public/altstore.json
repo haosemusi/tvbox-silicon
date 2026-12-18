@@ -19,6 +19,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.8.55",
+          "buildVersion": "94",
+          "date": "2026-12-18",
+          "localizedDescription": "• 把设置一键搬到 Apple TV\n• 用拼音查找点播源\n• 收藏：搜索、排序、置顶和收藏夹\n• Emby 和 Jellyfin 媒体库\n• “网盘文件”支持阿里云盘和迅雷\n• 已看剧集标记和按画质排序\n• 预缓冲和网速显示\n• 直播：合并频道和检测线路\n• 翻译内嵌字幕和简介\n• 歌手页面和歌曲缓存\n• 书架和朗读\n• 离线缓存和快捷指令\n• 其他修复\n\n• Copy Your Setup to Apple TV\n• Find Sources by Pinyin\n• Favorites: Search, Sort, Pins and Folders\n• Emby and Jellyfin Libraries\n• Aliyun Drive and Xunlei in Cloud Files\n• Watched Episodes and Sort by Quality\n• Buffer Ahead and Network Speed\n• Live TV: Merge Channels and Check Lines\n• Translate Built-in Subtitles and Synopses\n• Artist Pages and Song Cache\n• Bookshelf and Read Aloud\n• Offline Cache and Shortcuts\n• Other Fixes",
+          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.55/Yingxia-1.8.55-ios.ipa",
+          "size": 249832869,
+          "sha256": "d546e34a69671771d9d2c9a7dfa07a4739c63f2eb956c6f8428898779f77b4ae",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "1.8.54",
           "buildVersion": "93",
           "date": "2026-12-17",
@@ -56,46 +66,6 @@
           "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.51/Yingxia-1.8.51-ios.ipa",
           "size": 236105004,
           "sha256": "dc99d799bfff40baef2a71e1c6ed016c17e413188d3f0d373403d45d5f423834",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.8.50",
-          "buildVersion": "89",
-          "date": "2026-12-13",
-          "localizedDescription": "• 朗读\n\n• Read Aloud",
-          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.50/Yingxia-1.8.50-ios.ipa",
-          "size": 234214482,
-          "sha256": "3ba7072400ffdf8b234323d8b51fe66687874253d0240016beb70dc7d89bca0a",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.8.49",
-          "buildVersion": "88",
-          "date": "2026-12-13",
-          "localizedDescription": "• 映匣热评\n• RSS 订阅\n• 全局搜索更快\n• 加密脚本\n• 音乐播放器更简洁\n• YouTube 4K 等播放改进\n• 其他修复\n\n• Most Commented on Yingxia\n• RSS Feeds\n• Faster Global Search\n• Encrypt a Script\n• Tidier Music Player\n• YouTube in 4K, and More\n• Other Fixes",
-          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.49/Yingxia-1.8.49-ios.ipa",
-          "size": 217172139,
-          "sha256": "3738f467ee8cd95800be6143def8d5de91d84787563d4c52636ce65e600ee420",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.8.48",
-          "buildVersion": "87",
-          "date": "2026-12-12",
-          "localizedDescription": "• 映匣热播\n• 控件排成一行\n• 片源更好管理\n• 网盘登录由你掌控\n• 音乐随机播放\n• 其他修复\n\n• Popular on Yingxia\n• Controls in One Row\n• Tidier Sources\n• Your Drive Sign-ins Stay Yours\n• Shuffle in Music\n• Other Fixes",
-          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.48/Yingxia-1.8.48-ios.ipa",
-          "size": 216699123,
-          "sha256": "01eb6f96cbe0420e5ca7551f5b4dfb5958c57caaf68be70ae2784a53dc2c8841",
-          "minOSVersion": "17.0"
-        },
-        {
-          "version": "1.8.47",
-          "buildVersion": "86",
-          "date": "2026-12-11",
-          "localizedDescription": "• 图片徽章\n• 音乐细节改进\n• 按你的节奏更新订阅\n• 其他修复\n\n• Picture Badges\n• Music Touches\n• Subscriptions on Your Schedule\n• Other Fixes",
-          "downloadURL": "https://download.getmegaportal.com/yingxia/1.8.47/Yingxia-1.8.47-ios.ipa",
-          "size": 216445024,
-          "sha256": "f0744e1fd58c067458530c626f6342a9a5455574f0f2f5ec0f00a63a48aae06a",
           "minOSVersion": "17.0"
         }
       ],

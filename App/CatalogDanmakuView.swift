@@ -153,11 +153,29 @@ import UniformTypeIdentifiers
         return rendered
     }
 
-    func startAutomatic(_ context: PlaybackHistoryContext?, nativeURL: URL? = nil, allowsAutomatic: Bool = true) {
+    /// What the video page's TMDB match says about the title (`DanmakuQuery.Hint`), read as matching starts.
+    @ObservationIgnored private var hint: (@Sendable () async -> DanmakuQuery.Hint?)?
+    /// The last one read: a show's next episode asks with it too (`prefetch`).
+    @ObservationIgnored private var lastHint: DanmakuQuery.Hint?
+
+    /// The names automatic matching asks for (`DanmakuQuery`), with the file's name for a server's match. A show
+    /// picked by hand under its names as they were (before they were read) keeps them, so the pick is still followed.
+    nonisolated static func matching(_ context: PlaybackHistoryContext, hint: DanmakuQuery.Hint?, chain: DanmakuChain) -> (context: PlaybackHistoryContext, lookup: DanmakuResolver.Lookup) {
+        let query = DanmakuQuery(context, hint: hint)
+        let asked = query.context(context)
+        // A drive's folder may name no work ("Season 1"): then only the file's name is matched.
+        let lookup = DanmakuResolver.Lookup(fileName: query.fileName, searchesTitle: context.sourceKey != CloudFiles.sourceKey || query.hasTitle)
+        if asked != context, chain.hasPick(for: context), !chain.hasPick(for: asked) { return (context, lookup) }
+        return (asked, lookup)
+    }
+
+    func startAutomatic(_ context: PlaybackHistoryContext?, nativeURL: URL? = nil, allowsAutomatic: Bool = true,
+                        hint: (@Sendable () async -> DanmakuQuery.Hint?)? = nil) {
         cancelAutomatic()
         automaticContext = context
         self.nativeURL = nativeURL
         self.allowsAutomatic = allowsAutomatic
+        self.hint = hint
         // Resolve using preferences now, including when an episode starts after Settings was changed.
         let settings = Preferences.load()
         preferences = settings
@@ -176,7 +194,16 @@ import UniformTypeIdentifiers
         automaticState = "searching"
         automaticTask = Task { [weak self] in
             do {
-                let result = try await Self.findTrack(allowsAutomatic ? context : nil, nativeURL: nativeURL, settings: settings)
+                let hinted = context == nil ? nil : await hint?()
+                try Task.checkCancellation()
+                let match = context.map { Self.matching($0, hint: hinted, chain: settings.chain()) }
+                if let self {
+                    guard self.generation == active else { return }
+                    self.automaticContext = match?.context
+                    self.lastHint = hinted
+                } else { return }
+                let result = try await Self.findTrack(allowsAutomatic ? match?.context : nil, nativeURL: nativeURL,
+                                                      settings: settings, lookup: match?.lookup ?? .init())
                 try Task.checkCancellation()
                 guard let self, self.generation == active, self.enabled, Preferences.load() == settings else { return }
                 self.nativeComments = []
@@ -212,19 +239,19 @@ import UniformTypeIdentifiers
     }
 
     private static func findTrack(_ context: PlaybackHistoryContext?, nativeURL: URL?, settings: Preferences,
-                                  ticket: MediaCache.Ticket? = nil) async throws -> Track? {
+                                  lookup: DanmakuResolver.Lookup, ticket: MediaCache.Ticket? = nil) async throws -> Track? {
         let ticket = ticket ?? MediaCache.shared.ticket()
         let chain = settings.chain()
         if let context, let track = chain.manualTrack(for: context) { return .catalog(track, picked: true) }
         // A deliberate per-show pick wins on later episodes, including with automatic matching off.
         if let context, chain.hasPick(for: context) {
-            let picked = try await chain.resolve(context, ticket: ticket, savedOnly: true)
+            let picked = try await chain.resolve(context, ticket: ticket, savedOnly: true, lookup: lookup)
             if !picked.comments.isEmpty { return .catalog(picked, picked: true) }
         }
         var empty: AutomaticDanmakuResult?
         let track: Track? = try await settings.priority.firstAvailable(app: {
             guard settings.automatic, let context else { return nil }
-            let result = try await chain.resolve(context, ticket: ticket)
+            let result = try await chain.resolve(context, ticket: ticket, lookup: lookup)
             if !result.comments.isEmpty { return .catalog(result, picked: false) }
             empty = result
             return nil
@@ -241,7 +268,7 @@ import UniformTypeIdentifiers
     }
 
     private func resumeAutomatic() {
-        startAutomatic(automaticContext, nativeURL: nativeURL, allowsAutomatic: allowsAutomatic)
+        startAutomatic(automaticContext, nativeURL: nativeURL, allowsAutomatic: allowsAutomatic, hint: hint)
     }
     private func cancelAutomatic() {
         generation = UUID(); automaticTask?.cancel(); automaticTask = nil; prefetchTask?.cancel(); prefetchTask = nil; automaticState = "idle"
@@ -258,7 +285,8 @@ import UniformTypeIdentifiers
             guard !Task.isCancelled, self?.generation == active, self?.comments.isEmpty == false else { return }
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled, self?.generation == active, Preferences.load() == settings else { return }
-            _ = try? await Self.findTrack(context, nativeURL: nil, settings: settings, ticket: ticket)
+            let (asked, lookup) = Self.matching(context, hint: self?.lastHint, chain: settings.chain())
+            _ = try? await Self.findTrack(asked, nativeURL: nil, settings: settings, lookup: lookup, ticket: ticket)
         }
     }
 

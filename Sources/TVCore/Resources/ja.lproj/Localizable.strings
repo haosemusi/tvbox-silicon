@@ -701,7 +701,6 @@
 "Episode danmaku: %lld" = "各話のコメント：%lld";
 "Episode lists: %lld" = "エピソード一覧：%lld";
 "Recent work mappings: %lld / 20" = "最近の作品アドレス：%lld / 20";
-"Clears artwork, episode lists, danmaku and address mappings. Playback history, subscriptions, pinned sources and skip settings are kept." = "画像・エピソード一覧・コメント・アドレス対応を削除します。視聴履歴・購読・固定ソース・スキップ設定は保持します。";
 "Clearing…" = "削除中…";
 "Clear local cache" = "ローカルキャッシュを削除";
 "Clear all local cached content?" = "すべてのローカルキャッシュを削除しますか？";
@@ -1955,6 +1954,7 @@
 "The source gave no file." = "ソースがファイルを返しませんでした。";
 "It is a RAR or 7z archive; only ZIP archives and SRT, WebVTT and ASS files can be shown." = "RAR または 7z アーカイブです。表示できるのは ZIP アーカイブと SRT、WebVTT、ASS ファイルだけです。";
 "The script didn't download: %@" = "スクリプトをダウンロードできませんでした：%@";
+"This address is a web page, not a source script. A subtitle site needs a script written for it; enter that script's address." = "このアドレスはウェブページで、ソースのスクリプトではありません。字幕サイトには専用のスクリプトが必要です。そのスクリプトのアドレスを入力してください。";
 "It has the same name as a recommended source." = "おすすめのソースと同じ名前です。";
 "Update the app to use the recommended sources." = "おすすめのソースを使うには App をアップデートしてください。";
 "The source's script is missing." = "ソースのスクリプトが見つかりません。";
@@ -4285,6 +4285,7 @@
 "Download Voice" = "音声をダウンロード";
 "The voice model isn't downloaded." = "音声モデルがダウンロードされていません。";
 "The voice model couldn't be loaded." = "音声モデルを読み込めませんでした。";
+"The voice model couldn't run, so the system voice is reading. If memory is short, closing other apps and starting again may help." = "音声モデルを実行できなかったため、システムの音声で読み上げています。メモリが不足している場合は、ほかのアプリを閉じてからもう一度開始してください。";
 "The voice model isn't available." = "音声モデルを利用できません。";
 "Simultaneous Searches" = "同時検索数";
 "%@ (Default)" = "%@（デフォルト）";
@@ -4477,6 +4478,11 @@
 "More…" = "その他…";
 "Online subtitle search lists results in these languages, in this order. Drag a language to move it; untick it to put its results behind Show All Languages." = "オンラインの字幕検索では、これらの言語の結果をこの順に表示します。ドラッグで並べ替え、チェックを外すとその言語の結果は「すべての言語を表示」の中にまとめられます。";
 "Online subtitle search lists results in these languages, in this order. Press and hold a language to move it; untick it to put its results behind Show All Languages." = "オンラインの字幕検索では、これらの言語の結果をこの順に表示します。長押しで並べ替え、チェックを外すとその言語の結果は「すべての言語を表示」の中にまとめられます。";
+"Top Songs" = "トップソング";
+"All Songs" = "すべての曲";
+"%@ · All Songs" = "%@ · すべての曲";
+"EPs & Singles" = "シングル & EP";
+"More by %@" = "%@のその他の作品";
 "Choose it when you add a source, or move sources into it from their menus." = "ソースを追加するときに選べます。ソースのメニューから移すこともできます。";
 "No Sources in This Group" = "このグループにはまだソースがありません";
 "Choose this group when you add a source, or move a source in from its menu." = "ソースを追加するときにこのグループを選ぶか、ソースのメニューから移してください。";
@@ -4534,3 +4540,115 @@
 "Gets no values or cookies" = "値も Cookie も使用しない";
 "Asks the first time it needs them" = "最初に必要になったときに確認";
 "The values and cookies you saved in Source Variables for All Subscriptions. The app sends cookies only to their own sites; the extension can't read them." = "ソース変数で「すべての配信設定」用に保存した値と Cookie です。Cookie はアプリがそれぞれのサイトにだけ送信し、拡張機能からは読み取れません。";
+"Search Off" = "検索をオフ";
+"Name & Note" = "名前とメモ";
+"Name in Subscription" = "配信設定での名前";
+"Shown instead of the subscription's name everywhere in the app. Leave it empty to keep the subscription's." = "アプリ内でこのソース名が表示されるすべての場所で、配信設定の名前の代わりに表示されます。空欄のままにすると配信設定の名前を使います。";
+"Shown under the source's name. Finding a source searches its note too." = "ソース名の下に表示されます。ソースを検索するときはメモも対象になります。";
+"Use the Subscription's Name" = "配信設定の名前に戻す";
+"Rating" = "評価";
+"Latest Episode" = "最新エピソード";
+"Ascending" = "昇順";
+"Descending" = "降順";
+"No Libraries" = "ライブラリがありません";
+"This account sees no libraries on the server." = "このアカウントからはサーバー上のライブラリが見えません。";
+
+/* Offline Cache: select and delete, fold the queue (#6281, #6401, #1693). */
+"Delete (%lld)" = "削除（%lld）";
+"Delete the selected item?" = "選択した項目を削除しますか？";
+"Delete %lld selected items?" = "選択した %lld 件を削除しますか？";
+"Frees %@ on this device." = "このデバイスの空き容量が %@ 増えます。";
+"Frees %@ on this device. Their episodes still caching are cancelled too." = "このデバイスの空き容量が %@ 増えます。キャッシュ中のエピソードもキャンセルされます。";
+"Show Caching List" = "キャッシュ中の一覧を表示";
+"Hide Caching List" = "キャッシュ中の一覧をたたむ";
+/* Favorites: search, folders (#7271, #1540) */
+"Search Favorites" = "お気に入りを検索";
+"No Favorites in This Folder" = "このフォルダは空です";
+"Add favorites to this folder from their menus." = "お気に入りのメニューから、このフォルダに追加できます。";
+"New Folder…" = "新規フォルダ…";
+"Rename Folder…" = "フォルダ名を変更…";
+"Delete Folder" = "フォルダを削除";
+"Add to Folder" = "フォルダに追加";
+"Add to “%@”" = "「%@」に追加";
+"Remove from “%@”" = "「%@」から外す";
+"New Folder" = "新規フォルダ";
+"Rename Folder" = "フォルダ名を変更";
+"Put favorites in it from their menus, then pick it above the list." = "お気に入りのメニューから追加して、リストの上でこのフォルダを選ぶと表示されます。";
+
+/* Buffer Ahead (#7218) */
+"Buffer Ahead" = "先読みバッファ";
+"With Buffer Ahead set to a number of minutes, that much of the playing video is downloaded ahead into storage, not memory: a short skip forward or back plays at once, and a slow source pauses less. It uses up to %@ of storage, deleted when the video stops." = "先読みバッファを分数に設定すると、再生中のビデオをその分だけ、メモリではなくストレージに先にダウンロードします。少し早送りや巻き戻しをしてもすぐ再生され、遅いソースでも止まりにくくなります。ストレージを最大 %@ 使い、ビデオを止めると削除されます。";
+
+"Play a voice's sample to hear it before you choose it." = "声を選ぶ前に、サンプルを再生して聴いてみましょう。";
+"Play Sample" = "サンプルを再生";
+"Stop Sample" = "サンプルを停止";
+"Clears artwork, episode lists, danmaku, address mappings and the song cache. Playback history, subscriptions, pinned sources and skip settings are kept." = "画像・エピソード一覧・コメント・アドレス対応・曲のキャッシュを削除します。視聴履歴・購読・固定ソース・スキップ設定は保持します。";
+"Song Cache" = "曲のキャッシュ";
+"Songs you play for a while are kept on this device, so they start at once next time and play without a connection. They are fetched over Wi-Fi only, and the songs played longest ago make room for new ones. Songs downloaded for offline aren't counted here." = "しばらく再生した曲はこのデバイスに保存され、次回はすぐに再生が始まり、オフラインでも再生できます。取得は Wi-Fi のみで、容量を超えると最も長く再生していない曲から削除されます。オフライン用にダウンロードした曲は含まれません。";
+"Song Cache Size" = "曲のキャッシュサイズ";
+"Song Cache Size: %@" = "曲のキャッシュサイズ：%@";
+"Clear Song Cache" = "曲のキャッシュを消去";
+"Sort by Quality" = "画質順に並べる";
+"Choose the sections the sidebar shows. Press and hold a section to move it. Settings always stays." = "サイドバーに表示するセクションを選びます。セクションを長押しすると移動できます。設定は常に表示されます。";
+"Translate" = "翻訳";
+"Show Original" = "原文を表示";
+"Add Details" = "詳細を追加";
+"What would you like to add?" = "追加したい内容を入力してください";
+"Added to issue #%lld." = "#%lld に追加しました。";
+"Add Pictures" = "画像を追加";
+"Next Song" = "次の曲";
+"Previous Song" = "前の曲";
+"Go to Current Song" = "再生中の曲へ移動";
+"Quit %@" = "%@を終了";
+"Hold ⌘Q to Quit" = "⌘Q を長押しして終了";
+"A quick ⌘Q only says to hold it; holding it for a moment quits. Quit in the menu bar quits at once." = "⌘Q を軽く押すと長押しするよう表示され、しばらく押し続けると終了します。メニューバーの「終了」ではすぐに終了します。";
+
+/* Show Network Speed, Hide Video Info After (#2261, #3035) */
+"Show Network Speed" = "ネットワーク速度を表示";
+"Shows the download speed and the video's bitrate on one small line in a corner of the player." = "プレーヤーの隅に、ダウンロード速度とビデオのビットレートを小さな1行で表示します。";
+"Hide Video Info After" = "ビデオ情報を隠すまで";
+
+"Merge Channels Across Playlists" = "プレイリストをまたいでチャンネルを統合";
+"With Merge Channels Across Playlists on, a channel also gets the lines of channels with the same name in your other playlists, and the player moves to the next line when one fails." = "「プレイリストをまたいでチャンネルを統合」をオンにすると、ほかのプレイリストにある同じ名前のチャンネルの回線も使われ、再生できない回線は自動で次に切り替わります。";
+"Check Lines" = "回線をチェック";
+"Show Hidden Lines" = "非表示の回線を表示";
+"Checking lines…" = "回線をチェック中…";
+"All %lld lines answered." = "%lld 本の回線すべてが応答しました。";
+"No line answered, so none was hidden. Try again later." = "応答した回線がないため、何も非表示にしていません。しばらくしてからもう一度お試しください。";
+"%lld of %lld lines answered. The others are hidden for this channel." = "%lld/%lld 本の回線が応答しました。ほかの回線はこのチャンネルで非表示にしました。";
+"Hidden lines are shown again." = "非表示の回線をもう一度表示しました。";
+
+/* Aliyun Drive in Cloud Files: its two drives, and a video it has no playable copy of yet. */
+"Resource Library" = "リソースライブラリ";
+"Backup Drive" = "バックアップドライブ";
+"%@ hasn't made a copy of this video that plays here yet. Try again later." = "%@はこの動画の再生用コピーをまだ作成していません。しばらくしてからもう一度お試しください。";
+
+// Copy from iPhone or iPad: a backup sent over the local network.
+"Send Your Setup" = "設定を送信";
+"Sent. Choose Merge or Replace on the screen to finish." = "送信しました。画面で「統合」か「置き換え」を選ぶと完了します。";
+"Send from Yingxia" = "映匣から送信";
+"Open this page on an iPhone, iPad or Mac that has Yingxia, then tap the button. It sends its subscriptions, favorites, Continue Watching, sources and settings; accounts, passwords and cookies stay on it." = "映匣が入っている iPhone、iPad、Mac でこのページを開き、ボタンをタップしてください。配信設定、お気に入り、視聴を続ける、配信ソース、設定が送信されます。アカウント、パスワード、Cookie は送信されません。";
+"Nothing changes on the screen until you choose Merge or Replace there." = "画面で「統合」か「置き換え」を選ぶまで、何も変わりません。";
+"Scan with the Camera on an iPhone or iPad that has Yingxia, then tap Send. Nothing changes until you choose Merge or Replace." = "映匣が入っている iPhone や iPad のカメラで読み取り、「送信」をタップしてください。「統合」か「置き換え」を選ぶまで何も変わりません。";
+"Copy from iPhone or iPad" = "iPhone または iPad からコピー";
+"Another Device" = "ほかのデバイス";
+"Scan a code with an iPhone or iPad that has Yingxia to copy its setup here." = "映匣が入っている iPhone や iPad でコードを読み取ると、その設定をここにコピーできます。";
+"Send Your Setup?" = "設定を送信しますか？";
+"Sent. Choose Merge or Replace on the other device to finish." = "送信しました。もう一方のデバイスで「統合」か「置き換え」を選ぶと完了します。";
+"Send to Another Device" = "ほかのデバイスに送信";
+"Send To" = "送信先";
+"Couldn't reach the other device: %@ Check that both are on the same Wi-Fi network, and that Yingxia may use the local network (Settings › Privacy & Security › Local Network)." = "もう一方のデバイスに接続できません: %@ 両方が同じ Wi-Fi ネットワークにあり、映匣がローカルネットワークを使えることを確認してください（設定 › プライバシーとセキュリティ › ローカルネットワーク）。";
+"Couldn't reach the other device: %@ Check that both are on the same Wi-Fi network." = "もう一方のデバイスに接続できません: %@ 両方が同じ Wi-Fi ネットワークにあることを確認してください。";
+"The other device already has a setup to restore. Open Copy from iPhone or iPad there again to send another." = "もう一方のデバイスはすでに設定を受け取っています。もう一度送るには、そちらで「iPhone または iPad からコピー」を開き直してください。";
+"That code has stopped working. Scan the code on the other device again." = "このコードは使えなくなりました。もう一方のデバイスのコードを読み取り直してください。";
+"This setup is too large to send this way. Use a backup file or WebDAV instead." = "設定が大きすぎてこの方法では送れません。バックアップファイルか WebDAV を使ってください。";
+"The other device turned it down (HTTP %lld)." = "もう一方のデバイスが受け付けませんでした（HTTP %lld）。";
+"What to Send" = "送信する内容";
+"Video Source Settings" = "動画ソースの設定";
+"Also Send Sign-Ins" = "ログイン情報も送信";
+"Sign-Ins" = "ログイン情報";
+"Drive Sign-Ins from Sources" = "ソース内でログインしたドライブ";
+"Sign-ins go sealed with a one-time key from the code you scanned, so only that screen can read them. They never go into backup files, iCloud or WebDAV." = "ログイン情報は読み取ったコードに含まれる使い捨ての鍵で暗号化して送られ、その画面だけが読み取れます。バックアップファイル、iCloud、WebDAV には含まれません。";
+"Update Yingxia on the other device to pick what to send and to send sign-ins." = "送信する内容を選んだりログイン情報を送ったりするには、もう一方のデバイスの映匣をアップデートしてください。";
+"Added %lld sign-ins." = "ログイン情報を %lld 件追加しました。";
+"The sign-ins sent with this setup couldn't be read. Sign in again on this device." = "この設定と一緒に送られたログイン情報を読み取れませんでした。このデバイスでもう一度ログインしてください。";

@@ -532,16 +532,33 @@ private struct LiveRoomSearch: View {
     }
 }
 
+/// Tracks a room card's favorite context menu so the tap that ends it doesn't also open another room (#7324). SwiftUI
+/// hands the outside tap both to the menu (dismissing it) and to the card underneath; on iPhone that made leaving the
+/// favorite focus open the room instead. A tap is consumed while the menu is up, or just after it went down — the two
+/// orders in which SwiftUI can deliver the menu's dismissal and the card's action.
+struct MenuDismissGuard {
+    var presented = false
+    var dismissedAt: Date = .distantPast
+
+    /// Whether this tap belongs to dismissing the menu rather than to the card.
+    mutating func consumesTap(now: Date = Date()) -> Bool {
+        if presented { presented = false; dismissedAt = now; return true }
+        return now.timeIntervalSince(dismissedAt) < 0.35
+    }
+}
+
 struct LiveRoomGrid: View {
     let rooms: [LiveRoom]
     var appeared: (LiveRoom) -> Void = { _ in }
+    /// Shared across the grid: a menu opened on one card must swallow the tap aimed at another (#7324).
+    @State private var menuGuard = MenuDismissGuard()
     var body: some View {
         // Search results can list a room twice.
         var seen = Set<String>()
         let unique = rooms.filter { seen.insert($0.id).inserted }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.tileMin), spacing: Layout.cardSpacing)], spacing: Layout.gridRowSpacing) {
             ForEach(unique) { room in
-                LiveRoomCard(room: room, choices: { unique.map { ($0.channel, $0) } })
+                LiveRoomCard(room: room, choices: { unique.map { ($0.channel, $0) } }, menuGuard: $menuGuard)
                     .onAppear { appeared(room) }
             }
         }
@@ -653,6 +670,7 @@ struct LiveRoomCard: View {
     var previewRevision: UUID?
     var compactPreview = false
     var choices: () -> [(Channel, LiveRoom)] = { [] }
+    var menuGuard: Binding<MenuDismissGuard>? = nil
     @State private var previewFrame: CGImage?
     private var channel: Channel { savedChannel ?? room.channel }
 
@@ -669,6 +687,13 @@ struct LiveRoomCard: View {
             playButton.cardButton()
             #endif
         }
+        .contextMenu {
+            let favorite = store.isFavorite(channel)
+            Button(favorite ? L10n.text("Remove %@ from favorites", room.host) : L10n.text("Add %@ to favorites", room.host),
+                   systemImage: favorite ? "heart.slash" : "heart") { store.toggleFavorite(channel) }
+                .onAppear { menuGuard?.wrappedValue.presented = true }
+                .onDisappear { menuGuard?.wrappedValue = MenuDismissGuard(dismissedAt: Date()) }
+        }
         .task(id: previewRevision) {
             guard previewRevision != nil else { return }
             let frame = await LiveRoomPreview.capture(channel)
@@ -680,7 +705,12 @@ struct LiveRoomCard: View {
         let subtitle = (savedChannel == nil || compactPreview ? [] : [room.platform.name]) + [room.host, room.area]
         let title = ContentText.display(room.title.isEmpty ? room.host : room.title)
         let detail = ContentText.display(subtitle.filter { !$0.isEmpty }.joined(separator: " · "))
-        return Button { store.watch(room, as: channel, choices: choices) } label: {
+        return Button {
+            #if os(iOS)
+            if menuGuard?.wrappedValue.consumesTap() == true { return }
+            #endif
+            store.watch(room, as: channel, choices: choices)
+        } label: {
             if compactPreview {
                 Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }

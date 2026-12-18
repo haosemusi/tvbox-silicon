@@ -206,6 +206,8 @@ typealias MusicTrack = TVCore.MusicTrack
     private var recordedPlay = false
     /// A song of the listener's own server counted as played there, once it is half over (#4817).
     private var scrobbled = false
+    /// The song playing was handed to the song cache once (#7151).
+    private var cacheAsked = false
     private var lyricsFor: String?
     @ObservationIgnored private var lyricsAwaitingDuration: Int?
     private var lastSavedPosition: Double = -10
@@ -828,7 +830,8 @@ typealias MusicTrack = TVCore.MusicTrack
     private func prepareNextIfDue() {
         guard phase == .playing, selection != nil, activeRepeat != .one, !SleepTimer.shared.endsWithItem,
               MusicPreparedSelection.isDue(position: position, duration: duration), let next = upcoming,
-              next.source == nil, MusicDownloadLibrary.shared.localSelection(for: next) == nil else { return }
+              next.source == nil, MusicDownloadLibrary.shared.localSelection(for: next) == nil,
+              !MusicSongCache.shared.has(next, preference: preferences.quality) else { return }
         if nextPreparation.contains(next.id), prepared.map({ $0.usable(for: next.id) }) != false { return }
         let preferences = preferences
         #if DEBUG
@@ -905,7 +908,7 @@ typealias MusicTrack = TVCore.MusicTrack
         position = resumeAt ?? 0; duration = track.duration; seekingTo = nil
         // A newly loaded song must save its own place from the first tick, not the previous one's.
         lastSavedPosition = -10
-        lyrics = nil; lyricsLoading = false; lyricsFor = nil; recordedPlay = false; scrobbled = false
+        lyrics = nil; lyricsLoading = false; lyricsFor = nil; recordedPlay = false; scrobbled = false; cacheAsked = false
         lyricsOffset = lyricsPreferences.offset(for: track.id)
         lyricsChoice = lyricsPreferences.choice(for: track.id)
         cache = MusicStreamCache(); recovery = MusicRecovery()
@@ -923,6 +926,14 @@ typealias MusicTrack = TVCore.MusicTrack
         }
         if let source = track.source { dropPrepared(); loadSource(source, track: track, at: resumeAt, run: run); return }
         let resolver = MusicResolver(preferences: preferences), preference = preferences.quality, cache = cache
+        // A song played lately plays from the copy kept on this device, at once and offline (#7151).
+        if let kept = MusicSongCache.shared.selection(for: track, preference: preference) {
+            dropPrepared()
+            Diagnostics.shared.record(.info, "music", "play kept \(kept.probe.format.label)")
+            let length = kept.probe.duration ?? track.duration
+            start(kept, at: resumeAt.flatMap { seconds in length.map { seconds < $0 - 5 } == true ? seconds : nil }, run: run)
+            return
+        }
         #if DEBUG
         // `-qaMusicDemo <n>`'s made-up songs play their silence (App/MusicQADemo.swift).
         if let demo = MusicQADemo.selection(for: track) { dropPrepared(); attempts = demo.attempts; start(demo, at: resumeAt, run: run); return }
@@ -986,6 +997,14 @@ typealias MusicTrack = TVCore.MusicTrack
                 // The channels asked for this song and why each failed (#6969). Not when one answered with a stream
                 // that is not lossless: that reason is the error's own.
                 let summary = failure == .notLossless ? nil : MusicAttempt.failureSummary(tried)
+                // No channel could play it (offline, say): a copy kept in the song cache plays even below the
+                // quality asked for, as a song saved for offline does.
+                if failure != .cancelled, let kept = MusicSongCache.shared.selection(for: track, preference: preference, anyQuality: true) {
+                    Diagnostics.shared.record(.info, "music", "no channel (\(failure.detail)): play kept \(kept.probe.format.label)")
+                    let length = kept.probe.duration ?? track.duration
+                    self.start(kept, at: resumeAt.flatMap { seconds in length.map { seconds < $0 - 5 } == true ? seconds : nil }, run: run)
+                    return
+                }
                 self.songFailed(failure, run: run, message: summary, channelsAsked: resolver.hasChannels)
             }
         }
@@ -1305,6 +1324,8 @@ typealias MusicTrack = TVCore.MusicTrack
             }
             guard !Task.isCancelled, self.lyricsChoiceRevision == revision else { return }
             // Show saved/catalog lyrics as soon as they arrive. A slow TTML server never holds them up.
+            // Untimed lyrics from the listener's own server are only a fallback: held back while the
+            // saved/own/catalog load runs, shown only if it finds nothing, and never cancelling it.
             await withTaskGroup(of: (online: Bool, lyrics: MusicLyrics?).self) { group in
                 group.addTask { (true, await loader.onlineLyrics(for: track, playing: platform)) }
                 group.addTask {
@@ -1313,19 +1334,24 @@ typealias MusicTrack = TVCore.MusicTrack
                     if track.isOwn, let own = await MusicOwnPlayback.lyrics(for: track) { return (false, own) }
                     return (false, await loader.catalogLyrics(for: track, playing: platform))
                 }
-                var showedLyrics = false
+                var showedLyrics = false, untimed: MusicLyrics?
                 for await result in group {
                     guard !Task.isCancelled, self.lyricsChoiceRevision == revision, self.lyricsFor == songID else {
                         group.cancelAll()
                         return
                     }
                     guard let found = result.lyrics else { continue }
+                    if result.online, !found.synced { untimed = untimed ?? found; continue }
                     guard await self.showLoadedLyrics(found, songID: songID, revision: revision) else {
                         group.cancelAll()
                         return
                     }
                     showedLyrics = true
                     if result.online { group.cancelAll(); break }
+                }
+                if !showedLyrics, let untimed {
+                    guard await self.showLoadedLyrics(untimed, songID: songID, revision: revision) else { return }
+                    showedLyrics = true
                 }
                 if !showedLyrics, await self.showLoadedLyrics(nil, songID: songID, revision: revision),
                    track.ids[.spider] != nil, track.duration == nil {
@@ -1631,6 +1657,7 @@ typealias MusicTrack = TVCore.MusicTrack
         saveResumePoint(force: false)
         skipIfDue(time.seconds)
         prepareNextIfDue()
+        keepIfDue()
         sound.follow(player.currentItem)
         crossfadeIfDue()
         if !scrobbled, let track, track.ids[.server] != nil, MusicServerScrobble.isDue(position: position, duration: duration) {
@@ -1640,6 +1667,13 @@ typealias MusicTrack = TVCore.MusicTrack
         #if DEBUG
         qaSeekNearEnd()
         #endif
+    }
+
+    /// A song that played on for a while goes to the song cache (#7151), once per play.
+    private func keepIfDue() {
+        guard !cacheAsked, phase == .playing, position >= MusicSongCache.playedSeconds, let selection else { return }
+        cacheAsked = true
+        MusicSongCache.shared.keep(selection)
     }
 
     #if DEBUG
@@ -1852,7 +1886,8 @@ typealias MusicTrack = TVCore.MusicTrack
     private func makeIncoming(_ next: MusicTrack, seconds: Double) {
         dropIncoming()
         let selection: MusicPlaybackSelection, cache: MusicStreamCache
-        if let saved = MusicDownloadLibrary.shared.localSelection(for: next) {
+        if let saved = MusicDownloadLibrary.shared.localSelection(for: next)
+            ?? MusicSongCache.shared.selection(for: next, preference: preferences.quality) {
             selection = saved; cache = MusicStreamCache()
         } else if let prepared, prepared.usable(for: next.id) {
             selection = prepared.selection; cache = prepared.cache
