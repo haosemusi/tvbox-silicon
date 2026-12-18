@@ -257,7 +257,10 @@ struct MobilePlayerView: View {
             if let mpv = session.mpv { clock.attach(mpv) } else { clock.attach(session.player) }
         }
         .onAppear {
-            clock.attach(session.player)
+            // Whichever engine is already playing: `onChange` above only fires when the engine changes, so a
+            // screen shown again over an mpv/AetherEngine session (back from Picture in Picture, say) attached
+            // the seek bar to the empty AVPlayer and it sat at 0 until the next episode.
+            if let mpv = session.mpv { clock.attach(mpv) } else { clock.attach(session.player) }
             nowPlaying.start(session)
             nowPlaying.update(title: channel.name, session: session)
             tvBrowser.start()
@@ -269,9 +272,15 @@ struct MobilePlayerView: View {
         .onDisappear {
             cancelPendingTap()
             clock.detach(); nowPlaying.stop(); tvBrowser.stop(); CastController.shared.detach()
+            UIApplication.shared.isIdleTimerDisabled = false
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background, isLivePlayback, !session.paused { refreshesLiveOnNextPlay = true }
+        }
+        // The picture plays in a layer of our own, so nothing holds auto-lock off while it plays
+        // (#7481): hold it while playing or loading, let it go on pause or failure.
+        .onChange(of: !session.paused && session.error == nil, initial: true) { _, playing in
+            UIApplication.shared.isIdleTimerDisabled = playing
         }
         // Played here again (the Lock Screen, say): the other device no longer has it to itself.
         .onChange(of: session.paused) { _, paused in
@@ -616,7 +625,7 @@ struct MobilePlayerView: View {
                     .transition(.opacity)
             } else if !pip.active && playingOn == nil {
                 DriveCopyNotice(session: session, top: inline ? 8 : topRowHeight + 12)
-                    .animation(.smooth(duration: 0.25), value: session.driveCopyNotice)
+                    .animation(.smooth(duration: 0.25), value: session.playerNotice)
             }
             // The network speed line (#2261): the top corner across from the info panel, under the top row while the
             // controls show, and up in the corner while they don't, so it stays while the picture plays.
@@ -1905,7 +1914,9 @@ struct MobilePlayerView: View {
         // speed in use sat a dozen rows down, where it took a swipe to find (#5174).
         let speeds = PlaybackSpeed.menuSpeeds()
         let offered = speeds.contains(speed) ? [speed] + speeds.filter { $0 != speed } : speeds
-        let picker = Picker(L10n.text("Playback Speed"), selection: Binding(get: { speed }, set: { session.setSpeed($0) })) {
+        // Picking a speed ends a kept hold speed: left in place, it came back over the picked speed
+        // at the next pause/play or episode.
+        let picker = Picker(L10n.text("Playback Speed"), selection: Binding(get: { speed }, set: { endBoost(); session.setSpeed($0) })) {
             ForEach(offered, id: \.self) { Text(Self.speedLabel($0)).tag($0) }
         }
         .pickerStyle(.inline)
@@ -2153,7 +2164,7 @@ private struct PlayerDanmakuLayer: View {
     var body: some View {
         if session.hasDanmaku {
             DanmakuOverlay(player: session.player, comments: session.timedDanmaku, opacity: session.danmakuOpacity,
-                           revision: session.danmakuRevision, live: session.liveDanmaku)
+                           revision: session.danmakuRevision, live: session.liveDanmaku, engine: session.mpv)
         }
     }
 }
@@ -2617,7 +2628,8 @@ struct SeekBar<Accessory: View>: View {
         .accessibilityValue(Self.format(value))
         .accessibilityIdentifier("player.seek")
         .accessibilityAdjustableAction { direction in
-            clock.seek(to: min(max(0, value + (direction == .increment ? 10 : -10)), duration), tolerance: SeekTolerance.skip(10))
+            let step = SkipInterval.current()
+            clock.seek(to: min(max(0, value + (direction == .increment ? step : -step)), duration), tolerance: SeekTolerance.skip(step))
             sought()
         }
     }
@@ -3359,8 +3371,9 @@ private let powerSourcesChanged = Notification.Name("PlayerBattery.powerSourcesC
         guard let controller else { return false }
         if controller.isPictureInPictureActive { return true }
         if possible { return true }
-        guard let feed = feed as? OverlayPictureInPictureFeed, feed.session?.player.currentItem != nil else { return false }
-        return true
+        // Any feed, not just the overlays': mpv's and AetherEngine's layers may also have no frame the window can
+        // open on until a start is asked for, and a disabled button gives the viewer nothing to try (#7278, #7402).
+        return feed != nil
     }
     /// The view of the layer the window shows, kept for a player screen opened again while it floats.
     private(set) var layerView: PlayerLayerUIView? {
@@ -3401,6 +3414,8 @@ private let powerSourcesChanged = Notification.Name("PlayerBattery.powerSourcesC
     @ObservationIgnored private var lastFailure: (detail: String, at: Date)?
     /// The feed was started as the app was about to leave, for a window that may open on its own (`leaving`).
     @ObservationIgnored private var primed = false
+    /// A manual start is waiting for the feed's first frame: another tap doesn't start a second wait over it.
+    @ObservationIgnored private var starting = false
     /// Settings › Playback › Picture in Picture: off, leaving the app doesn't start it.
     @ObservationIgnored var startsWhenLeaving = PictureInPicturePreference.startsWhenLeaving() {
         didSet {
@@ -3572,22 +3587,27 @@ private let powerSourcesChanged = Notification.Name("PlayerBattery.powerSourcesC
             controller.stopPictureInPicture()
             return
         }
+        guard !starting else { return }
         state.beginManualStart()
         guard let feed else {
             // The player's layer already carries AVKit's picture: no frame to prime.
             controller.startPictureInPicture()
             return
         }
+        starting = true
         // Frames with the subtitles and danmaku drawn in are on their way before the window asks for its first.
         feed.willStart()
         // A window can't open on a source with no picture yet: AVKit refuses at once (PGPegasusErrorDomain -1003,
         // #7127). The overlay feed draws its first frame after `willStart`, and the controller flips
         // `isPictureInPicturePossible` once that frame is in the layer. Wait for both, or the tap dies (#7338, #7368).
         Task { [weak self] in
-            for _ in 0..<20 where !feed.hasPicture || !controller.isPictureInPicturePossible {
+            // Up to three seconds: a fresh title's first frame can take longer than the old 500 ms, and the tap
+            // then died with nothing shown; tapping again a few times eventually worked (#7384).
+            for _ in 0..<120 where !feed.hasPicture || !controller.isPictureInPicturePossible {
                 try? await Task.sleep(for: .milliseconds(25))
             }
             guard let self else { return }
+            self.starting = false
             guard self.feed === feed else {
                 // The source changed while waiting: this feed is no longer used, give its priming back.
                 feed.didStop()
@@ -3596,6 +3616,7 @@ private let powerSourcesChanged = Notification.Name("PlayerBattery.powerSourcesC
             guard !controller.isPictureInPictureActive else { return }
             guard feed.hasPicture, controller.isPictureInPicturePossible else {
                 // Nothing opened: undo the priming so a later start doesn't keep its background policy or queue.
+                Diagnostics.shared.record(.warning, "player", "Picture in Picture not started: no picture after 3 s")
                 feed.didStop()
                 self.state.didFailToStart()
                 return
@@ -4133,10 +4154,10 @@ private final class AVKitParts: @unchecked Sendable {
         on(commands.playCommand) { session, _ in if session.paused { session.togglePlayback() } }
         on(commands.pauseCommand) { session, _ in session.pausePlayback() }
         on(commands.togglePlayPauseCommand) { session, _ in session.togglePlayback() }
-        commands.skipForwardCommand.preferredIntervals = [10]
-        commands.skipBackwardCommand.preferredIntervals = [10]
-        on(commands.skipForwardCommand) { session, _ in session.skip(10) }
-        on(commands.skipBackwardCommand) { session, _ in session.skip(-10) }
+        commands.skipForwardCommand.preferredIntervals = [NSNumber(value: SkipInterval.current())]
+        commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: SkipInterval.current())]
+        on(commands.skipForwardCommand) { session, _ in session.skip(SkipInterval.current()) }
+        on(commands.skipBackwardCommand) { session, _ in session.skip(-SkipInterval.current()) }
         on(commands.changePlaybackPositionCommand) { session, event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return }
             session.seekPlayback(to: event.positionTime)
@@ -4177,16 +4198,23 @@ private final class AVKitParts: @unchecked Sendable {
         for command in [commands.skipForwardCommand, commands.skipBackwardCommand, commands.changePlaybackPositionCommand] {
             command.isEnabled = seekable
         }
+        // The interval the Lock Screen and headphones show follows Settings, changed or not since start.
+        commands.skipForwardCommand.preferredIntervals = [NSNumber(value: SkipInterval.current())]
+        commands.skipBackwardCommand.preferredIntervals = [NSNumber(value: SkipInterval.current())]
+        // Whichever engine plays: while mpv/AetherEngine has the file, AVPlayer's item is cleared, so its clock
+        // read 0:00 with no length on the Lock Screen and its default rate never followed the chosen speed.
+        let rate = session.mpv == nil ? player.defaultRate : session.chosenSpeed
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: self.title,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
             MPNowPlayingInfoPropertyIsLiveStream: session.isLive,
-            MPNowPlayingInfoPropertyPlaybackRate: session.paused ? 0.0 : Double(session.boost ?? player.defaultRate),
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(player.defaultRate),
+            MPNowPlayingInfoPropertyPlaybackRate: session.paused ? 0.0 : Double(session.boost ?? rate),
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(rate),
         ]
-        let elapsed = player.currentTime().seconds
+        let elapsed = session.currentSeconds
         if elapsed.isFinite { info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed }
-        if seekable, let duration = player.currentItem?.duration.seconds, duration.isFinite {
+        let duration = session.duration > 0 ? session.duration : player.currentItem?.duration.seconds
+        if seekable, let duration, duration.isFinite {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }

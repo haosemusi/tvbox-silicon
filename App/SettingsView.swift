@@ -3566,6 +3566,7 @@ struct AddSubscriptionSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var choosesFile = false
+    @State private var adding: Task<Void, Never>?
     private var canAdd: Bool { !store.importing && !store.subscriptionAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
@@ -3605,7 +3606,7 @@ struct AddSubscriptionSheet: View {
             .settingsForm(L10n.text("Add Subscription"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(L10n.text("Cancel")) { dismiss() }
+                    Button(L10n.text("Cancel")) { adding?.cancel(); dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if store.importing { ProgressView() }
@@ -3628,9 +3629,9 @@ struct AddSubscriptionSheet: View {
 
     private func add() {
         guard canAdd else { return }
-        Task {
+        adding = Task {
             await store.importSubscription()
-            if store.importError == nil { dismiss() }
+            if !Task.isCancelled, store.importError == nil { dismiss() }
         }
     }
 }

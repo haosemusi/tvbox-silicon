@@ -77,6 +77,8 @@ struct RootView: View {
     /// `openRoute` for its life (#272).
     private var moreStack: RoutePath { sectionPaths.path(for: .more) }
     @State private var moreSection: AppSection = .settings
+    /// Whether the More tab's stack has been on screen, and so stays loaded while another tab shows (#7194).
+    @State private var moreShown = false
     #if os(iOS)
     @AppStorage(PhoneTabs.storageKey) private var storedTabs = ""
     /// iPad: the viewer last left the tabs as the top bar, not the sidebar, so launch that way (#4117).
@@ -479,6 +481,7 @@ struct RootView: View {
             }
             .environment(\.openRoute, moreStack.opener)
             .agentPages(accepts: { $0 == .more || inMoreTab.contains($0) }) { moreStack.path.append($0) }
+            .onAppear { moreShown = true }
             #if os(iOS)
             .background {
                 KeepMoreTabPath(enabled: phoneTabs && store.section == .more && !moreStack.path.isEmpty)
@@ -517,6 +520,19 @@ struct RootView: View {
             return
         }
         moreSection = section
+        // A More stack that has been on screen stays loaded under another tab. Replacing its path from there pushed the
+        // page into a hidden navigation stack, and that page never drew: Music Settings' Music Sources opened a blank
+        // page with only a large "Sources" title, whatever the page held (#7194, #7379, #7370, #7560). More is selected
+        // first and the page pushed once its stack is on screen. A stack never shown is built with the path as it is,
+        // so a launch page kept in More still opens without a push.
+        if moreShown, store.section != .more {
+            store.section = .more
+            Task { @MainActor in
+                guard moreSection == section, store.section == .more else { return }
+                moreStack.path = NavigationPath([section])
+            }
+            return
+        }
         moreStack.path = NavigationPath([section])
         store.section = .more
     }

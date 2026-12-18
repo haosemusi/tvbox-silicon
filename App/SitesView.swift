@@ -1310,6 +1310,12 @@ extension Store {
     func health(of site: Site) -> SourceHealth.Status {
         subscription.map { SourceHealth.shared.status(site, origin: $0.origin) } ?? .unknown
     }
+
+    /// Whether `health(of:)` is `.failing`, for counts drawn on the Sources page: it reads only the cooldowns, so the
+    /// page isn't drawn again for every answer a source gives during a search or a check (#7428).
+    func isFailing(_ site: Site) -> Bool {
+        subscription.map { SourceHealth.shared.failing(site, origin: $0.origin) } ?? false
+    }
 }
 
 extension SourceHealth.Status {
@@ -2247,6 +2253,8 @@ struct SiteView: View {
     #endif
     /// Whether the list has been scrolled down: the back-to-top button shows then (#3156).
     @State private var scrolled = false
+    /// Bumped by pulling the Bilibili source's page down: its rows are asked again (`BilibiliShelves`).
+    @State private var bilibiliRefresh = 0
     private static let pageTop = "site.top"
     /// The Bilibili login this page loaded with; signing in or out reloads it with the account's lists.
     @State private var bilibiliLogin = BilibiliAccount.load().cookie
@@ -2341,7 +2349,14 @@ struct SiteView: View {
                         // The Bilibili source's home (#256): rows of the account's lists, live rooms and popular videos above
                         // the recommendations.
                         if showsBilibiliRecommendations, folder == nil, browser.query.isEmpty, browser.category.isEmpty {
-                            BilibiliShelves(client: client, ready: browser.loaded && !browser.videos.isEmpty, login: bilibiliLogin) { id in
+                            BilibiliShelves(client: client, ready: browser.loaded && !browser.videos.isEmpty, login: bilibiliLogin,
+                                            onRefresh: {
+                                                // The refreshed rows sit further down the page: go back to the top, where
+                                                // they are seen (#7491). The recommendations under the heading are asked
+                                                // again too, as the button beside them says.
+                                                withAnimation(.smooth) { proxy.scrollTo(Self.pageTop, anchor: .top) }
+                                                startRequest { await home() }
+                                            }, refreshToken: bilibiliRefresh) { id in
                                 startRequest { await browser.load(.list(category: id, query: "", page: 1), client: client) }
                             }
                         }
@@ -2401,6 +2416,22 @@ struct SiteView: View {
                 }
                 .scrolledDown(past: 120, into: $scrolled)
                 #if !os(tvOS)
+                // Pull the Bilibili source's page down for new recommendations (#7491), as the button by their heading
+                // does: the rows and the recommendations on its home, or the list a category or search shows.
+                // The pull's own task is cancelled once the page empties for the new answer (the scroll view's content
+                // changes under it): the load stopped there and the skeleton stayed for good. The load runs on the
+                // page's request task instead, and the pull's spinner waits for it.
+                .refreshable(if: site.isBilibili) {
+                    startRequest {
+                        if folder == nil, browser.query.isEmpty, browser.category.isEmpty {
+                            bilibiliRefresh += 1
+                            await home()
+                        } else {
+                            await browser.load(browser.request, client: client)
+                        }
+                    }
+                    await requestTask?.value
+                }
                 // A floating back-to-top button once scrolled down (#3156). Not on tvOS: a button appearing
                 // in the corner would steal the remote's focus while scrolling.
                 .overlay(alignment: .bottomTrailing) {
@@ -6267,6 +6298,11 @@ extension VideoDetailView {
                 withAnimation(.smooth(duration: 0.2)) { queuedNotice = count }
                 Task { try? await Task.sleep(for: .seconds(6)); withAnimation(.smooth(duration: 0.2)) { queuedNotice = nil } }
             }
+            #if !os(tvOS)
+            // The page's white text is inherited by the sheet, whose background follows the app: in light
+            // mode the title and episodes were white on white (#7606). As All Episodes, the app's look back.
+            .modifier(AppColorScheme(scheme: embed.appColorScheme))
+            #endif
         }
         .overlay { qualityDialog }
         .onChange(of: choosingQuality) { _, open in if !open && !busy { loadingEpisode = nil } }
@@ -7911,3 +7947,12 @@ extension View {
         }
     }
 }
+#if !os(tvOS)
+extension View {
+    /// Pull to refresh on a page that offers it; any other page keeps the plain scroll, with no spinner that does nothing.
+    /// `enabled` must not change while the view lives: the scroll view would be made anew.
+    @ViewBuilder func refreshable(if enabled: Bool, action: @escaping @MainActor @Sendable () async -> Void) -> some View {
+        if enabled { refreshable { await action() } } else { self }
+    }
+}
+#endif

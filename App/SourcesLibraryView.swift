@@ -283,24 +283,7 @@ struct SourcesLibraryView: View {
         .cloudSignIn($signingIn, done: reload)
         .driveTVSignIn($tvSignIn) { tvRevision += 1 }
         .filesModal(item: $editingServer) { AListServerForm(server: $0, saved: reload) }
-        .confirmationDialog(L10n.text("Remove %@ from Cloud Files?", removingServer?.name ?? ""),
-                            isPresented: Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }),
-                            titleVisibility: .visible, presenting: removingServer) { server in
-            Button(L10n.text("Remove Server"), role: .destructive) { try? AListServers.remove(server.id); reload() }
-            Button(L10n.text("Cancel"), role: .cancel) {}
-        }
         #if !os(tvOS)
-        .confirmationDialog(L10n.text("Remove %@ from Cloud Files?", removingFolder?.name ?? ""),
-                            isPresented: Binding(get: { removingFolder != nil }, set: { if !$0 { removingFolder = nil } }),
-                            titleVisibility: .visible, presenting: removingFolder) { folder in
-            Button(L10n.text("Remove Folder"), role: .destructive) {
-                do { try LocalFolders.remove(folder.id); localError = nil } catch { localError = error.localizedDescription }
-                reload()
-            }
-            Button(L10n.text("Cancel"), role: .cancel) {}
-        } message: { _ in
-            Text(L10n.text("Its files stay where they are."))
-        }
         // The system's picker, in place: the folder or file is read where it is, never copied.
         .fileImporter(isPresented: $picks, allowedContentTypes: picksFolder ? [.folder] : [.audiovisualContent, .data]) { result in
             switch result {
@@ -397,7 +380,10 @@ struct SourcesLibraryView: View {
     private var hasFeeds: Bool { !FeedStore.shared.feeds.isEmpty }
 
     private var filterChips: some View {
-        ChipRow {
+        // Keep the selected chip in view: arriving here with a filter already chosen (Music settings › Music
+        // Sources lands on the music filter, seventh in the row) otherwise shows a filtered list with no
+        // visible selected chip on a phone (#6976).
+        ChipRow(scrollTo: filter.rawValue) {
             HStack(spacing: LibraryMetrics.chipSpacing) {
                 ForEach(filters) { kind in
                     Group {
@@ -411,6 +397,7 @@ struct SourcesLibraryView: View {
                         }
                         #endif
                     }
+                    .id(kind.rawValue)
                     .accessibilityIdentifier("sources.filter." + kind.rawValue)
                 }
             }
@@ -444,40 +431,51 @@ struct SourcesLibraryView: View {
                              message: L10n.text("Paste the address of a TVBox subscription or an M3U playlist, or pick a file."),
                              action: L10n.text("Add a Source"), perform: openAdd)
         } else {
-            LibraryGrid(minimum: LibraryMetrics.cardMin) {
-                // Selecting lists subscriptions alone: the cards the app makes itself aren't ones to turn off or remove.
-                if !off, !selecting {
-                    ForEach(collections) { group in
-                        RouteLink { SitesView(only: group.id) } label: { CollectionCard(group: group) }
-                            .tileButton()
-                            .contextMenu {
-                                if let folder = group.folderID.flatMap(store.sourceFolders.folder(id:)) {
-                                    SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { namingFolder = .rename($0) }
-                                }
-                                // A channel is removed from its own subscription, whose card sits far down the
-                                // list; the Telegram card is where the channel shows, so its menu offers each
-                                // channel's subscription here too (#6652).
-                                if group.kind == .telegram {
-                                    ForEach(group.sites) { site in
-                                        if let entry = SubscriptionFiling.entry(for: site, entries: store.subscriptions, documents: store.documents) {
-                                            Menu(entry.title, menuIcon: "paperplane") { subscriptionMenu(entry) }
-                                        }
+            // Selecting lists subscriptions alone: the cards the app makes itself aren't ones to turn off or remove.
+            // A subscription whose sources all went into the viewer's own groups shows as those groups (#3670).
+            // In the off view every switched-off subscription shows, even one filed into a group, so the chip
+            // lists all of them and its menu can turn them back on.
+            // Selecting, every subscription shows, even one filed into a group, so all of them can be chosen.
+            let away = off || selecting ? [] : store.filedAway(subscriptions, groups: groups)
+            let items = (!off && !selecting ? collections.map(SubscriptionsItem.collection) : [])
+                + subscriptions.filter { !away.contains($0.address) }.map(SubscriptionsItem.subscription)
+            LibraryLazyGrid(items: items, minimum: LibraryMetrics.cardMin, kind: subscriptionsKind) { item in
+                switch item {
+                case .collection(let group):
+                    RouteLink { SitesView(only: group.id) } label: { CollectionCard(group: group) }
+                        .tileButton()
+                        .contextMenu {
+                            if let folder = group.folderID.flatMap(store.sourceFolders.folder(id:)) {
+                                SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { namingFolder = .rename($0) }
+                            }
+                            // A channel is removed from its own subscription, whose card sits far down the
+                            // list; the Telegram card is where the channel shows, so its menu offers each
+                            // channel's subscription here too (#6652).
+                            if group.kind == .telegram {
+                                ForEach(group.sites) { site in
+                                    if let entry = SubscriptionFiling.entry(for: site, entries: store.subscriptions, documents: store.documents) {
+                                        Menu(entry.title, menuIcon: "paperplane") { subscriptionMenu(entry) }
                                     }
                                 }
                             }
-                            .accessibilityIdentifier("sources.collection." + group.id)
-                    }
-                }
-                // A subscription whose sources all went into the viewer's own groups shows as those groups (#3670).
-                // In the off view every switched-off subscription shows, even one filed into a group, so the chip
-                // lists all of them and its menu can turn them back on.
-                // Selecting, every subscription shows, even one filed into a group, so all of them can be chosen.
-                ForEach(subscriptions.filter { off || selecting || !store.isFiledAway($0, groups: groups) }) { entry in
+                        }
+                        .accessibilityIdentifier("sources.collection." + group.id)
+                case .subscription(let entry):
                     // A Telegram channel's card opens the group its channel is in (#4559).
                     subscriptionCard(entry, card: SubscriptionFiling.card(for: entry, document: store.documents[entry.address], groups: groups))
                 }
             }
         }
+    }
+
+    /// Cards that lay out alike, for the grid's guess at the height of the ones it hasn't built: whether the counts show,
+    /// whether a problem takes the status line (with the time under it), and whether the list is loaded at all.
+    private func subscriptionsKind(_ item: SubscriptionsItem) -> Int {
+        guard case .subscription(let entry) = item else { return 0 }
+        let copy = store.documents[entry.address]
+        let counts = copy.map { !$0.sites.isEmpty || !$0.lives.isEmpty } ?? false
+        let problem = store.subscriptionErrors[entry.address] != nil || !entry.enabled
+        return 1 + (counts ? 1 : 0) + (problem ? 2 : 0) + (copy == nil ? 4 : 0)
     }
 
     @ViewBuilder
@@ -498,17 +496,12 @@ struct SourcesLibraryView: View {
                 // The switch on the card itself (#5483): one tap, and whether a subscription is on shows at a glance.
                 // Over the card rather than in it, where the card's own button would take the tap.
                 .overlay(alignment: .trailing) {
-                    Toggle(entry.title, isOn: Binding(get: { entry.enabled }, set: { on in Task { await store.setSubscription(entry, enabled: on) } }))
-                        .labelsHidden()
-                        .toggleStyle(.switch)
-                        .tint(.green)
-                        .disabled(store.importing)
+                    SubscriptionSwitch(entry: entry, disabled: store.importing).equatable()
                         .padding(.trailing, LibraryMetrics.padding)
-                        .accessibilityIdentifier("sources.subscription.switch." + entry.title)
                 }
                 #if os(iOS)
                 // A swipe to the left turns it on or off too (#4549).
-                .background { SwipeToToggle { Task { await store.setSubscription(entry, enabled: !entry.enabled) } } }
+                .background { SubscriptionSwipe(entry: entry).equatable() }
                 #endif
         }
         #endif
@@ -575,7 +568,10 @@ struct SourcesLibraryView: View {
             }
         }
         .tileButton()
-        .contextMenu { subscriptionMenu(entry) }
+        // Built when the menu opens, not with the card: the page draws every card again whenever the store changes,
+        // and each card's menu, made up front, cost a few hundred cards' worth of menu items and icons at a time on a
+        // long list (#7701, #7633).
+        .contextMenu { DeferredMenuItems { subscriptionMenu(entry) } }
         #if !os(tvOS)
         .draggable(SubscriptionDragPayload(address: entry.address))
         .dropDestination(for: SubscriptionDragPayload.self) { items, _ in
@@ -721,6 +717,15 @@ struct SourcesLibraryView: View {
                         Button(L10n.text("Remove Server"), menuIcon: "trash", role: .destructive) { removingServer = server }
                     }
                     .accessibilityIdentifier("sources.server." + server.name)
+                    // On the tile, as Sign Out is: hung on the whole page, the iPad's popover pointed at the
+                    // page's edge and the buttons were cut off (#7236).
+                    .confirmationDialog(L10n.text("Remove %@ from Cloud Files?", server.name),
+                                        isPresented: Binding(get: { removingServer == server },
+                                                             set: { if !$0 { removingServer = nil } }),
+                                        titleVisibility: .visible) {
+                        Button(L10n.text("Remove Server"), role: .destructive) { try? AListServers.remove(server.id); reload() }
+                        Button(L10n.text("Cancel"), role: .cancel) {}
+                    }
                 }
                 Button { editingServer = AListServer(name: "", address: "") } label: {
                     ConnectTile(title: L10n.text("Add Server"), status: "", connected: false, tint: .secondary) {
@@ -809,6 +814,18 @@ struct SourcesLibraryView: View {
                         }
                     }
                     .accessibilityIdentifier("sources.local." + folder.name)
+                    .confirmationDialog(L10n.text("Remove %@ from Cloud Files?", folder.name),
+                                        isPresented: Binding(get: { removingFolder == folder },
+                                                             set: { if !$0 { removingFolder = nil } }),
+                                        titleVisibility: .visible) {
+                        Button(L10n.text("Remove Folder"), role: .destructive) {
+                            do { try LocalFolders.remove(folder.id); localError = nil } catch { localError = error.localizedDescription }
+                            reload()
+                        }
+                        Button(L10n.text("Cancel"), role: .cancel) {}
+                    } message: {
+                        Text(L10n.text("Its files stay where they are."))
+                    }
                 }
                 Button { picksFolder = true; picks = true } label: {
                     ConnectTile(title: L10n.text("Add Folder"), status: "", connected: false, tint: .secondary) {
@@ -1446,6 +1463,264 @@ struct LibraryGrid: SwiftUI.Layout {
             y += height + spacing
         }
     }
+
+    // The items' own alignment guides don't matter to the page, and working them out placed every item again each time
+    // the page around the grid was laid out.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGFloat? { nil }
+}
+
+/// A card in the Subscriptions section: a group the app makes (Pinned, Recommended, the viewer's own), or a subscription.
+private enum SubscriptionsItem: Identifiable {
+    case collection(SourceGroup)
+    case subscription(SubscriptionEntry)
+    var id: String {
+        switch self {
+        case .collection(let group): "group." + group.id
+        case .subscription(let entry): "subscription." + entry.address
+        }
+    }
+}
+
+/// The subscriptions' grid: laid out as `LibraryGrid` lays out its items, but only the cards near what the scroll view
+/// shows are built. With hundreds of subscriptions, building and measuring every card took seconds of the main thread
+/// whenever the page opened or the store changed, and the page's memory grew by about a megabyte a card, until the
+/// system stopped the app (#7868, #7867, #7856).
+///
+/// It isn't a lazy grid: a lazy grid guesses the height of the rows it hasn't built from the ones it has, and those
+/// guesses changed under the scrolled offset when the app came back from the background, so the page jumped back to
+/// Cloud Drives or partway up (#6300, #6599). Here every card's height, once measured, is kept by the grid itself,
+/// whatever happens to the views; a card not built yet counts as tall as the built cards like it.
+struct LibraryLazyGrid<Item: Identifiable, Card: View>: View where Item.ID: Hashable {
+    let items: [Item]
+    let minimum: CGFloat
+    /// Cards of one kind lay out alike (a loaded subscription, one with a problem under its time…): a card not measured
+    /// yet counts as tall as the measured cards of its kind.
+    let kind: (Item) -> Int
+    @ViewBuilder let card: (Item) -> Card
+
+    var body: some View {
+        // Worked out here, once for the items, not each time scrolling builds other cards.
+        LibraryLazyGridCards(items: items, ids: items.map { AnyHashable($0.id) }, kinds: items.map(kind), minimum: minimum, card: card)
+    }
+}
+
+private struct LibraryLazyGridCards<Item: Identifiable, Card: View>: View where Item.ID: Hashable {
+    let items: [Item]
+    let ids: [AnyHashable]
+    let kinds: [Int]
+    let minimum: CGFloat
+    let card: (Item) -> Card
+    @State private var heights = LibraryGridHeights()
+    /// The items built: the ones on screen and a screenful either side.
+    @State private var built = 0..<LibraryGridHeights.firstBuilt
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let range = built.clamped(to: 0..<items.count)
+        LibraryLazyGridLayout(minimum: minimum, ids: ids, kinds: kinds, heights: heights, typeSize: typeSize) {
+            ForEach(Array(items[range].enumerated()), id: \.element.id) { offset, item in
+                card(item).layoutValue(key: LibraryGridSlot.self, value: range.lowerBound + offset)
+            }
+        }
+        // What the scroll view shows of the grid, in the grid's own space; its height too, which changes as cards are
+        // measured.
+        .onGeometryChange(for: LibraryGridViewport.self) { proxy in
+            LibraryGridViewport(shown: proxy.bounds(of: .scrollView) ?? .null, height: proxy.size.height)
+        } action: { viewport in
+            let next = heights.items(near: viewport.shown, count: items.count)
+            if next != built { built = next }
+        }
+    }
+}
+
+private struct LibraryGridViewport: Equatable {
+    var shown: CGRect
+    var height: CGFloat
+}
+
+/// Which item of the grid a built card is.
+private struct LibraryGridSlot: LayoutValueKey {
+    static let defaultValue = -1
+}
+
+/// What `LibraryLazyGrid` knows of its cards' heights. A class, so the layout records them as it measures without
+/// drawing the page again; it is read and written on the main thread only.
+final class LibraryGridHeights: @unchecked Sendable {
+    static let firstBuilt = 24
+    /// What is known at one column width and text size.
+    private struct Known {
+        var measured: [AnyHashable: CGFloat] = [:]
+        /// The first height measured of each kind: what the cards of that kind not built yet count as.
+        var kinds: [Int: CGFloat] = [:]
+        /// Every item's height, in the order of `ids`, kept between layouts: looking each one up again whenever a card
+        /// was built made scrolling a long list stutter. `ids` and `kinds` are kept too, so their storage can tell
+        /// whether the layout still has the same items.
+        var ids: [AnyHashable] = []
+        var kindsOfItems: [Int] = []
+        var items: [CGFloat] = []
+    }
+    /// The heights at each column width and text size the grid was laid out at: a rotation, or a window being resized,
+    /// measures again without forgetting the other widths' cards.
+    private var known: [[CGFloat]: Known] = [:]
+    /// The top of each row as last placed, then the bottom of the last one plus the spacing.
+    private(set) var tops: [CGFloat] = [0]
+    private(set) var columns = 1
+
+    /// Every item's height at `context`, after measuring the built ones (`built`: an item's index and height).
+    func heights(ids: [AnyHashable], kinds: [Int], context: [CGFloat], built: [(index: Int, height: CGFloat)]) -> [CGFloat] {
+        if known[context] == nil, known.count >= 4 { known = [:] }
+        var heights = known.removeValue(forKey: context) ?? Known()
+        defer { known[context] = heights }
+        var stale = !same(ids, heights.ids) || !same(kinds, heights.kindsOfItems)
+        for (index, height) in built where ids.indices.contains(index) {
+            let id = ids[index]
+            guard heights.measured[id] != height else { continue }
+            heights.measured[id] = height
+            if heights.kinds[kinds[index]] == nil {
+                // The first of its kind: the others not built yet count as tall as it from now on.
+                heights.kinds[kinds[index]] = height
+                stale = true
+            } else if !stale {
+                heights.items[index] = height
+            }
+        }
+        if stale {
+            let fallback = heights.kinds.values.first ?? 0
+            heights.items = ids.indices.map { heights.measured[ids[$0]] ?? heights.kinds[kinds[$0]] ?? fallback }
+            heights.ids = ids
+            heights.kindsOfItems = kinds
+        }
+        return heights.items
+    }
+
+    /// Whether two arrays are the same storage, which the copies kept here make sure no other array can be given.
+    private func same<T>(_ a: [T], _ b: [T]) -> Bool {
+        a.count == b.count && a.withUnsafeBufferPointer { x in b.withUnsafeBufferPointer { y in x.baseAddress == y.baseAddress } }
+    }
+
+    func remember(tops: [CGFloat], columns: Int) {
+        self.tops = tops
+        self.columns = columns
+    }
+
+    /// The items of the rows within a screenful of `shown`, which is in the grid's space.
+    func items(near shown: CGRect, count: Int) -> Range<Int> {
+        guard !shown.isNull, count > 0, tops.count > 1 else { return 0..<min(count, Self.firstBuilt) }
+        let margin = max(shown.height, 400)
+        let low = shown.minY - margin, high = shown.maxY + margin
+        let rows = tops.count - 1
+        // The first row that ends below `low`, and the last that starts above `high`.
+        var first = 0
+        while first < rows - 1, tops[first + 1] <= low { first += 1 }
+        var last = first
+        while last < rows - 1, tops[last + 1] < high { last += 1 }
+        return min(count, first * columns)..<min(count, (last + 1) * columns)
+    }
+}
+
+/// `LibraryGrid`'s columns and rows, for the items `LibraryLazyGrid` built; the rest take the room their heights say.
+private struct LibraryLazyGridLayout: SwiftUI.Layout {
+    let minimum: CGFloat
+    var spacing: CGFloat = LibraryMetrics.gridSpacing
+    let ids: [AnyHashable]
+    let kinds: [Int]
+    let heights: LibraryGridHeights
+    let typeSize: DynamicTypeSize
+
+    private func columns(_ width: CGFloat) -> (count: Int, width: CGFloat) {
+        let count = max(1, Int(((width + spacing) / (minimum + spacing)).rounded(.down)))
+        return (count, max(0, (width - CGFloat(count - 1) * spacing) / CGFloat(count)))
+    }
+
+    struct Rows {
+        var tops: [CGFloat] = []
+        var count = 1
+        var column: CGFloat = 0
+    }
+
+    /// Measures the built cards, then works out each row's top from every card's height.
+    private func rows(_ subviews: LayoutSubviews, width: CGFloat) -> Rows {
+        let (count, column) = columns(width)
+        let proposal = ProposedViewSize(width: column, height: nil)
+        let built = subviews.map { (index: $0[LibraryGridSlot.self], height: $0.sizeThatFits(proposal).height) }
+        let items = heights.heights(ids: ids, kinds: kinds, context: [column, CGFloat(DynamicTypeSize.allCases.firstIndex(of: typeSize) ?? 0)],
+                                    built: built)
+        var tops: [CGFloat] = [0]
+        tops.reserveCapacity(items.count / count + 2)
+        var y: CGFloat = 0
+        for start in stride(from: 0, to: items.count, by: count) {
+            var tallest: CGFloat = 0
+            for index in start..<min(start + count, items.count) { tallest = max(tallest, items[index]) }
+            y += tallest + spacing
+            tops.append(y)
+        }
+        return Rows(tops: tops, count: count, column: column)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? minimum
+        let tops = rows(subviews, width: width).tops
+        return CGSize(width: width, height: max(0, (tops.last ?? 0) - (tops.count > 1 ? spacing : 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) {
+        let rows = rows(subviews, width: bounds.width)
+        heights.remember(tops: rows.tops, columns: rows.count)
+        let proposed = ProposedViewSize(width: rows.column, height: nil)
+        for subview in subviews {
+            let index = subview[LibraryGridSlot.self]
+            guard index >= 0, index / rows.count < rows.tops.count else { continue }
+            // Top of the row, centred in its column, as `LibraryGrid` places an item.
+            let x = bounds.minX + CGFloat(index % rows.count) * (rows.column + spacing) + rows.column / 2
+            subview.place(at: CGPoint(x: x, y: bounds.minY + rows.tops[index / rows.count]), anchor: .top, proposal: proposed)
+        }
+    }
+
+    // The cards' own alignment guides don't matter to the page, and working them out placed every card again.
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGFloat? { nil }
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGFloat? { nil }
+}
+
+#if !os(tvOS)
+/// A subscription card's switch. The page builds every card again whenever the store changes, and a switch built
+/// there came with a new binding each time, so SwiftUI updated the system switch of every card on the page at once: with
+/// hundreds of subscriptions the page stalled and a tap on a switch took seconds to answer (#7701, #7633). As its own
+/// view it is updated only when its subscription or the import state changes.
+private struct SubscriptionSwitch: View, Equatable {
+    let entry: SubscriptionEntry
+    let disabled: Bool
+    @Environment(Store.self) private var store
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.entry == b.entry && a.disabled == b.disabled }
+
+    var body: some View {
+        Toggle(entry.title, isOn: Binding(get: { entry.enabled }, set: { on in Task { await store.setSubscription(entry, enabled: on) } }))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(.green)
+            .disabled(disabled)
+            .accessibilityIdentifier("sources.subscription.switch." + entry.title)
+    }
+}
+#endif
+
+#if os(iOS)
+/// The card's swipe to turn it on or off, updated only when its subscription changes, as `SubscriptionSwitch`.
+private struct SubscriptionSwipe: View, Equatable {
+    let entry: SubscriptionEntry
+    @Environment(Store.self) private var store
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.entry == b.entry }
+
+    var body: some View { SwipeToToggle { Task { await store.setSubscription(entry, enabled: !entry.enabled) } } }
+}
+#endif
+
+/// A menu's items, made when the menu is about to show rather than each time the view that has the menu is drawn.
+struct DeferredMenuItems<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
 }
 
 // MARK: Hero
@@ -1471,7 +1746,7 @@ private struct LibraryHero: View {
     /// that count, and read by the page it rebuilt the whole Sources page each time, which jumped where it was scrolled
     /// to while Check Sources ran (#4481, #4507, #4435). Now only the banner redraws.
     let sites: [Site]
-    private var unavailable: Int { sites.filter { store.health(of: $0) == .failing }.count }
+    private var unavailable: Int { sites.filter(store.isFailing).count }
     let importing: Bool
     let browse: () -> Void
     let add: () -> Void
@@ -1921,6 +2196,20 @@ private struct SubscriptionCard: View {
     /// Room at the card's end for the switch laid over it (#5483), in the chevron's place.
     var reservesSwitch = false
     var body: some View {
+        // The counts and the time beside each other where both fit whole; on a narrow card (a phone held upright, the
+        // switch at its end) the time goes under the counts instead, where the two were cut to "…" side by side (#7655).
+        ViewThatFits(in: .horizontal) {
+            row(statusBeside: true)
+            row(statusBeside: false)
+        }
+        .padding(.horizontal, LibraryMetrics.padding).padding(.vertical, LibraryMetrics.padding * 0.85)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { LibrarySurface(tint: .clear, focused: focused) }
+        .opacity(entry.enabled ? 1 : 0.7)
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func row(statusBeside: Bool) -> some View {
         let ink = FocusInk(focused: focused)
         let copy = store.documents[entry.address]
         let live = copy.map { $0.sites.isEmpty && !$0.lives.isEmpty } == true
@@ -1937,6 +2226,8 @@ private struct SubscriptionCard: View {
                     Text(detail(live: live, loaded: copy != nil)).font(LibraryFont.caption).foregroundStyle(ink.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
+                // The name and file are cut to fit, so they don't decide which of the two rows fits.
+                .frame(minWidth: 0, idealWidth: 0, alignment: .leading)
                 if let copy, !copy.sites.isEmpty || !copy.lives.isEmpty {
                     HStack(spacing: 12) {
                         if !copy.sites.isEmpty { count(L10n.text("%lld sources", copy.sites.count), symbol: "l-grid", ink: ink) }
@@ -1944,6 +2235,10 @@ private struct SubscriptionCard: View {
                     }
                     .font(LibraryFont.caption)
                     .lineLimit(1)
+                    .fixedSize()
+                }
+                if !statusBeside {
+                    status(copy: copy, ink: ink, alignment: .leading).font(LibraryFont.caption).fixedSize()
                 }
             }
             // The same priority as the status: the two share a narrow card (a phone with large text), so neither the name
@@ -1952,9 +2247,12 @@ private struct SubscriptionCard: View {
             Spacer(minLength: 8)
             // At the end of the card, before its chevron: what's wrong first, then when the list was last fetched, so a
             // problem never hides the time. It shares the row with the name (both priority 1) rather than taking it all.
-            status(copy: copy, ink: ink)
-                .font(LibraryFont.caption)
-                .layoutPriority(1)
+            if statusBeside {
+                status(copy: copy, ink: ink)
+                    .font(LibraryFont.caption)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
             #if !os(tvOS)
             if reservesSwitch {
                 // The switch's own size, so the one laid over the card lines up with this room exactly.
@@ -1964,11 +2262,6 @@ private struct SubscriptionCard: View {
             }
             #endif
         }
-        .padding(.horizontal, LibraryMetrics.padding).padding(.vertical, LibraryMetrics.padding * 0.85)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { LibrarySurface(tint: .clear, focused: focused) }
-        .opacity(entry.enabled ? 1 : 0.7)
-        .accessibilityElement(children: .combine)
     }
 
     #if os(tvOS)
@@ -2009,8 +2302,8 @@ private struct SubscriptionCard: View {
     /// A coloured dot and a few words: what's wrong, if anything, then when the list was last fetched. The time is the
     /// copy in use, from its last successful refresh: a failed one keeps the old copy, and a later success replaces it
     /// and clears the error. Refresh All skips switched-off subscriptions, so theirs stays when they were last updated.
-    @ViewBuilder private func status(copy: Subscription?, ink: FocusInk) -> some View {
-        let failing = sites.filter { store.health(of: $0) == .failing }.count
+    @ViewBuilder private func status(copy: Subscription?, ink: FocusInk, alignment: HorizontalAlignment = .trailing) -> some View {
+        let failing = sites.filter(store.isFailing).count
         let date = copy?.importedAt
         let issue: (Color, String)? = if store.subscriptionErrors[entry.address] != nil {
             (Brand.amber, L10n.text("Couldn't refresh"))
@@ -2024,7 +2317,7 @@ private struct SubscriptionCard: View {
         let (color, text): (Color, String) = if let issue { issue }
             else if let date { (.green, L10n.text("Updated %@", relative(date))) }
             else { (.gray, L10n.text("Not loaded yet")) }
-        VStack(alignment: .trailing, spacing: 3) {
+        VStack(alignment: alignment, spacing: 3) {
             HStack(spacing: 5) {
                 Circle().fill(color).frame(width: 6, height: 6)
                 Text(text).foregroundStyle(ink.secondary)
@@ -2035,7 +2328,7 @@ private struct SubscriptionCard: View {
             }
         }
         .lineLimit(1)
-        .multilineTextAlignment(.trailing)
+        .multilineTextAlignment(alignment == .leading ? .leading : .trailing)
     }
 
     /// "8 sec. ago": the short form, so the end of the card stays narrow.

@@ -492,10 +492,10 @@ struct MusicTurntableNowPlaying<Menu: View>: View {
     private func macPanel(_ music: MusicPlaybackSession) -> some View {
         HStack(spacing: 22) {
             VStack(alignment: .leading, spacing: 3) {
-                MusicNowPlayingLink(.album, track: music.track) {
+                MusicTrackLink(.album, track: music.track) {
                     Text(music.track?.title ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 }
-                MusicNowPlayingLink(.artist, track: music.track) { Text(MusicSkinParts.byline(music.track)).lineLimit(1) }
+                MusicBylineLinks(track: music.track)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(width: 190, alignment: .leading)
@@ -541,10 +541,10 @@ struct MusicTurntableNowPlaying<Menu: View>: View {
     private func phoneBar(_ music: MusicPlaybackSession) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                MusicNowPlayingLink(.album, track: music.track) {
+                MusicTrackLink(.album, track: music.track) {
                     Text(music.track?.title ?? "").font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 }
-                MusicNowPlayingLink(.artist, track: music.track) { Text(MusicSkinParts.byline(music.track)).lineLimit(1) }
+                MusicBylineLinks(track: music.track)
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(width: 150, alignment: .leading)
@@ -587,10 +587,10 @@ struct MusicTurntableNowPlaying<Menu: View>: View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
-                    MusicNowPlayingLink(.album, track: music.track) {
+                    MusicTrackLink(.album, track: music.track) {
                         Text(music.track?.title ?? "").font(.system(size: 21, weight: .bold)).lineLimit(1)
                     }
-                    MusicNowPlayingLink(.artist, track: music.track) { Text(MusicSkinParts.byline(music.track)).lineLimit(1) }
+                    MusicBylineLinks(track: music.track)
                         .font(.system(size: 15)).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -733,13 +733,15 @@ private struct TurntableDots: View {
     let playing: Bool
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The timeline stops while the app is off screen (`ScenePhase.hidesApp`), as the other skins' do.
+    @Environment(\.scenePhase) private var scenePhase
     @State private var clock = Date()
 
     var body: some View {
         GeometryReader { proxy in
             let grid = HeroDotGrid(box: proxy.size, pitch: 16, noiseScale: 220)
             if DotShaders.supported {
-                TimelineView(.animation(minimumInterval: 1 / 20, paused: !playing || reduceMotion)) { context in
+                TimelineView(.animation(minimumInterval: 1 / 20, paused: !playing || reduceMotion || scenePhase.hidesApp)) { context in
                     // Half the heroes' breathing pace: a backdrop, not a show.
                     let time = reduceMotion ? 0 : Float(context.date.timeIntervalSince(clock) * HeroCoverLook.breathing * 0.5)
                     Rectangle().fill(tint).brightness(0.3)

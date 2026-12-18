@@ -113,9 +113,19 @@ struct DanmakuOverlay: View {
     var opacity = 0.9
     var revision = ""
     var live: LiveDanmakuFeed?
+    /// The mpv/AetherEngine playback, while it plays the file instead of AVPlayer (#7156): the player's item is
+    /// nil then (Apple TV's stand-in aside), so the comments follow the engine's clock, not the player's.
+    var engine: MPVPlayback? = nil
     @State private var jumps = 0
     /// The clock runs: paused or waiting for the download, the comments stand still and nothing needs drawing again.
     @State private var running = true
+    @State private var engineClock = DanmakuEngineClock()
+
+    /// Whether the clock the comments follow is moving: the engine's while it plays, else AVPlayer's.
+    private var clockRunning: Bool {
+        if let engine { return engine.started && !engine.paused && !engine.buffering }
+        return running
+    }
 
     var body: some View {
         drawing
@@ -124,16 +134,26 @@ struct DanmakuOverlay: View {
                 jumps += 1
             }
             .onReceive(player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main)) { status in
-                guard live == nil else { return }
+                guard live == nil, engine == nil else { return }
                 let next = status == .playing
                 if next != running { running = next }
             }
     }
 
     @ViewBuilder private var drawing: some View {
-        #if os(tvOS) || os(iOS)
+        #if os(tvOS)
+        // The stand-in item keeps the layers' stage on the engine's time, so Apple TV draws as it always has.
         if live == nil && !Self.drawsCanvas {
-            DanmakuLayers(player: player, comments: comments, opacity: opacity, revision: revision, jumps: jumps, running: running)
+            DanmakuLayers(player: player, comments: comments, opacity: opacity, revision: revision, jumps: jumps, running: clockRunning)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        } else {
+            canvas
+        }
+        #elseif os(iOS)
+        // The layers' stage keeps the player item's time, and there is no item while an engine plays: the canvas
+        // follows the engine's clock instead (#7156).
+        if live == nil && engine == nil && !Self.drawsCanvas {
+            DanmakuLayers(player: player, comments: comments, opacity: opacity, revision: revision, jumps: jumps, running: clockRunning)
                 .allowsHitTesting(false).accessibilityHidden(true)
         } else {
             canvas
@@ -143,12 +163,20 @@ struct DanmakuOverlay: View {
         #endif
     }
 
-    private var canvas: some View {
-        DanmakuCanvas(comments: live?.comments ?? comments, revision: live?.id.uuidString ?? revision,
-                      opacity: opacity, jumps: jumps, running: live?.running ?? running, liveUpdate: live?.revision,
-                      clockAt: live == nil ? { [player] host in Self.time(of: player, at: host) } : nil,
-                      rate: { [player] in live == nil ? Double(player.rate) : 1 }) {
-            live?.time ?? player.currentTime().seconds
+    @ViewBuilder private var canvas: some View {
+        if let engine, live == nil {
+            DanmakuCanvas(comments: comments, revision: revision, opacity: opacity, jumps: jumps, running: clockRunning,
+                          clockAt: { [engineClock] host in engineClock.time(of: engine, at: host) },
+                          rate: { engine.paused || engine.buffering ? 0 : Double(engine.speed) }) {
+                engineClock.time(of: engine, at: CACurrentMediaTime())
+            }
+        } else {
+            DanmakuCanvas(comments: live?.comments ?? comments, revision: live?.id.uuidString ?? revision,
+                          opacity: opacity, jumps: jumps, running: live?.running ?? running, liveUpdate: live?.revision,
+                          clockAt: live == nil ? { [player] host in Self.time(of: player, at: host) } : nil,
+                          rate: { [player] in live == nil ? Double(player.rate) : 1 }) {
+                live?.time ?? player.currentTime().seconds
+            }
         }
     }
 
@@ -166,6 +194,34 @@ struct DanmakuOverlay: View {
         guard let timebase = player.currentItem?.timebase else { return player.currentTime().seconds }
         let time = CMSyncConvertTime(CMTime(seconds: host, preferredTimescale: 1_000_000_000), from: CMClockGetHostTimeClock(), to: timebase)
         return time.isNumeric ? time.seconds : player.currentTime().seconds
+    }
+}
+
+/// The engine's clock for the comments (#7156): `MPVPlayback.position` is sampled four times a second, so between
+/// samples the time is carried forward at the engine's speed from the last sample that agreed with it. A seek (or
+/// drift past a third of a second) re-anchors on the sample; a speed change re-anchors where the comments are.
+@MainActor final class DanmakuEngineClock {
+    private var sample = -1.0
+    private var anchor = 0.0
+    private var anchorHost: CFTimeInterval = 0
+    private var anchorSpeed: Float = 1
+
+    func time(of engine: MPVPlayback, at host: CFTimeInterval) -> Double {
+        let position = engine.position
+        if engine.paused || engine.buffering || !engine.started {
+            sample = position; anchor = position; anchorHost = host; anchorSpeed = engine.speed
+            return position
+        }
+        let carried = anchor + (host - anchorHost) * Double(anchorSpeed)
+        if engine.speed != anchorSpeed {
+            anchor = max(carried, position); anchorHost = host; anchorSpeed = engine.speed; sample = position
+        } else if position != sample {
+            sample = position
+            if sample < 0 || abs(carried - position) > 0.35 {
+                anchor = position; anchorHost = host
+            }
+        }
+        return anchor + (host - anchorHost) * Double(anchorSpeed)
     }
 }
 

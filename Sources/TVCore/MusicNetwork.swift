@@ -41,7 +41,7 @@ public struct URLSessionMusicTransport: MusicTransport {
 
     func send(_ request: URLRequest, limit: Int,
               prefixCheck: (count: Int, canStop: @Sendable (MusicHTTPResponse) -> Bool)?) async throws -> MusicHTTPResponse {
-        let (bytes, response) = try await session.bytes(for: request)
+        let (bytes, response) = try await session.httpBytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw MusicProviderError.invalidResponse("not HTTP") }
         defer { bytes.task.cancel() }
         var headers: [String: String] = [:]

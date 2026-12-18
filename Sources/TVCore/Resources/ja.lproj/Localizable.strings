@@ -4692,3 +4692,13 @@
 "Poster Preview" = "ポスタープレビュー";
 "Preview Delay" = "プレビュー待ち時間";
 "Return to List After Playback" = "再生終了時にリストに戻る";
+
+/* Player: a picked engine can't take the playing video (#7689). */
+"This video stays with its current player engine. The choice applies to the next video it can play." = "この動画は現在の再生エンジンのまま再生します。選んだエンジンは、そのエンジンで再生できる次の動画から使われます。";
+
+/* Cloud Files: a saved file its folder no longer holds (#7767). */
+"%@ is no longer in its folder on the drive. It may have been moved, renamed or deleted." = "「%@」はドライブの元のフォルダにありません。移動、名前の変更、または削除された可能性があります。";
+"%@ is no longer in its folder on the drive. It may have been moved, renamed or deleted. You stopped at %@." = "「%@」はドライブの元のフォルダにありません。移動、名前の変更、または削除された可能性があります。前回は %@ まで見ていました。";
+
+/* Recommend: the heading over the picture a recommendation shares. */
+"Card Preview" = "画像のプレビュー";

@@ -90,7 +90,11 @@ struct MusicView: View {
         let search = store.musicSearch
         ScrollViewReader { proxy in
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+            // A plain VStack: the rows below are the lazy part. A LazyVStack around them only guessed the
+            // height of the blocks it had not drawn yet, and the guess changed under the scrolled offset as
+            // they came into view, so scrolling back up lost the place and the page jumped (#7483). The
+            // Sources page's stack is plain for the same reason (#3747).
+            VStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
                 Color.clear.frame(height: 0).id(Self.pageTop)
                 #if os(tvOS)
                 let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -447,11 +451,17 @@ struct MusicView: View {
                     }
                 }
                 #endif
-                ForEach(search.results) { track in
-                    MusicTrackRow(track: track, picker: picker, pickable: search.results) { playResults(from: track) }
+                // The results keep a lazy stack of their own: there can be five hundred of them
+                // (MusicCollections.trackLimit), and the page's own stack is plain now.
+                LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                    ForEach(search.results) { track in
+                        MusicTrackRow(track: track, picker: picker, pickable: search.results) { playResults(from: track) }
+                    }
                 }
             } else {
-                ForEach(search.collections) { collection in MusicCollectionRow(collection: collection) }
+                LazyVStack(alignment: .leading, spacing: MusicLayout.rowSpacing) {
+                    ForEach(search.collections) { collection in MusicCollectionRow(collection: collection) }
+                }
             }
         }
     }
@@ -794,8 +804,14 @@ struct MusicTrackRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.headline).lineLimit(1)
                     .foregroundStyle(current ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.primary))
+                #if os(tvOS)
                 Text([soloOnPage ? nil : track.displayArtistLine, number == nil && !artistOnly ? track.displayAlbum : nil].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                #else
+                // The artist and the album open their pages; the rest of the row plays the song. Plain text while picking.
+                MusicBylineLinks(track: track, inList: true, separator: " · ", showsArtist: !soloOnPage, showsAlbum: number == nil && !artistOnly, linked: !picking)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                #endif
                 if !cachedDetails.isEmpty {
                     Text(cachedDetails).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -968,45 +984,53 @@ extension View {
 #endif
 
 #if !os(tvOS)
-/// Now Playing's title and artist as ways to the song's album and artist (#7269), which were only in the song's menu:
-/// the title opens the album, the artist their page (a menu of each singer when several sing it, however the catalog
-/// joined their names). No chevron or underline, as in Music's own Now Playing: a press dims either, the pointer lifts
-/// it on iPad and turns to a hand on the Mac. Plain text where there is nowhere to go: a chapter of a source, a song
-/// naming no album. Callers style it from outside.
-struct MusicNowPlayingLink<Face: View>: View {
+/// A song's album and artist as ways to their pages (#7269). In Now Playing the title opens the album and the artist
+/// their page; in a song list (`inList`) the artist and album the row names do, as Music's own tables do on the Mac.
+/// Several singers, however the catalog joined their names, make a menu of each. No chevron or underline in Now
+/// Playing, as in Music's: a press dims either (#7559), the pointer lifts it on iPad and turns to a hand on the Mac, where a
+/// list's also underlines it. Plain text where there is nowhere to go: a chapter of a source, a song naming no album,
+/// the album whose page this is, a list with no stack to push onto. Callers style it from outside.
+struct MusicTrackLink<Face: View>: View {
     enum Target { case album, artist }
     @Environment(Store.self) private var store
+    @Environment(\.openRoute) private var openRoute
+    @Environment(\.musicAlbumOnScreen) private var albumOnScreen
     let target: Target
     let track: MusicTrack?
+    /// In a song list: the page goes onto the list's own stack; else Now Playing closes over the section's.
+    let inList: Bool
     @ViewBuilder let face: () -> Face
+    @State private var hovering = false
 
-    init(_ target: Target, track: MusicTrack?, @ViewBuilder face: @escaping () -> Face) {
-        self.target = target; self.track = track; self.face = face
+    init(_ target: Target, track: MusicTrack?, inList: Bool = false, @ViewBuilder face: @escaping () -> Face) {
+        self.target = target; self.track = track; self.inList = inList; self.face = face
     }
 
     var body: some View {
         let artists = track?.source == nil ? track?.separateArtists ?? [] : []
-        if let track, target == .album, MusicAlbumLookup.canLook(track) {
-            Button { open { AnyView(MusicTrackAlbumView(track: track)) } } label: { face() }
-                .buttonStyle(.plain)
+        let opener = inList ? openRoute : .underNowPlaying(store)
+        if let track, let opener, target == .album, MusicAlbumLookup.canLook(track),
+           !inList || albumOnScreen.map(MusicMatching.normalize) != track.album.map(MusicMatching.normalize) {
+            Button { opener(Route { AnyView(MusicTrackAlbumView(track: track)) }) } label: { label }
+                .buttonStyle(PressFade())
                 .linkLift()
                 .accessibilityHint(L10n.text("Go to Album"))
-        } else if let track, target == .artist, let first = artists.first {
+        } else if let track, let opener, target == .artist, let first = artists.first {
             if artists.count == 1 {
-                Button { open { MusicArtistMenu.page(track, first) } } label: { face() }
-                    .buttonStyle(.plain)
+                Button { opener(Route { MusicArtistMenu.page(track, first) }) } label: { label }
+                    .buttonStyle(PressFade())
                     .linkLift()
                     .accessibilityHint(L10n.text("Go to Artist"))
             } else {
                 Menu {
                     ForEach(artists, id: \.self) { artist in
-                        Button { open { MusicArtistMenu.page(track, artist) } } label: { Label(artist, menuIcon: "music.mic") }
+                        Button { opener(Route { MusicArtistMenu.page(track, artist) }) } label: { Label(artist, menuIcon: "music.mic") }
                     }
-                } label: { face() }
+                } label: { label }
                     // In the order the song credits them, also when the menu opens above the line.
                     .menuOrder(.fixed)
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressFade())
                     .menuIndicator(.hidden)
                     .fixedSize(horizontal: false, vertical: true)
                     .linkLift()
@@ -1017,8 +1041,39 @@ struct MusicNowPlayingLink<Face: View>: View {
         }
     }
 
-    private func open(_ page: @escaping @MainActor () -> AnyView) {
-        RouteOpener.underNowPlaying(store)(Route(build: page))
+    /// A list's link underlined under the Mac's pointer, as Music's tables underline theirs.
+    private var label: some View {
+        #if os(macOS)
+        face().underline(inList && hovering).onHover { hovering = $0 }
+        #else
+        face()
+        #endif
+    }
+}
+
+/// "Artist — Album" as two links: the artist opens their page and the album its own, as the two halves of the line
+/// under the title do in Music. Either is left out when empty or not asked for.
+struct MusicBylineLinks: View {
+    let track: MusicTrack?
+    var inList = false
+    var separator = " — "
+    var showsArtist = true
+    var showsAlbum = true
+    /// Off: the same line as plain text, as while songs are being picked.
+    var linked = true
+
+    var body: some View {
+        let artist = showsArtist ? track?.displayArtistLine ?? "" : ""
+        let album = showsAlbum ? track?.displayAlbum ?? "" : ""
+        HStack(spacing: 0) {
+            if !artist.isEmpty {
+                MusicTrackLink(.artist, track: linked ? track : nil, inList: inList) { Text(artist).lineLimit(1) }.layoutPriority(1)
+            }
+            if !artist.isEmpty, !album.isEmpty { Text(separator).lineLimit(1).fixedSize() }
+            if !album.isEmpty {
+                MusicTrackLink(.album, track: linked ? track : nil, inList: inList) { Text(album).lineLimit(1) }
+            }
+        }
     }
 }
 

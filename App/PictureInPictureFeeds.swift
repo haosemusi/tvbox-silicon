@@ -515,12 +515,18 @@ private final class OverlayPainter: @unchecked Sendable {
     var drewFrame: Bool { lock.withLock { drew } }
     func takeNewFrame() -> Bool { lock.withLock { defer { newFrame = false }; return newFrame } }
 
+    /// The layer sits over the player's own picture. A tick already drawing when the window closed enqueued its frame
+    /// after the main thread's `flushAndRemoveImage`, and that frame stayed on top for good: back from the window, the
+    /// picture stood still under moving comments while the sound played on (#7377). The layer is cleared again here,
+    /// on the painter's queue, once the last tick is done.
     func stop() {
         lock.withLock { drew = false }
         queue.async { [self] in
             timer?.cancel(); timer = nil
             transfer = nil
             last = nil; pool = nil; poolSize = .zero; format = nil; text = nil
+            renderer.flush(removingDisplayedImage: true, completionHandler: nil)
+            lock.withLock { drew = false }
         }
     }
 

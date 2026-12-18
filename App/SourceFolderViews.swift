@@ -30,6 +30,13 @@ extension Store {
         return SubscriptionFiling.away(entry: entry, groups: groups, document: documents[entry.address],
                                        folders: sourceFolders.folders, folderKey: { SourceFolders.key($0, origin: config.origin) })
     }
+
+    /// The addresses of those of `entries` that `isFiledAway`, worked out together.
+    func filedAway(_ entries: [SubscriptionEntry], groups: [SourceGroup]) -> Set<String> {
+        guard let config = subscription else { return [] }
+        return SubscriptionFiling.awayAddresses(entries: entries, groups: groups, documents: documents, folders: sourceFolders.folders,
+                                                folderKey: { SourceFolders.key($0, origin: config.origin) })
+    }
 }
 
 /// Naming a group: a new one (with the source it was made for) or one being renamed.
@@ -164,7 +171,11 @@ struct SourceFolderPicker: View {
                     Text(L10n.text("No sources available")).foregroundStyle(.secondary)
                 }
                 ForEach(shown) { group in
-                    Section(L10n.text(group.title)) {
+                    // One subscription can hold dozens of sources: its header ticks or unticks them all (#7625),
+                    // as a group's header does in Sources to Search. A search narrows it to the sources shown.
+                    let groupKeys = group.sites.map(key)
+                    let groupAll = groupKeys.allSatisfy { selected.contains($0) }
+                    Section {
                         ForEach(group.sites, id: \.id) { site in
                             let id = key(site)
                             let checked = selected.contains(id)
@@ -182,6 +193,16 @@ struct SourceFolderPicker: View {
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(checked ? [.isSelected] : [])
                             .accessibilityIdentifier("sources.group.picker." + site.key)
+                        }
+                    } header: {
+                        HStack {
+                            Text(L10n.text(group.title))
+                            Spacer()
+                            Button(L10n.text(groupAll ? "Deselect All" : "Select All")) {
+                                if groupAll { selected.subtract(groupKeys) } else { selected.formUnion(groupKeys) }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("sources.group.picker.selectAll." + group.id)
                         }
                     }
                 }

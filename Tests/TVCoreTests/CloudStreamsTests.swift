@@ -12,6 +12,13 @@ struct CloudStreamsTests {
         return (RangeServer.add(name, bytes), bytes)
     }
 
+    /// A zero-byte drive file (an interrupted upload, a save that left a shell) is reported empty,
+    /// not crashed on: reading its first chunk built the range 0...-1.
+    @Test func aZeroByteFileIsReportedEmptyNotCrashedOn() async {
+        let stream = CloudByteStream(source: .init(url: URL(string: "https://example.com/empty.mkv")!, headers: [:], length: 0, name: "empty.mkv")) { nil }
+        await #expect(throws: TVError.self) { try await stream.contentType() }
+    }
+
     @Test func hevcThatPlaysOnlyItsSoundIsRetagged() {
         func entry(_ tag: String, size: UInt32 = 120, reference: UInt8 = 1) -> Data {
             Data([UInt8(size >> 24), UInt8(size >> 16 & 0xff), UInt8(size >> 8 & 0xff), UInt8(size & 0xff)])
@@ -332,6 +339,22 @@ struct CloudStreamsTests {
         #expect(try await video == bytes[0..<chunk * 16])
         #expect(try await index == bytes[chunk * 20..<size])
         #expect(RangeServer.refusals("capped.mkv") > 0)
+        await stream.clear()
+    }
+
+    /// Issue #7306: a burst of reads refused together (115 behind an Emby server answers "115 pmt 4-2" past two) left
+    /// the stream on one connection, each refusal one fewer, though the drive serves two. It reads on what the drive took.
+    @Test func refusalsTogetherLeaveTheConnectionsTheDriveServes() async throws {
+        let chunk = CloudByteStream.chunkSize
+        let size = chunk * 24
+        let bytes = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 13 &+ $0 >> 9) })
+        let url = RangeServer.add("two-at-once.mkv", bytes, connections: 2)
+        let stream = CloudByteStream(source: .init(url: url, headers: [:], length: size, name: "two-at-once.mkv"), session: RangeServer.session) { nil }
+        var at = 0, copy = Data()
+        while at < chunk * 16 { let part = try await stream.read(at: at, count: chunk * 16 - at); copy.append(part); at += part.count }
+        #expect(copy == bytes[0..<chunk * 16])
+        #expect(RangeServer.refusals("two-at-once.mkv") > 0)
+        #expect(await stream.readingConnections == 2)
         await stream.clear()
     }
 

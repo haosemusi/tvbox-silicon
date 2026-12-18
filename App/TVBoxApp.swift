@@ -31,6 +31,8 @@ import TVCore
         // AppKit otherwise draws wide legacy scrollers that crowd poster grids and the episode rail.
         // The app's own defaults domain takes precedence over the global setting.
         UserDefaults.standard.set("WhenScrolling", forKey: "AppleShowScrollBars")
+        // Frames an earlier build saved under a name that changed at every launch: ~6 KB a launch, never read again.
+        StaleWindowFrames.remove()
         #endif
         #if os(iOS)
         _ = MusicRemoteControl.shared
@@ -47,8 +49,10 @@ import TVCore
         BadgePacks.refreshAtLaunch()
     }
     var body: some Scene {
-        WindowGroup {
-            // Store and Updates go in last, below: sheets attached here show outside RootView.
+        // An id, so the Mac saves the window's frame under a name that stays the same from one launch to the next
+        // ("main"): without one, the name held addresses that change at every launch (StaleWindowFrames).
+        WindowGroup(id: "main") {
+            // Store, and Updates go in last, below: sheets attached here show outside RootView.
             RootView()
                 // Opening another profile starts every page again, so none of the last profile's stays on screen (#1456).
                 .id(store.profile.id)
@@ -236,6 +240,8 @@ import TVCore
                     #if !os(macOS)
                     if phase == .background { DownloadsLifecycle.enteredBackground() }
                     if phase == .active { DownloadsLifecycle.becameActive() }
+                    if phase == .background { BackgroundMemory.enteredBackground(playing: store.playing != nil || store.music.isPlaying) }
+                    if phase == .active { BackgroundMemory.becameActive() }
                     #endif
                     #if os(iOS)
                     // Ask for the follow-update check's next background look as the app leaves.
@@ -723,6 +729,43 @@ struct MacPlaybackMenu: View {
         backing.addSubview(label)
         panel.contentView = backing
         return panel
+    }
+}
+#endif
+
+#if !os(macOS)
+/// Gives back the memory idle plugin runtimes hold once the app has stayed in the background a while. iOS ends
+/// suspended apps when it needs memory, the largest first, and a suspended app hears no memory warning to free
+/// anything: 680 such exits on 249 installs of build 93 in three days (MetricKit, d86271715134), with a few hundred MB
+/// of idle Java heap after a Global Search over plugin sources. Not while something plays: a listening source's next
+/// episode, or a video's, still needs its plugin. A quick switch to another app and back keeps them open.
+@MainActor enum BackgroundMemory {
+    static let delay: Duration = .seconds(10)
+    private static var task: UIBackgroundTaskIdentifier = .invalid
+    private static var pending: Task<Void, Never>?
+
+    static func enteredBackground(playing: Bool) {
+        guard !playing, task == .invalid, EmbeddedJarHost.available else { return }
+        let id = UIApplication.shared.beginBackgroundTask(withName: "Release plugin memory") { end(nil) }
+        guard id != .invalid else { return }
+        task = id
+        pending = Task {
+            try? await Task.sleep(for: delay)
+            if !Task.isCancelled { await Task.detached(priority: .utility) { EmbeddedJarHost.releaseIdle() }.value }
+            end(id)
+        }
+    }
+
+    static func becameActive() {
+        pending?.cancel(); pending = nil
+        end(nil)
+    }
+
+    /// Ends the background task: `id`'s only, or whichever is open.
+    private static func end(_ id: UIBackgroundTaskIdentifier?) {
+        guard task != .invalid, id == nil || id == task else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
 #endif

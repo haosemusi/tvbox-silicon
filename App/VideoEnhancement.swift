@@ -674,6 +674,8 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
     private var previous: Frame?
     /// Seconds between source frames.
     private var interval: Double?
+    /// Whether the frames come too fast on screen to smooth, decided with hysteresis (#7224).
+    private var rateGate = SmoothMotionGate()
     private var hdr = false
     private var scaler: Stage?
     private var interpolator: Stage?
@@ -803,6 +805,7 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
             self.output = output
             timebaseReady = false
             previous = nil; interval = nil; lastFormat = nil; hdr = false; slow = 0; workBudget = 1280 * 720
+            rateGate = SmoothMotionGate()
             limitedFor = 0; smoothingRuledOut = false
             scaler = nil; interpolator = nil; aiScaler = nil; wantedAI = nil; refused = []
             convertFailures = 0; convertRuledOut = false
@@ -910,6 +913,7 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
             if let known { workBudget = min(workBudget, known) }
             else if options.smooth { note("smooth \(width)x\(height) skipped: too slow on this device earlier") }
         }
+        rateGate.update(shownInterval: shownInterval, now: CACurrentMediaTime())
         let work = workSize(width: width, height: height)
         prepare(width: width, height: height, work: work, format: CVPixelBufferGetPixelFormatType(frame.buffer))
         if previous == nil { gridOrigin = frame.time.seconds }
@@ -993,8 +997,8 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
 
     /// Whether the source is slow enough to gain from in-between frames (24–30 fps, up to 47).
     private var smoothable: Bool {
-        guard let interval, let shown = shownInterval else { return false }
-        return shown > 1 / 47.0 && interval < 1 / 18.0
+        guard let interval, rateGate.tooFast == false else { return false }
+        return interval < 1 / 18.0
     }
 
     /// Seconds between source frames on screen: played faster, they come closer together, and 30 fps at 2x already
@@ -1239,7 +1243,8 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
         if aiScaler?.key != ai?.key { aiScaler = nil }
         if let ai, aiScaler == nil { startAI(ai.key, models: ai.models, width: width, height: height) }
         let scaleKey = factor.map { "scale \(width)x\(height) x\($0)" }
-        let tooFast = shownInterval.map { $0 <= 1 / 47.0 } ?? false
+        // Not one frame gap but the gate decides, or one late frame at 2x rebuilt the interpolator (#7224); none until it has.
+        let tooFast = rateGate.tooFast ?? true
         let smoothKey = options.smooth && !tooFast && !smoothingRuledOut && Self.interpolationFits(width: work.width, height: work.height)
             ? "smooth \(work.width)x\(work.height)\(work != (width, height) ? " from \(width)x\(height)" : "")" : nil
         wanted = (scaleKey, smoothKey)
@@ -1475,7 +1480,7 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
         let average = counts.frames > 0 ? counts.busy / Double(counts.frames) * 1000 : 0
         let parts = [scaler?.key, aiScaler?.key, interpolator?.key, status.converting ? "sdr to hdr" : nil, hdr ? "hdr" : nil].compactMap { $0 }
         return (parts.isEmpty ? "idle" : parts.joined(separator: ", "))
-            + String(format: " · %.1f → %.1f fps", interval.map { 1 / $0 } ?? 0, drawnRate)
+            + String(format: " · %.1f → %.1f fps", interval.map { 1 / $0 } ?? 0.0, drawnRate)
             + rendererState
             + (options.mark ? String(format: " · displayed %.1f fps · mid-prev %.1f mid-next %.1f prev-next %.1f", probe.rate,
                                      distance.previous / Double(max(1, distance.count)), distance.current / Double(max(1, distance.count)),
@@ -1485,7 +1490,7 @@ private final class EnhancementPipeline: EnhancementEngine, @unchecked Sendable 
                             timing.interpolate / Double(max(1, counts.frames)) * 1000, timing.compose / Double(max(1, counts.frames)) * 1000,
                             timing.scale / Double(max(1, counts.frames)) * 1000, timing.convert / Double(max(1, counts.frames)) * 1000)
             + String(format: " · in %d shown %d late %d failed %d cuts %d (max %.2f/%.0f) · %.1f ms, lead %.0f ms", counts.frames, counts.shown, counts.late,
-                            counts.failed, counts.cuts, changeMax.histogram, changeMax.difference, average, counts.shown > 0 ? counts.lead / Double(counts.shown) * 1000 : 0)
+                            counts.failed, counts.cuts, changeMax.histogram, changeMax.difference, average, counts.shown > 0 ? counts.lead / Double(counts.shown) * 1000 : 0.0)
     }
 }
 
