@@ -1953,6 +1953,9 @@ import CoreAudio
     }
     private func applyBoost() {
         boost = throttle.map { Float($0.rate) }
+        #if os(tvOS)
+        mpv?.setSpeed(boost ?? chosenSpeed)
+        #endif
         boostWanted = boost.flatMap { rate in boostAsked.flatMap { $0 > rate ? $0 : nil } }
         boostAtLimit = boostWanted != nil && throttle?.limited == false
         guard player.rate != 0 else { return }

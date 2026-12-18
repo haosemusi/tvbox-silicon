@@ -70,7 +70,7 @@ import Observation
         busy = false
     }
 
-    public func load(_ request: Request, client: CatalogClient) async {
+    public func load(_ request: Request, client: CatalogClient, forceRefresh: Bool = false) async {
         let fill: @Sendable (CatalogPage) async -> CatalogPage = { page in
             await client.fillingPosters(in: page)
         }
@@ -84,7 +84,7 @@ import Observation
             }.value
         }
         guard !Task.isCancelled, sequence == loadSequence else { return }
-        let fresh = cached.map { Date().timeIntervalSince($0.fetched) < Self.categoryFreshFor } ?? false
+        let fresh = !forceRefresh && (cached.map { Date().timeIntervalSince($0.fetched) < Self.categoryFreshFor } ?? false)
         let persist: @Sendable (Request, CatalogPage) -> Void = { request, page in
             guard !page.videos.isEmpty, let key = Self.answerKey(for: request, client: client) else { return }
             Task.detached(priority: .utility) { _ = answers.store(page, for: key) }

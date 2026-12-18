@@ -340,7 +340,7 @@ struct GlobalSearchView: View {
     var body: some View {
         @Bindable var model = model
         #if os(tvOS)
-        searchResults
+        searchResults.remotePage(.search)
             .safeAreaInset(edge: .top, spacing: 0) {
                 TVPageActionRow { searchField }.padding(.horizontal, Layout.gutter)
             }
@@ -1165,6 +1165,9 @@ struct GlobalSearchView: View {
                 if listed { searchRow(card) } else { searchPoster(card) }
             }
             .cardButton().id(card.id)
+        #if os(tvOS)
+        .remoteVideo(card.best.video, CatalogClient(site: card.best.site, origin: config.origin, jarURL: config.spiderURL))
+        #endif
         }
     }
 
@@ -1631,6 +1634,34 @@ private extension View {
         let filters: [String: String]
     }
 
+    struct Location: Hashable {
+        let source: RecommendationRequestID
+        let tab: Tab
+        let filters: [String: String]
+    }
+
+    // Viewport updates must not invalidate the grid on every scroll.
+    @ObservationIgnored private var positions: [Location: String] = [:]
+    @ObservationIgnored private var choices: [RecommendationRequestID: (Tab?, [String: String]?)] = [:]
+    @ObservationIgnored private var filterChoices: [RecommendationRequestID: [Tab: [String: String]]] = [:]
+
+    func remember(_ id: String, at location: Location) {
+        if positions.count >= 32, positions[location] == nil, let oldest = positions.keys.first {
+            positions[oldest] = nil
+        }
+        positions[location] = id
+    }
+
+    func position(at location: Location) -> String? { positions[location] }
+
+    func select(_ tab: Tab?, leaving current: Tab?) {
+        if let sourceRequestID {
+            if let current { filterChoices[sourceRequestID, default: [:]][current] = filters }
+            filters = tab.flatMap { filterChoices[sourceRequestID]?[$0] }
+        }
+        selection = tab
+    }
+
     private struct CachedCategory {
         let browser: CatalogBrowser
         let expires: ContinuousClock.Instant
@@ -1651,14 +1682,19 @@ private extension View {
 
     func loadSource(_ client: CatalogClient?, subscriptionDate: Date, requestID: RecommendationRequestID, model: RecommendationModel) {
         guard sourceRequestID != requestID else { return }
+        if let previous = sourceRequestID {
+            if choices.count >= 12, choices[previous] == nil, let evicted = choices.keys.first {
+                choices[evicted] = nil
+                filterChoices[evicted] = nil
+            }
+            choices[previous] = (selection, filters)
+        }
         sourceRequestID = requestID
         sourceTask?.cancel()
         loadCategory(nil)
 
-        if source?.client.site.key != client?.site.key {
-            selection = nil
-            filters = nil
-        }
+        selection = choices[requestID]?.0
+        filters = choices[requestID]?.1
         source = client.map { ($0, subscriptionDate) }
         guard let client else { model.reset(); return }
 
@@ -1666,8 +1702,8 @@ private extension View {
     }
 
     func browser(for request: CategoryRequest?) -> CatalogBrowser? {
-        guard let request, request == categoryRequest else { return nil }
-        return browser
+        guard let request else { return nil }
+        return request == categoryRequest ? browser : cachedCategories[request]?.browser
     }
 
     func loadCategory(_ request: CategoryRequest?, force: Bool = false) {
@@ -1681,17 +1717,23 @@ private extension View {
             browser = nil
             return
         }
-        if !force, let cached = cachedCategories[request], cached.expires > .now {
+        let cached = cachedCategories[request]
+        if !force, let cached, cached.expires > .now {
             browser = cached.browser
             return
         }
-        cachedCategories[request] = nil
 
-        let browser = CatalogBrowser()
-        self.browser = browser
+        // Keep the visible pages until a replacement has actually arrived.
+        let next = CatalogBrowser()
+        let previous = cached?.browser
+        browser = previous ?? next
         categoryTask = Task {
-            await browser.load(.list(category: request.category, query: "", page: 1, filters: request.filters), client: client)
-            guard !Task.isCancelled, categoryRequest == request, browser.loaded, browser.error == nil else { return }
+            await next.load(.list(category: request.category, query: "", page: 1, filters: request.filters),
+                            client: client, forceRefresh: force)
+            guard !Task.isCancelled, categoryRequest == request, next.loaded, next.error == nil else { return }
+            // Keep appended pages while the viewer is browsing deep in the list.
+            if force || (previous?.page ?? 1) <= 1 { browser = next }
+            guard let browser else { return }
             // Keep successful lists, including their appended pages, as long as the recommendation home.
             cachedCategories[request] = CachedCategory(browser: browser, expires: .now.advanced(by: .seconds(600)),
                                                        isBilibili: client.site.isBilibili)
@@ -1722,7 +1764,7 @@ private extension View {
         sourceTask?.cancel()
         let task = Task { await model.load(client: source.client, subscriptionDate: source.subscriptionDate, force: true) }
         sourceTask = task
-        cachedCategories = cachedCategories.filter { $0.key.sourceRequest != sourceRequestID }
+        cachedCategories = cachedCategories.filter { $0.key.sourceRequest != sourceRequestID || $0.key == categoryRequest }
         loadCategory(categoryRequest, force: true)
         let categoryRefresh = categoryTask
         await task.value
@@ -1732,6 +1774,57 @@ private extension View {
     func cancel() {
         sourceTask?.cancel()
         loadCategory(nil)
+    }
+}
+
+/// Remember a visible title rather than a pixel offset, so changing columns still lands on the same row.
+private struct WatchNowGridMemory: ViewModifier {
+    @Environment(Store.self) private var store
+    @Environment(\.watchNowReader) private var reader
+    #if os(tvOS)
+    @Environment(\.watchNowActivity) private var activity
+    #endif
+    let location: WatchNowState.Location
+    let contains: (String) -> Bool
+
+    func body(content: Content) -> some View {
+        let saved = store.watchNow.position(at: location)
+        content.task(id: location) {
+            guard let saved, contains(saved) else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            #if os(tvOS)
+            guard !TVRemote.enabled(TVRemote.forget), activity?.restoringRail != true else { return }
+            reader?.scrollTo(WatchNowAnchor.item(saved), anchor: .center)
+            #else
+            reader?.scrollTo(WatchNowAnchor.item(saved), anchor: UnitPoint(x: 0.5, y: 0.22))
+            #endif
+        }
+    }
+}
+
+private struct WatchNowTile: ViewModifier {
+    @Environment(Store.self) private var store
+    let id: String
+    let location: WatchNowState.Location
+    let video: Video?
+    let client: CatalogClient
+    var watchLater = false
+
+    func body(content: Content) -> some View {
+        content
+            .id(WatchNowAnchor.item(id))
+            #if os(tvOS)
+            .modifier(WatchNowTVTile(id: id, video: video, client: client, watchLater: watchLater, location: location))
+            #else
+            .onGeometryChange(for: Bool.self) { proxy in
+                let frame = proxy.frame(in: .scrollView)
+                let line = (proxy.bounds(of: .scrollView)?.height ?? 700) * 0.22
+                return frame.minY <= line && frame.maxY > line
+            } action: { visible in
+                if visible { store.watchNow.remember(id, at: location) }
+            }
+            #endif
     }
 }
 
@@ -1757,6 +1850,10 @@ struct RecommendationsView: View {
     @FocusState private var focusedControl: WatchNowTVControl?
     #endif
     private var watchNow: WatchNowState { store.watchNow }
+    @Environment(\.watchNowReader) private var reader
+    private var location: WatchNowState.Location {
+        .init(source: requestID, tab: currentTab ?? .recommendations, filters: filters)
+    }
     @State private var covers = CoverShapes()
     private var model: RecommendationModel { store.recommendationModel }
     private var sites: [Site] { showsRecommendations ? store.recommendationSites(config) : [] }
@@ -1807,7 +1904,10 @@ struct RecommendationsView: View {
         return categories.first { $0.id == id }
     }
     private var filters: [String: String] {
-        watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
+        if let selected = watchNow.selection, selected != currentTab {
+            return CategoryFilter.initialChoices(category?.filters ?? [])
+        }
+        return watchNow.filters ?? CategoryFilter.initialChoices(category?.filters ?? [])
     }
     private var showsCategoryPickerButton: Bool {
         categories.count > 7
@@ -1861,11 +1961,9 @@ struct RecommendationsView: View {
         }
     }
 
-    /// Leaving this source drops its open category before the new home loads.
+    /// Save the old source’s browsing choices before switching.
     private func choose(_ candidate: Site) {
         showsFilters = false
-        watchNow.selection = nil
-        watchNow.filters = nil
         sourceKey = candidate.key
         store.chooseRecommendationSource(candidate.key)
         // Begin the request while the picker closes. The page's task reuses the same request ID.
@@ -1875,26 +1973,32 @@ struct RecommendationsView: View {
         }
     }
 
-    /// The source's picks in a grid, under its categories as chips.
+    /// Pin only the category strip. Source controls and expanded filters scroll with the page.
     private var grid: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        LazyVStack(alignment: .leading, spacing: 16, pinnedViews: [.sectionHeaders]) {
             #if !os(tvOS)
             if let site { sourceNameButton(site) }
             #endif
-            if !categories.isEmpty || showsBilibiliRecommendations {
-                categoryChips.tvFocusSection()
+            Section {
+                if showsFilters, let category, !category.filters.isEmpty {
+                    categoryFilterRows(category)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                }
+                if site != nil, let error = model.error {
+                    retryRow(error, returnsToSource: true) { Task { await watchNow.refresh(model: model) } }
+                }
+                sourceContent
+            } header: {
+                if !categories.isEmpty || showsBilibiliRecommendations {
+                    categoryChips.tvFocusSection()
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
+                }
             }
-            if showsFilters, let category, !category.filters.isEmpty {
-                categoryFilterRows(category)
-                    // Unfold under the category chips. A move transition inside the scroll view
-                    // starts from the viewport's top edge instead of this row's own.
-                    .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-            }
-            if site != nil, let error = model.error {
-                retryRow(error, returnsToSource: true) { Task { await watchNow.refresh(model: model) } }
-            }
-            sourceContent
         }
+        // A pinned header is already at the viewport edge. Scroll to its stationary container.
+        .id(WatchNowAnchor.categories)
     }
 
     #if os(tvOS)
@@ -1940,10 +2044,12 @@ struct RecommendationsView: View {
 
     @ViewBuilder private var sourceContent: some View {
         if showsRecommendations {
-            if model.busy, let site {
-                LoadingCard { .source(site, origin: config.origin, title: L10n.text("Loading recommendations…")) }
+            if model.busy, currentTab == nil, let site {
+                WatchNowPlaceholder {
+                    LoadingCard { .source(site, origin: config.origin, title: L10n.text("Loading recommendations…")) }
+                    PosterSkeletonGrid()
+                }
             }
-            if model.busy, currentTab == nil { PosterSkeletonGrid() }
             if let category, let loadedSite {
                 categoryContent(loadedSite, category: category.id)
             } else if currentTab == nil, !model.busy, site == nil || (loadedSite != nil && model.error == nil) {
@@ -1960,17 +2066,21 @@ struct RecommendationsView: View {
                     return nil
                 }
                 let shape = loadedSite.coverRatio ?? covers.sampled ?? CoverShape.poster
+                let location = location
                 SourceCatalogGrid(site: loadedSite, firstVideoID: firstVideoID, shape: shape, posterMin: posterMin) { landscape in
                     ForEach(model.items) { item in
                         let cover = PosterCard(recommendation: item, remarks: posterRemarks(item.remarks), shape: shape, measured: measure(item.id, listed: model.items.count))
                         switch item.destination {
                         case .search(let keyword):
                             Button { store.searchVideos(keyword) } label: { cover }.cardButton()
+                                .modifier(WatchNowTile(id: item.id, location: location, video: nil, client: client))
                         case .detail(let video):
                             CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks), shape: shape, measured: measure(item.id, listed: model.items.count))
+                                .modifier(WatchNowTile(id: item.id, location: location, video: video, client: client))
                         }
                     }
                 }
+                .modifier(WatchNowGridMemory(location: location) { id in model.items.contains { $0.id == id } })
                 .levelsPosterTitles()
                 .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1987,7 +2097,9 @@ struct RecommendationsView: View {
         return Group {
             #if os(tvOS)
             if let tvSections, let posterSize {
-                WatchNowTVPage(config: config, sections: tvSections, posterSize: posterSize, controlFocus: $focusedControl) {
+                WatchNowTVPage(config: config, sections: tvSections, posterSize: posterSize,
+                               currentTab: categories.isEmpty && !showsBilibiliRecommendations ? nil : currentTab,
+                               controlFocus: $focusedControl) {
                     if let site { sourceNameButton(site) }
                 } recommendations: {
                     grid
@@ -2008,6 +2120,10 @@ struct RecommendationsView: View {
         #endif
         .onAppear(perform: refreshBilibiliAccount)
         .onChange(of: category?.id) { _, _ in showsFilters = false }
+        .onChange(of: currentTab) { old, new in
+            guard old != nil, new != nil else { return }
+            reader?.scrollTo(WatchNowAnchor.categories, anchor: .top)
+        }
         .onReceive(NotificationCenter.default.publisher(for: BilibiliAccount.changed).receive(on: RunLoop.main)) { _ in
             refreshBilibiliAccount()
         }
@@ -2086,7 +2202,7 @@ struct RecommendationsView: View {
                     }
                 }.padding(.vertical, 4)
             }
-            .onChange(of: currentTab) { _, tab in
+            .onChange(of: currentTab, initial: true) { _, tab in
                 if case .category(let id) = tab { proxy.scrollTo(id) }
                 if tab == .recommendations && showsBilibiliRecommendations { proxy.scrollTo(Tab.recommendations) }
             }
@@ -2127,12 +2243,11 @@ struct RecommendationsView: View {
             }
             guard tab != defaultTab else { return }
             showsFilters = false
-            watchNow.selection = nil
+            watchNow.select(defaultTab, leaving: currentTab)
         } else {
             showsFilters = false
-            watchNow.selection = tab
+            watchNow.select(tab, leaving: currentTab)
         }
-        watchNow.filters = nil
     }
 
     /// The shown list, for `covers` (#3622): the source's picks or one of its categories.
@@ -2151,14 +2266,13 @@ struct RecommendationsView: View {
         showsFilters = false
         let tab = Tab.category(id)
         guard watchNow.selection != tab else { return }
-        watchNow.selection = tab
-        watchNow.filters = nil
+        watchNow.select(tab, leaving: currentTab)
     }
 
     @ViewBuilder private func tabChip(_ tab: Tab, title: String) -> some View {
         let chip = Chip(title: title, selected: tab == currentTab) { selectTab(tab) }
         #if os(tvOS)
-        chip.onMoveCommand { direction in
+        chip.focused($focusedControl, equals: .category(tab)).onMoveCommand { direction in
             if direction == .up { focusedControl = .source }
         }
         #else
@@ -2179,11 +2293,14 @@ struct RecommendationsView: View {
                 Text(L10n.text("Choose a title to find it across your sources.")).font(.subheadline).foregroundStyle(.secondary)
             }
             let shape = categoryShape(loadedSite, category: category, browser: browser)
+            let location = location
+            let watchLater = loadedSite.isBilibili && category == BilibiliAPI.watchLaterCategory
             SourceCatalogGrid(site: loadedSite, firstVideoID: browser.videos.first?.id, shape: shape, posterMin: posterMin) { landscape in
                 ForEach(browser.videos) { video in
                     CatalogVideoCard(video: video, client: client, landscape: landscape, remarks: posterRemarks(video.remarks),
                                      shape: shape, measured: measure(video.id, listed: browser.videos.count),
-                                     listedInWatchLater: loadedSite.isBilibili && category == BilibiliAPI.watchLaterCategory)
+                                     listedInWatchLater: watchLater)
+                        .modifier(WatchNowTile(id: video.id, location: location, video: video, client: client, watchLater: watchLater))
                         .onAppear {
                             // The last cover appends the next page. A failed page waits for the footer's Retry.
                             guard browser.moreError == nil, video.id == browser.videos.last?.id else { return }
@@ -2191,9 +2308,9 @@ struct RecommendationsView: View {
                         }
                 }
             }
+            .modifier(WatchNowGridMemory(location: location) { id in browser.videos.contains { $0.id == id } })
             .levelsPosterTitles()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .opacity(browser.busy ? 0.55 : 1)
             .onChange(of: coverKey, initial: true) { _, key in covers.show(key) }
             .tvFocusSection()
             // A focus section, so moving down from a cover in any column reaches Load More or Try Again.
@@ -2219,8 +2336,23 @@ struct RecommendationsView: View {
             }
             .tvFocusSection()
         } else {
-            PosterSkeletonGrid()
+            WatchNowPlaceholder { PosterSkeletonGrid() }
         }
+    }
+}
+
+/// Reserve the grid’s layout immediately, but avoid flashing skeletons during a local cache read.
+private struct WatchNowPlaceholder<Content: View>: View {
+    @State private var visible = false
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16, content: content)
+            .opacity(visible ? 1 : 0)
+            .task {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                visible = true
+            }
     }
 }
 
@@ -2228,7 +2360,6 @@ private struct RecommendationCategoryPicker: View {
     let categories: [TVCore.Category]
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var selectedCategoryID: String?
     @FocusState private var focusedCategory: String?
 
@@ -2236,19 +2367,6 @@ private struct RecommendationCategoryPicker: View {
         self.categories = categories
         self.choose = choose
         _selectedCategoryID = State(initialValue: selection)
-    }
-
-    private var categoryColumns: [GridItem] {
-        #if os(iOS)
-        if horizontalSizeClass == .compact {
-            return Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
-        }
-        return [GridItem(.adaptive(minimum: 160), spacing: 10)]
-        #elseif os(tvOS)
-        return [GridItem(.adaptive(minimum: 220), spacing: 16)]
-        #else
-        return [GridItem(.adaptive(minimum: 160), spacing: 10)]
-        #endif
     }
 
     private func select(_ category: TVCore.Category) {
@@ -2262,10 +2380,10 @@ private struct RecommendationCategoryPicker: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        LazyVGrid(columns: categoryColumns, spacing: 10) {
+                        RatingFlowLayout(spacing: 8, lineSpacing: 10) {
                             ForEach(categories) { category in
                                 let selected = category.id == selectedCategoryID
-                                Chip(title: ContentText.display(category.name), selected: selected, fill: true) {
+                                Chip(title: ContentText.display(category.name), selected: selected) {
                                     select(category)
                                 }
                                 .focused($focusedCategory, equals: category.id)

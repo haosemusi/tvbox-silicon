@@ -270,6 +270,83 @@ final class TVNavigationUITests: XCTestCase {
 
     /// Back with the picture bare closes the player at once while Press Back Twice to Stop is off. The player answers
     /// AVKit's question before it closes, and closes itself: AVKit's own close left it on screen.
+    @MainActor func testRemoteHoldRestoresSpeed() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4",
+                               "-qaIsolatedData", "1", "-qaPlaybackProbe", "YES", "-tv.remote.boost", "2"]
+        app.launch()
+        let boost = app.descendants(matching: .any)["player.qa.boost"]
+        XCTAssertTrue(boost.waitForExistence(timeout: 25))
+        sleep(6)
+        XCUIRemote.shared.press(.right, forDuration: 1.2)
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "2.0 / 0.0"), object: boost)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed, "Peak and released rates: \(String(describing: boost.value))")
+    }
+
+    @MainActor func testResetRemoteTips() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "settings", "-qaIsolatedData", "1", "-qaVersion", "999.0",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let playback = app.buttons["settings.playback"]
+        XCTAssertTrue(playback.waitForExistence(timeout: 25))
+        remote.press(.right)
+        for _ in 0..<4 where !playback.hasFocus { remote.press(.down) }
+        XCTAssertTrue(playback.hasFocus)
+        remote.press(.select)
+        let settings = app.buttons["settings.remote"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !settings.hasFocus { remote.press(.down) }
+        XCTAssertTrue(settings.hasFocus)
+        remote.press(.select)
+        let reset = app.buttons["remote.resetTips"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 8))
+        if !reset.hasFocus { remote.press(.down) }
+        XCTAssertTrue(reset.hasFocus)
+        remote.press(.select)
+        XCTAssertTrue(reset.label.contains("Done") || app.staticTexts["Done"].exists)
+    }
+
+    @MainActor func testQuickRemoteControlsCloseBeforePlayer() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4",
+                               "-qaIsolatedData", "1", "-qaPlaybackProbe", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let player = app.descendants(matching: .any)["player.qa.position"]
+        XCTAssertTrue(player.waitForExistence(timeout: 25))
+        sleep(6)
+        let remote = XCUIRemote.shared
+        remote.press(.select, forDuration: 0.9)
+        let quick = app.staticTexts["Quick Controls"]
+        XCTAssertTrue(quick.waitForExistence(timeout: 5))
+        remote.press(.menu)
+        XCTAssertTrue(quick.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(player.exists)
+    }
+
+    @MainActor func testLiveRemoteTunesNextChannel() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-qaSection", "live", "-qaPage", "channels:0", "-qaIsolatedData", "1",
+                               "-qaSubscription", "http://127.0.0.1:8776/config.json", "-tv.remote.banner", "8",
+                               "-qaPlaybackProbe", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let remote = XCUIRemote.shared
+        let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "测试频道 01,")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        for _ in 0..<8 where !first.hasFocus {
+            if sidebarIsExpanded(in: app) { remote.press(.right) } else { remote.press(.down) }
+        }
+        XCTAssertTrue(first.hasFocus)
+        remote.press(.playPause)
+        let banner = app.staticTexts["remote.channel"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 20))
+        sleep(5)
+        remote.press(.down)
+        let next = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "测试频道 02"), object: banner)
+        XCTAssertEqual(XCTWaiter.wait(for: [next], timeout: 10), .completed)
+    }
+
     func testBackClosesThePlayingPicture() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-qaSection", "home", "-qaPlayURL", "http://127.0.0.1:8776/clip.mp4", "-qaIsolatedData", "1",
@@ -425,14 +502,14 @@ final class TVNavigationUITests: XCTestCase {
         let step = app.descendants(matching: .any)["player.qa.replayStep"]
         let target = app.descendants(matching: .any)["player.qa.replayTarget"]
         remote.press(.right); Thread.sleep(forTimeInterval: 0.6)
-        XCTAssertEqual(Double(step.value as? String ?? "") ?? 0, 3600 * 0.02, accuracy: 0.5,
-                       "Right did not use two percent of the programme as its step")
-        XCTAssertGreaterThan(Double(target.value as? String ?? "") ?? -1, 50,
+        XCTAssertEqual(Double(step.value as? String ?? "") ?? 0, 10, accuracy: 0.5,
+                       "A short press should fine-tune by ten seconds")
+        XCTAssertGreaterThan(Double(target.value as? String ?? "") ?? -1, 9,
                              "Right did not move the replay target")
-        // Back inside the short QA clip, where the generator can make the frame at the bar's point.
-        Thread.sleep(forTimeInterval: 3)
-        remote.press(.up); sleep(1)
-        remote.press(.left); Thread.sleep(forTimeInterval: 0.6)
+        // Fine-tune while the first move is still pending, without moving focus off the timeline.
+        remote.press(.left)
+        XCTAssertTrue(bar.hasFocus)
+        XCTAssertEqual(Double(step.value as? String ?? "") ?? 0, 10, accuracy: 0.5)
         XCTAssertTrue(app.descendants(matching: .any)["player.replayPreview"].waitForExistence(timeout: 5),
                       "The frame preview did not show while the bar moved")
         snap("replay progress moved")

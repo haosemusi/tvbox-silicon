@@ -1504,8 +1504,8 @@ struct TMDBEpisodeTile: View {
             if oneLine {
                 HStack(spacing: 4) {
                     if watch.isWatched { WatchedCheck(font: .caption2.weight(.bold)) }
-                    Text(([primary] + [resourceName].compactMap { $0 }).joined(separator: " · "))
-                        .font(.caption.weight(current ? .bold : .medium)).lineLimit(1)
+                    caption(([primary] + [resourceName].compactMap { $0 }).joined(separator: " · "),
+                            font: .caption.weight(current ? .bold : .medium))
                 }
                 .foregroundStyle(current ? Brand.accent : watch.isWatched ? .secondary : .primary).cardCaption()
             } else {

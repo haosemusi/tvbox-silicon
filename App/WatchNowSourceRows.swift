@@ -128,6 +128,7 @@ struct WatchNowTVSourceRail: View {
                                 Button { store.searchVideos(keyword) } label: { cover }.cardButton()
                             case .detail(let video):
                                 RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.cardButton()
+                                    .modifier(WatchNowTVTile(id: item.id, video: video, client: client))
                             }
                         }
                     } else {

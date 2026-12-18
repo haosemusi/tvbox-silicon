@@ -84,6 +84,9 @@ struct SearchWorkSourcesView: View {
                         .glassRow()
                         .contextMenu { HideSourceButton(site: item.site, origin: config.origin) }
                         .accessibilityIdentifier("search.work.source")
+        #if os(tvOS)
+        .remoteVideo(item.video, CatalogClient(site: item.site, origin: config.origin, jarURL: config.spiderURL))
+        #endif
                     }
                 }
                 .glassRowInsets()

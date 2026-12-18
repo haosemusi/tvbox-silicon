@@ -96,11 +96,15 @@ private let bookList = Data("""
 /// said their source is no longer in the book source lists.
 @Test func bookSourceListsThatDidNotDownloadAreTriedAgain() async throws {
     let root = FileManager.default.temporaryDirectory.appending(path: "novel-lists-" + UUID().uuidString, directoryHint: .isDirectory)
-    // Addresses the app answers from its own folder, so the test needs no network: one has its file only later.
-    let late = "late-\(UUID().uuidString).json", gone = "gone-\(UUID().uuidString).json"
-    let file = ImportedFiles.directory.appending(path: late)
-    defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: file) }
-    let address = ImportedFiles.address(late), other = ImportedFiles.address(gone)
+    // Imported files are device-local. Exercise actual HTTP downloads without contacting a remote host.
+    let server = LocalMediaServer()
+    let web = root.appending(path: "web", directoryHint: .isDirectory)
+    let file = web.appending(path: "lists/late.json")
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let address = try await server.address(of: file, root: web)
+    let other = try await server.address(of: web.appending(path: "lists/gone.json"), root: web)
+    defer { withExtendedLifetime(server) {} }
     let items = [other, address].enumerated().map { rank, url in
         CloudSyncItem(id: url.absoluteString, value: SyncedNovelList(name: nil, rank: rank), stamp: .now)
     }
@@ -110,7 +114,6 @@ private let bookList = Data("""
     await first.downloadMissing(after: 0)
     #expect(first.lists.count == 2 && first.all.isEmpty)
 
-    try FileManager.default.createDirectory(at: ImportedFiles.directory, withIntermediateDirectories: true)
     try bookList.write(to: file)
     // Not again right away, for a list whose address stays down.
     await first.downloadMissing(after: 3600)

@@ -4630,6 +4630,7 @@ private struct TVPlaybackSettingsView: View {
                 TVSettingsLink(title: L10n.text("General")) { TVPlaybackGeneralSettingsView() }
                     .accessibilityIdentifier("settings.playback.general")
                 TVSettingsLink(title: L10n.text("Controls")) { TVPlaybackControlsSettingsView() }
+                TVSettingsLink(title: L10n.text("Remote & Interaction")) { TVRemoteSettings() }.accessibilityIdentifier("settings.remote")
                 TVSettingsLink(title: L10n.text("Subtitles")) { TVPlaybackSubtitleSettingsView() }
                 TVSettingsLink(title: L10n.text("Picture")) { TVPictureSettingsView() }
                 TVSettingsLink(title: L10n.text("Live TV")) { TVLivePlaybackSettingsView() }

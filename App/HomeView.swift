@@ -262,7 +262,14 @@ struct HomeView: View {
     }
 }
 
-extension EnvironmentValues { @Entry var watchNowScrollRequest = 0 }
+enum WatchNowAnchor: Hashable {
+    case categories, item(String)
+}
+
+extension EnvironmentValues {
+    @Entry var watchNowScrollRequest = 0
+    @Entry var watchNowReader: ScrollViewProxy? = nil
+}
 
 struct WatchNowScrollToTop: ViewModifier {
     enum Anchor { case top }
@@ -271,7 +278,7 @@ struct WatchNowScrollToTop: ViewModifier {
     let reader: ScrollViewProxy
 
     func body(content: Content) -> some View {
-        content.onChange(of: request) {
+        content.environment(\.watchNowReader, reader).onChange(of: request) {
             withAnimation(.smooth) { reader.scrollTo(Anchor.top, anchor: .top) }
         }
     }
@@ -522,11 +529,19 @@ enum HomeSection: String, CaseIterable, Identifiable {
 
 /// Settings → Watch Now: which sections the page shows, and whether history names a file's size and quality.
 struct WatchNowSettingsView: View {
+    #if os(tvOS)
+    @AppStorage("watchNow.focusPreview") private var focusPreview = true
+    #endif
     @AppStorage(HistoryFileDetails.key) private var showsFileDetails = false
     var body: some View {
         SettingsPage(title: L10n.text("Watch Now"), symbol: AppSection.home.icon, glassCards: true) {
             // The rows in order, and the sources whose homes are rows of their own (#3808).
             WatchNowLayoutGroups()
+            #if os(tvOS)
+            SettingsGroup {
+                TVSettingsToggle(title: L10n.text("Preview Focused Titles"), isOn: $focusPreview)
+            }
+            #endif
             SettingsGroup(title: L10n.text("Playback History"),
                           footer: L10n.text("Playback History and Continue Watching show the file's size and picture quality beside the episode number, read from the file's name. A name without them shows the episode alone.")) {
                 #if os(tvOS)

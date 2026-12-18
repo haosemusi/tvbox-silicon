@@ -426,6 +426,13 @@ private func catalogListPage(_ entries: [(id: String, poster: String?)] = [], pa
     #expect(first.videos.map(\.id) == ["cached"])
     #expect(first.loaded && !first.busy && first.error == nil)
     #expect(CatalogCategoryProbe.requests == 0)
+    await first.load(request, client: client, forceRefresh: true)
+    #expect(first.videos.map(\.id) == ["fresh"])
+    #expect(CatalogCategoryProbe.requests == 1)
+    for _ in 0..<200 {
+        if answers.kept(CatalogPage.self, for: key)?.value.videos.first?.id == "fresh" { break }
+        try await Task.sleep(for: .milliseconds(10))
+    }
 
     #expect(answers.store(cached, for: key, fetched: Date(timeIntervalSinceNow: -120)))
     CatalogCategoryProbe.serve(Data(#"{"list":[{"vod_id":"fresh","vod_name":"Fresh","vod_pic":"https://img.example/fresh.jpg"}]}"#.utf8))

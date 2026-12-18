@@ -36,7 +36,8 @@ public struct EpisodePlaylist: Sendable {
     /// Matches by exact name, else by episode number, else a single-episode film on both lines — the same rules
     /// `PlaybackHistoryEntry.resumePosition(for:among:)` uses to carry progress across lines (#2560).
     public func alternates(for context: PlaybackHistoryContext) -> [Episode] {
-        let allFlags = flags
+        let lines = Lines(episodes)
+        let allFlags = lines.flags
         guard allFlags.count > 1 else { return [] }
         let orderedFlags: [String]
         if let currentIndex = allFlags.firstIndex(of: context.episodeFlag) {
@@ -44,17 +45,39 @@ public struct EpisodePlaylist: Sendable {
         } else {
             orderedFlags = allFlags.filter { $0 != context.episodeFlag }
         }
-        let currentCount = episodes(for: context.episodeFlag).count
-        let currentNumber = CatalogDanmakuMatcher.episodeNumber(context.episodeName)
-        return orderedFlags.compactMap { flag -> Episode? in
-            let line = episodes(for: flag)
+        let number = CatalogDanmakuMatcher.episodeNumber(context.episodeName)
+        return orderedFlags.compactMap { lines.match(context, on: $0, number: number) }
+    }
+
+    /// Reused by the detail page for line counts, pagination and switching.
+    public struct Lines: Sendable {
+        public let flags: [String]
+        private let groups: [String: [Episode]]
+
+        public init(_ episodes: [Episode]) {
+            var seen = Set<String>()
+            flags = episodes.compactMap { seen.insert($0.flag).inserted ? $0.flag : nil }
+            groups = Dictionary(grouping: episodes, by: \.flag)
+        }
+
+        public subscript(flag: String) -> [Episode] { groups[flag] ?? [] }
+
+        /// Only an explicit season change starts at the beginning. A missing or
+        /// ambiguous match leaves the player alone until the viewer picks an episode.
+        public func manualSwitch(from context: PlaybackHistoryContext, to flag: String) -> Episode? {
+            if SeasonTitles.isSeasonChange(from: context.episodeFlag, to: flag) { return self[flag].first }
+            return match(context, on: flag, number: CatalogDanmakuMatcher.episodeNumber(context.episodeName))
+        }
+
+        fileprivate func match(_ context: PlaybackHistoryContext, on flag: String, number: Int?) -> Episode? {
+            let line = self[flag]
             let exact = line.filter { $0.name == context.episodeName }
             if exact.count == 1 { return exact.first }
-            if let currentNumber {
-                let numbered = line.filter { CatalogDanmakuMatcher.episodeNumber($0.name) == currentNumber }
+            if let number {
+                let numbered = line.filter { CatalogDanmakuMatcher.episodeNumber($0.name) == number }
                 if numbered.count == 1 { return numbered.first }
             }
-            if currentCount <= 1, line.count == 1 { return line.first }
+            if self[context.episodeFlag].count <= 1, line.count == 1 { return line.first }
             return nil
         }
     }

@@ -14,6 +14,20 @@ struct TVPlayerEpisodesPanel: View {
     @State private var tmdb = TMDBLookup()
 
     private enum Focus: Hashable { case line(String), episode(Episode.ID) }
+    @State private var rangeTarget: String?
+
+    @ViewBuilder private func ranges(_ ids: [String]) -> some View {
+        if ids.count > 50 {
+            ScrollView(.horizontal) {
+                HStack(spacing: 14) {
+                    ForEach(TVRemotePolicy.ranges(count: ids.count), id: \.lowerBound) { range in
+                        Button(EpisodePages.title(range)) { rangeTarget = ids[range.lowerBound] }
+                            .buttonStyle(TVEpisodePlateStyle(selected: false, capsule: true))
+                    }
+                }.padding(.horizontal, 40).padding(.vertical, 8)
+            }.focusSection().scrollClipDisabled()
+        }
+    }
 
     /// The episode playing now: the next one may have started by itself while the panel was open.
     private var playing: Channel {
@@ -38,6 +52,7 @@ struct TVPlayerEpisodesPanel: View {
         .glassSurface(.regular, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
         // The row scrolls under the glass's edges, not past them.
         .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
+        .overlay(alignment: .top) { TVTipBanner(tip: .episodes) }
     }
 
     private func cachedContent(_ allItems: [DownloadItem]) -> some View {
@@ -65,6 +80,7 @@ struct TVPlayerEpisodesPanel: View {
                 }
                 .padding(.leading, 40)
             }
+            ranges(items.map(\.id))
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 30) {
@@ -77,11 +93,12 @@ struct TVPlayerEpisodesPanel: View {
                                 TMDBEpisodeTile(name: EpisodeLabels.displayLabel(EpisodeRow.title(item.episode)), info: nil, detail: nil,
                                                 current: isCurrent, loading: false, width: 250,
                                                 backdrops: [item.poster].compactMap { $0 },
-                                                backdropHeaders: item.posterHeaders, oneLine: true)
+                                                backdropHeaders: item.posterHeaders, oneLine: true, scrollsTitleOnFocus: true)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .tmdbCardButton()
                             .focused($focus, equals: .episode(item.id))
+                            .remotePlay { if !isCurrent { store.playing = store.savedChannel(item) } }
                             .id(item.id)
                             .accessibilityLabel(item.episode)
                             .accessibilityValue(item.source.flag)
@@ -93,9 +110,16 @@ struct TVPlayerEpisodesPanel: View {
                 .scrollClipDisabled()
                 .focusSection()
                 .onAppear { if let id = current?.id, items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) } }
+                .onChange(of: rangeTarget) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id, anchor: .leading)
+                    focus = .episode(id)
+                    rangeTarget = nil
+                }
                 .onChange(of: flag) { _, _ in
-                    if let first = items.first(where: { $0.id == current?.id }) ?? items.first {
-                        proxy.scrollTo(first.id, anchor: .leading)
+                    if let first = items.first(where: { $0.episode == current?.episode }) ?? items.first {
+                        proxy.scrollTo(first.id, anchor: .center)
+                        focus = .episode(first.id)
                     }
                 }
             }
@@ -192,6 +216,7 @@ struct TVPlayerEpisodesPanel: View {
             }
             .padding(.leading, 40)
             }
+            ranges(items.map(\.id))
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 30) {
@@ -203,12 +228,13 @@ struct TVPlayerEpisodesPanel: View {
                             } label: {
                                 TMDBEpisodeTile(name: titles[episode.id] ?? episode.name, info: stills[episode.id], detail: catalog.details[episode.id],
                                                 current: isCurrent, loading: store.resolvingEpisode?.id == episode.id, width: 250,
-                                                backdrops: backdrops, backdropHeaders: backdropHeaders, oneLine: true, watch: marks.state(episode.id))
+                                                backdrops: backdrops, backdropHeaders: backdropHeaders, oneLine: true, scrollsTitleOnFocus: true, watch: marks.state(episode.id))
                                     // Its whole 16:9 picture: the panel's height otherwise squeezed it to a stamp.
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .tmdbCardButton()
                             .focused($focus, equals: .episode(episode.id))
+                            .remotePlay { if !isCurrent { store.selectEpisode(episode, from: playing) } }
                             .id(episode.id)
                             .accessibilityLabel(episode.name)
                             .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -219,8 +245,18 @@ struct TVPlayerEpisodesPanel: View {
                 .scrollClipDisabled()
                 .focusSection()
                 .onAppear { if let id = current?.id, items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) } }
+                .onChange(of: rangeTarget) { _, id in
+                    guard let id else { return }
+                    proxy.scrollTo(id, anchor: .leading)
+                    focus = .episode(id)
+                    rangeTarget = nil
+                }
                 .onChange(of: flag) { _, _ in
-                    if let first = items.first(where: { $0.id == current?.id }) ?? items.first { proxy.scrollTo(first.id, anchor: .leading) }
+                    let match = playing.historyContext.flatMap { EpisodePlaylist.Lines(episodes).manualSwitch(from: $0, to: flag) }
+                    if let first = match ?? items.first {
+                        proxy.scrollTo(first.id, anchor: .center)
+                        focus = .episode(first.id)
+                    }
                 }
             }
         }

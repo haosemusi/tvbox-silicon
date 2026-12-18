@@ -500,7 +500,11 @@ struct LiveChannelPreview: View {
     private var generation = 0
 
     init() {
+        #if os(tvOS)
+        player.isMuted = !TVRemote.enabled(TVRemote.sound)
+        #else
         player.isMuted = true
+        #endif
         player.allowsExternalPlayback = false
         player.preventsDisplaySleepDuringVideoPlayback = false
         player.automaticallyWaitsToMinimizeStalling = true
@@ -524,7 +528,7 @@ struct LiveChannelPreview: View {
         item.preferredPeakBitRate = 800_000
         item.preferredMaximumResolution = CGSize(width: 640, height: 360)
         player.replaceCurrentItem(with: item)
-        MutedPreviewAudio.prepare()
+        if player.isMuted { MutedPreviewAudio.prepare() }
         player.play()
         // Shown once frames move; given up on after 12 s.
         for _ in 0..<48 {

@@ -2275,6 +2275,9 @@ struct SiteView: View {
             MusicSourcePage(source: musicSource)
         } else {
             videoBody
+                #if os(tvOS)
+                .remotePage(.catalog)
+                #endif
         }
     }
 
@@ -2714,10 +2717,16 @@ struct CatalogVideoCard: View {
     var body: some View {
         if (client.site.raw["indexs"]?.int ?? 0) == 1 && video.namesTitle {
             Button { store.searchVideos(video.name) } label: { PosterCard(video: video, remarks: remarks, shape: shape, measured: measured) }.cardButton()
+        #if os(tvOS)
+        .remoteVideo(video, client, later: listedInWatchLater)
+        #endif
         } else if landscape {
             RouteLink { CatalogDestination(video: video, client: client, listedInWatchLater: listedInWatchLater) } label: {
                 BilibiliVideoTile(video: video, width: nil, remarks: remarks)
             }.cardButton()
+        #if os(tvOS)
+        .remoteVideo(video, client, later: listedInWatchLater)
+        #endif
         } else if client.site.isCloudFiles, let file = CloudFilesSource.file(of: video) {
             CloudPosterLink(file: file, client: client, parent: parent) { CatalogDestination(video: video, client: client) }
         } else {
@@ -3461,6 +3470,8 @@ struct VideoDetailView: View {
     let video: Video
     let client: CatalogClient
     var listedInWatchLater = false
+    /// The Play/Pause key on a Watch Now poster explicitly requests playback for this visit.
+    var playOnOpen = false
     /// Opened from Continue Watching: on an iPhone the page resumes it at once.
     var resume: PlaybackHistoryEntry? = nil
     /// Discover's title page shows only the episodes, in its own rows (`embedded`).
@@ -3501,6 +3512,14 @@ struct VideoDetailView: View {
     @State private var autoPlayed = false
     @State private var requestTask: Task<Void, Never>?
     @State private var detail: Video?
+    @State private var episodeLines = EpisodePlaylist.Lines([])
+    @State private var gridTarget: Episode.ID?
+    #if os(tvOS)
+    @FocusState private var gridFocus: Episode.ID?
+    @State private var lastPlayedOnTV: Episode.ID?
+    @State private var detailFocusMoved = false
+    @State private var detailOnScreen = false
+    #endif
     /// Filled after the detail and its episode names are already on screen.
     @State private var episodeInfoTask: Task<Void, Never>?
     @State private var showMissingCloudLinks = false
@@ -3640,6 +3659,16 @@ struct VideoDetailView: View {
         Group {
             if let embed { embedded(embed) } else { fullPage }
         }
+        #if os(tvOS)
+        .onAppear { detailOnScreen = true; restorePlayedEpisode() }
+        .onDisappear { detailOnScreen = false }
+        .onChange(of: gridFocus) { _, value in if value != nil { detailFocusMoved = true } }
+        .onChange(of: tvHeroFocus) { _, value in if value != nil { detailFocusMoved = true } }
+        .onChange(of: playingContext) { _, context in
+            if let context, let detail { lastPlayedOnTV = context.episode(in: detail.episodes)?.id }
+            if context == nil { restorePlayedEpisode() }
+        }
+        #endif
         .onChange(of: playingContext?.episodeFlag, initial: true) { _, flag in
             guard let flag, selectedFlag != flag else { return }
             selectedFlag = flag
@@ -3648,6 +3677,21 @@ struct VideoDetailView: View {
             #endif
         }
     }
+
+    #if os(tvOS)
+    private func restorePlayedEpisode() {
+        guard detailOnScreen, store.playing == nil, let id = lastPlayedOnTV else { return }
+        lastPlayedOnTV = nil
+        if TVRemote.enabled(TVRemote.toList), embed == nil { dismiss(); return }
+        guard !TVRemote.enabled(TVRemote.forget), activeEpisodes.count > 1 else { return }
+        gridTarget = id
+    }
+    private func initialPlayFocus() {
+        guard detailOnScreen, !detailFocusMoved, gridFocus == nil, tvHeroFocus == nil, store.playing == nil,
+              !choosingOverPage, !tvScrolled else { return }
+        playFocused = true
+    }
+    #endif
 
     private var fullPage: some View {
         Group {
@@ -3718,7 +3762,7 @@ struct VideoDetailView: View {
             // details were still coming (it would play behind the viewer's back), nor under a list the viewer opened
             // meanwhile (Change Source, Cache, a quality): the viewer is choosing, so the page waits for Play.
             let startsByItself = !Task.isCancelled && !choosingOverPage
-                && PageAutoPlay.starts(episodes: activeEpisodes.count, autoPlays: autoPlays, series: autoPlaysSeries)
+                && (playOnOpen || PageAutoPlay.starts(episodes: activeEpisodes.count, autoPlays: autoPlays, series: autoPlaysSeries))
             #if os(iOS)
             // A video of one episode then plays by itself, from where the viewer stopped if watched before. One of
             // several waits on its cover for the viewer to choose the line and episode (#260), unless Play Series
@@ -3913,7 +3957,7 @@ struct VideoDetailView: View {
                     .focusSection()
                     // The error can arrive before the page has finished appearing, too early for the focus request in
                     // loadDetail: Try Again takes it once it is on screen.
-                    .task(id: error) { try? await Task.sleep(for: .milliseconds(400)); playFocused = true }
+                    .task(id: error) { do { try await Task.sleep(for: .milliseconds(400)); initialPlayFocus() } catch {} }
                 } else {
                     HStack(alignment: .top, spacing: 72) {
                         VStack(alignment: .leading, spacing: 22) {
@@ -4154,6 +4198,7 @@ struct VideoDetailView: View {
             let value: Video
             if let kept { value = kept } else { value = try await client.detail(video.id, cached: client.site.type == 3 || client.site.type == 4) }
             try Task.checkCancellation()
+            episodeLines = EpisodePlaylist.Lines(value.episodes)
             detail = value
             if let routePage { LoadedDetails.shared.keep(value, page: routePage, id: video.id) }
             // A detail that loads with no episodes is as unplayable as one that failed to load (#3524):
@@ -4166,7 +4211,10 @@ struct VideoDetailView: View {
             if selectedFlag == nil { selectedFlag = watchedFlag ?? seasonFlag ?? CloudDrive.preferredFlag(flags) }
             refreshDetailAuxiliaries(for: value)
             #if os(tvOS)
-            Task { try? await Task.sleep(for: .milliseconds(100)); playFocused = true }
+            Task {
+                try? await Task.sleep(for: .milliseconds(100))
+                initialPlayFocus()
+            }
             #endif
         } catch {
             guard !Task.isCancelled else { return }
@@ -4175,7 +4223,7 @@ struct VideoDetailView: View {
             onDetailFailed?()
             #if os(tvOS)
             // The loading placeholder that held focus is gone: Retry in the hero takes it.
-            Task { try? await Task.sleep(for: .milliseconds(100)); playFocused = true }
+            Task { try? await Task.sleep(for: .milliseconds(100)); initialPlayFocus() }
             #endif
         }
     }
@@ -4866,7 +4914,19 @@ struct VideoDetailView: View {
                         }
                     }
                     flagPicker
-#if !os(tvOS)
+#if os(tvOS)
+                    if items.count > 50 {
+                        ChipRow {
+                            HStack {
+                                ForEach(TVRemotePolicy.ranges(count: items.count), id: \.lowerBound) { range in
+                                    Chip(title: EpisodePages.title(range), selected: false) {
+                                        gridTarget = items[reversesEpisodes ? range.upperBound - 1 : range.lowerBound].id
+                                    }
+                                }
+                            }
+                        }.tvFocusSection()
+                    }
+#else
                     if let page {
                         EpisodePageTabs(pages: pages, selection: page, reversed: reversesEpisodes) { episodePage = $0 }
                             .accessibilityIdentifier("detail.episodes.pages")
@@ -4883,8 +4943,11 @@ struct VideoDetailView: View {
             ChipRow {
                 HStack(spacing: 8) {
                     ForEach(flags, id: \.self) { flag in
-                        Chip(title: flag.isEmpty ? L10n.text("Play") : ContentText.display(flag), selected: flag == activeFlag) {
+                        let name = flag.isEmpty ? L10n.text("Play") : ContentText.display(flag)
+                        Chip(title: name + " · " + String(episodeLines[flag].count), selected: flag == activeFlag) {
+                            let target = displayedPlaybackContext.flatMap { episodeLines.manualSwitch(from: $0, to: flag) }
                             selectedFlag = flag
+                            if let target { gridTarget = target.id }
                         }
                     }
                 }
@@ -5009,6 +5072,11 @@ struct VideoDetailView: View {
                             .overlay(alignment: .topTrailing) { if saved?.status == .completed { DownloadedBadge() } }
                     }
                 }
+                .id(episode.id)
+                #if os(tvOS)
+                .focused($gridFocus, equals: episode.id)
+                .remotePlay { startRequest { await play(episode) } }
+                #endif
                 .overlay(alignment: .topLeading) {
                     if store.favorites.contains(episodeFavorite(episode)) {
                         Image(systemName: "heart.fill")
@@ -6898,6 +6966,19 @@ extension VideoDetailView {
             }
             .scrollClipDisabled()
             .modifier(DiscoverTVScrolled(scrolled: $tvScrolled))
+            .remotePage(.detail)
+            .remotePlay {
+                if let episode = activeEpisodes.first(where: { $0.id == gridFocus }) ??
+                    PageAutoPlay.episode(history: watchHistory, line: activeEpisodes, all: detail?.episodes ?? []) {
+                    startRequest { await play(episode) }
+                }
+            }
+            .onChange(of: gridTarget) { _, id in
+                guard let id else { return }
+                proxy.scrollTo(id, anchor: .center)
+                gridFocus = id
+                gridTarget = nil
+            }
             .background {
                 if let backdrop = tmdbBackdrop {
                     TVCoverBackdrop(url: backdrop, headers: [:], frosted: tvScrolled)

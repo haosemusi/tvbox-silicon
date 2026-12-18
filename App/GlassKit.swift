@@ -1851,6 +1851,7 @@ struct PosterImage: View {
     @Environment(\.displayScale) private var displayScale
     #endif
     #if os(tvOS)
+    @Environment(\.watchNowActivity) private var watchNowActivity
     @Environment(\.coverOverlays) private var overlays
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
@@ -1944,6 +1945,11 @@ struct PosterImage: View {
                     try? await Task.sleep(for: .seconds(2))
                     if Task.isCancelled { return }
                 }
+                #if os(tvOS)
+                if let watchNowActivity {
+                    do { try await watchNowActivity.waitForScrolling() } catch { return }
+                }
+                #endif
                 guard let image = try? await PosterLoader.shared.load(resource, pixels: pixels, shape: shape, frame: request.fill?.size),
                       !Task.isCancelled else { continue }
                 loaded = (request, image)

@@ -148,6 +148,7 @@ struct PlaybackView: View {
     @State private var transportBar = TransportBarVisibility()
     @State private var focusedTransportControl: String?
     @State private var replayRemote = ReplayRemoteBridge()
+    @State private var pictureRemote = TVPictureRemote()
     /// Press Back Twice to Stop (#1907, #2456): the first Back with the bare picture up only arms the second.
     @StoredSetting(TVBack.twiceToStopKey) private var backTwiceToStop = false
     @State private var backArmed = false
@@ -233,7 +234,7 @@ struct PlaybackView: View {
                                  titleRow: AnyView(TVPlayerTitleRow(channel: channel, session: session, transportBar: transportBar,
                                                                    focusedControl: focusedTransportControl,
                                                                    replayRemote: replayRemote).environment(store)),
-                                 roomFavorite: roomFavoriteAction,
+                                 roomFavorite: roomFavoriteAction, pictureRemote: pictureRemote, remoteChannel: channel, remoteStore: store, remoteSession: session,
                                  onReadyForDisplay: { session.setDisplayReady($0) },
                                  mpvLayer: session.mpv?.layer, mpvEngineView: session.mpv?.engineView, mpvAudio: session.mpv?.audioTracks ?? [],
                                  mpvSubtitles: session.mpv?.subtitleTracks ?? [],
@@ -244,6 +245,9 @@ struct PlaybackView: View {
                                      TVFloatingPlayback.shared.park(channel, session: session, controller: controller,
                                                                     coordinator: coordinator, store: store)
                                  }).ignoresSafeArea()
+            }
+            if session.showsPicture && session.error == nil {
+                TVPictureHUD(channel: channel, session: session, feedback: pictureRemote.feedback)
             }
             // Until the picture starts, AVKit's player keeps the Back press to itself, so a stream that never
             // loads (a dead live channel) left no way out but quitting the app. This takes focus and closes instead.
@@ -328,6 +332,8 @@ struct PlaybackView: View {
                     Text("Playback muted").accessibilityIdentifier("player.qa.muted")
                         .accessibilityValue(session.muted ? "true" : "false")
                     #if os(tvOS)
+                    Text("Temporary rate").accessibilityIdentifier("player.qa.boost")
+                        .accessibilityValue(Text(verbatim: "\(pictureRemote.feedback.lastBoost) / \(session.boost ?? 0)"))
                     Text("Replay step").accessibilityIdentifier("player.qa.replayStep")
                         .accessibilityValue("\(replayRemote.lastStep ?? 0)")
                     Text("Replay target").accessibilityIdentifier("player.qa.replayTarget")
@@ -580,7 +586,7 @@ struct PlaybackView: View {
 
     #if os(tvOS)
     private var roomFavoriteAction: UIAction? {
-        guard LiveCatalog.isRoomAddress(channel.url) else { return nil }
+        guard channel.replay == nil, session.isLive || LiveCatalog.isRoomAddress(channel.url) else { return nil }
         let favorite = store.isFavorite(channel)
         return UIAction(title: L10n.text(favorite ? "Remove from Favorites" : "Favorite"),
                         image: UIImage(systemName: favorite ? "heart.fill" : "heart"), state: favorite ? .on : .off) { _ in
@@ -1536,6 +1542,45 @@ private final class TitleSafePlayerController: AVPlayerViewController {
 /// overlay never become UIKit focus items, so this transparent view takes focus itself and passes each step on.
 private final class ReplayFocusProxy: UIView {
     weak var bridge: ReplayRemoteBridge?
+    private(set) var receivedFocus = false
+    private var repeating: Task<Void, Never>?
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(swiped))
+        pan.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+        addGestureRecognizer(pan)
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        guard isFocused, pan.state == .changed else { return }
+        let delta = pan.translation(in: self)
+        guard abs(delta.x) >= 32, abs(delta.x) > abs(delta.y) else { return }
+        bridge?.step?(delta.x > 0 ? .right : .left, true, 0)
+        pan.setTranslation(.zero, in: self)
+    }
+    private func move(_ direction: MoveCommandDirection) {
+        repeating?.cancel()
+        bridge?.step?(direction, false, 0)
+        repeating = Task { @MainActor [weak self] in
+            var count = 0
+            do {
+                try await Task.sleep(for: .milliseconds(370))
+                while !Task.isCancelled, self?.isFocused == true {
+                    count += 1
+                    self?.bridge?.step?(direction, false, count)
+                    try await Task.sleep(for: .milliseconds(180))
+                }
+            } catch {}
+        }
+    }
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        repeating?.cancel()
+        super.pressesEnded(presses, with: event)
+    }
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        repeating?.cancel()
+        super.pressesCancelled(presses, with: event)
+    }
 
     override var canBecomeFocused: Bool { true }
 
@@ -1549,15 +1594,17 @@ private final class ReplayFocusProxy: UIView {
         super.didUpdateFocus(in: context, with: coordinator)
         let focused = context.nextFocusedView === self
         bridge?.focused = focused
-        if !focused { bridge?.commit?() }
+        if focused { receivedFocus = true } else { repeating?.cancel(); bridge?.cancel?() }
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         var handled = false
         for press in presses {
             switch press.type {
-            case .leftArrow: bridge?.step?(.left); handled = true
-            case .rightArrow: bridge?.step?(.right); handled = true
+            case .leftArrow: move(.left); handled = true
+            case .rightArrow: move(.right); handled = true
+            case .menu where bridge?.pending == true: bridge?.cancel?(); handled = true
+            case .select where bridge?.pending == true: bridge?.commit?(); handled = true
             default: break
             }
         }
@@ -1697,6 +1744,10 @@ private struct NativePlayerView: UIViewControllerRepresentable {
     /// The title's logo and the video's tags, over the transport bar while it shows (#758).
     var titleRow: AnyView? = nil
     var roomFavorite: UIAction? = nil
+    var pictureRemote: TVPictureRemote?
+    var remoteChannel: Channel?
+    var remoteStore: Store?
+    var remoteSession: PlaybackSession?
     var onReadyForDisplay: @MainActor (Bool) -> Void = { _ in }
     /// While mpv plays the file (`PlaybackSession.mpv`): its picture, under AVKit's controls, and its subtitle and
     /// audio tracks for the bar's menus (the AVPlayer item is only a stand-in, with none of its own).
@@ -1728,6 +1779,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         var subtitles: SubtitleCues?
         weak var enhancer: VideoEnhancer?
         var transportBar: TransportBarVisibility?
+        weak var pictureRemote: TVPictureRemote?
         var controlName: Binding<String?> = .constant(nil)
         var replayRemote: ReplayRemoteBridge?
         var replayBarFocusable = false
@@ -1823,9 +1875,12 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             replayFocusTask?.cancel()
             replayFocusTask = Task { @MainActor [weak self, weak controller, weak proxy] in
                 guard let controller, let proxy, let system = controller.view.window?.windowScene?.focusSystem else { return }
-                for _ in 0..<20 {
+                for _ in 0..<4 {
                     guard !Task.isCancelled, self?.transportBar?.visible == true, !proxy.isHidden else { return }
-                    if (system.focusedItem as AnyObject?) === proxy { return }
+                    if (system.focusedItem as AnyObject?) === proxy || proxy.receivedFocus {
+                        (controller as? TitleSafePlayerController)?.replayFocusTarget = nil
+                        return
+                    }
                     controller.setNeedsFocusUpdate()
                     system.requestFocusUpdate(to: proxy)
                     try? await Task.sleep(for: .milliseconds(150))
@@ -1913,6 +1968,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         #endif
         func playerViewController(_ controller: AVPlayerViewController, willTransitionToVisibilityOfTransportBar visible: Bool,
                                   with coordinator: AVPlayerViewControllerAnimationCoordinator) {
+            if visible { pictureRemote?.cancel() }
             transportBar?.visible = visible
             if visible {
                 if let container = controller.contentOverlayView {
@@ -1940,6 +1996,7 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         func playerViewControllerWillStartPictureInPicture(_ controller: AVPlayerViewController) {
             Diagnostics.shared.record(.info, "player", "tvOS Picture in Picture will start")
             subtitles?.native = true
+            pictureRemote?.cancel()
             inPictureInPicture = true
             enhancer?.suspended = true
             updateAspectSurface()
@@ -2093,6 +2150,17 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         return controller
     }
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
+        if let remote = pictureRemote {
+            if remote.channel?.id != remoteChannel?.id { remote.cancel() }
+            remote.channel = remoteChannel
+            remote.store = remoteStore
+            remote.session = remoteSession
+            remote.transport = transportBar
+            remote.episodes = episodes?.panel
+            remote.channels = channels?.panel
+            remote.attach(to: controller)
+            context.coordinator.pictureRemote = remote
+        }
         if controller.player !== player { controller.player = player }
         let coordinator = context.coordinator
         if coordinator.mpvView?.displayLayer !== mpvLayer {
@@ -2116,8 +2184,8 @@ private struct NativePlayerView: UIViewControllerRepresentable {
         if replayFocusable, context.coordinator.transportBar?.visible == true {
             if context.coordinator.replayFocusProxy == nil, let container = controller.contentOverlayView {
                 context.coordinator.installReplayFocusProxy(in: container)
+                context.coordinator.focusReplayBar()
             }
-            context.coordinator.focusReplayBar()
         } else if !replayFocusable {
             context.coordinator.replayFocusTask?.cancel()
             context.coordinator.replayFocusTask = nil
@@ -2417,9 +2485,20 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             items.append(UIAction(title: L10n.text("Intro"), image: UIImage(systemName: "arrow.right.to.line")) { _ in markSkip(true) })
             items.append(UIAction(title: L10n.text("Outro"), image: UIImage(systemName: "arrow.left.to.line")) { _ in markSkip(false) })
         }
+        var shortcuts = items.filter { $0.title != L10n.text("More") && $0.title != L10n.text("Episodes") }
+        if let tracks = remoteSession?.mediaTracks.legible, let chooseSubtitle {
+            let selected = remoteSession?.mediaTracks.selected(in: tracks)
+            let off = UIAction(title: L10n.text("Off"), state: selected == nil ? .on : .off) { _ in chooseSubtitle(nil, tracks.group) }
+            let options = tracks.options.map { track in
+                UIAction(title: tracks.name(track), state: selected == track ? .on : .off) { _ in chooseSubtitle(track, tracks.group) }
+            }
+            shortcuts.append(UIMenu(title: L10n.text("Subtitles"), children: [off] + options))
+        }
+        pictureRemote?.menus = shortcuts + more
         controller.transportBarCustomMenuItems = items
     }
     static func dismantleUIViewController(_ controller: AVPlayerViewController, coordinator: Coordinator) {
+        coordinator.pictureRemote?.detach()
         NotificationCenter.default.removeObserver(coordinator, name: UIFocusSystem.didUpdateNotification, object: nil)
         coordinator.stopFocusPolling()
         coordinator.clearFocusedControl()
@@ -4529,7 +4608,12 @@ extension Store {
                 if back || !session.playUpcoming() { self?.playing = file }
             }
         }
-        if let other = lineup(for: channel)?.neighbor(of: channel, back: back) {
+        #if os(tvOS)
+        let sequence = steppingLineup(for: channel)
+        #else
+        let sequence = lineup(for: channel)
+        #endif
+        if let other = sequence?.neighbor(of: channel, back: back) {
             return PlayerStep(name: other.name, busy: false, channel: true) { [weak self] in self?.playing = other }
         }
         return nil
@@ -5134,8 +5218,8 @@ private struct TVReplaySeekView: View {
         .onExitCommand(perform: close)
         .onMoveCommand { direction in
             switch direction {
-            case .left: position = max(0, position - 10)
-            case .right: position = min(duration, position + 10)
+            case .left: position = max(0, position - Double(TVRemote.seconds))
+            case .right: position = min(duration, position + Double(TVRemote.seconds))
             case .up: position = min(duration, position + 60)
             case .down: position = max(0, position - 60)
             @unknown default: break
@@ -5151,7 +5235,9 @@ private struct TVReplaySeekView: View {
     var focused = false
     var lastStep: Double?
     var lastTarget: Double?
-    var step: ((MoveCommandDirection) -> Void)?
+    var step: ((MoveCommandDirection, Bool, Int) -> Void)?
+    var pending = false
+    var cancel: (() -> Void)?
     var commit: (() -> Void)?
 }
 #endif
@@ -5184,6 +5270,12 @@ struct ReplayProgressBar: View {
             let position = target ?? pendingTarget ?? min(session.replayElapsed, duration)
             VStack(alignment: .leading, spacing: 6) {
                 Text(Self.times(position, duration)).font(.footnote.monospacedDigit().weight(.medium))
+                #if os(tvOS)
+                if let remoteTarget {
+                    let delta = remoteTarget - session.replayElapsed
+                    Text((delta >= 0 ? "+" : "−") + L10n.text("%g s", abs(delta).rounded())).font(.caption.monospacedDigit())
+                }
+                #endif
                 progress(position)
             }
             .progressViewStyle(.linear)
@@ -5194,7 +5286,8 @@ struct ReplayProgressBar: View {
             #if os(tvOS)
             remote?.step = nil
             remote?.commit = nil
-            commitRemoteSeek()
+            remote?.cancel = nil
+            cancelRemoteSeek()
             clearRemotePreview()
             #endif
         }
@@ -5202,11 +5295,12 @@ struct ReplayProgressBar: View {
         .onAppear {
             remote?.step = move
             remote?.commit = commitRemoteSeek
+            remote?.cancel = cancelRemoteSeek
         }
         .onChange(of: scrubThumbnails) { _, on in if !on { clearRemotePreview() } }
         .onChange(of: remote?.focused) { _, focused in
             guard focused == false else { return }
-            commitRemoteSeek()
+            cancelRemoteSeek()
             clearRemotePreview()
         }
         #endif
@@ -5284,8 +5378,8 @@ struct ReplayProgressBar: View {
     #if os(tvOS)
     /// A swipe moves the bar by a share of the programme, so a two-hour replay crosses quickly rather than at
     /// a fixed ten seconds a step. Two percent is about 2.4 minutes of a two-hour programme.
-    private func move(_ direction: MoveCommandDirection) {
-        let step = max(1, duration * 0.02)
+    private func move(_ direction: MoveCommandDirection, swipe: Bool, repeats: Int) {
+        let step = TVRemotePolicy.step(duration: duration, seconds: TVRemote.seconds, swipe: swipe, repeats: repeats, sensitivity: TVRemote.gain)
         remote?.lastStep = step
         switch direction {
         case .left: adjustRemote(by: -step)
@@ -5302,6 +5396,7 @@ struct ReplayProgressBar: View {
         remote?.lastTarget = next
         if remoteTarget == nil { previewAnchor = nil }
         remoteTarget = next
+        remote?.pending = true
         previewPosition = next
         if scrubThumbnails, let preview = previewTime(for: next) {
             loadPreview(at: preview, for: next)
@@ -5311,15 +5406,26 @@ struct ReplayProgressBar: View {
         }
         hold(true)
         remoteSeek?.cancel()
-        // A swipe arrives a step at a time: wait for the finger to stop, then reopen the replay once at its position.
+        // Keep the existing hands-off seek, with time to cancel a swipe before reopening the stream.
         remoteSeek = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(1500))
             guard !Task.isCancelled else { return }
             commitRemoteSeek()
         }
     }
 
+    private func cancelRemoteSeek() {
+        remoteSeek?.cancel()
+        remoteSeek = nil
+        remote?.pending = false
+        if remoteTarget != nil { hold(false) }
+        remoteTarget = nil
+        clearRemotePreview()
+    }
+
     private func commitRemoteSeek() {
+        // Keep a late thumbnail visible while the stream reopens. Focus loss or Back clears it.
+        remote?.pending = false
         remoteSeek?.cancel()
         remoteSeek = nil
         guard let remoteTarget else { return }
@@ -5366,7 +5472,9 @@ struct ReplayProgressBar: View {
         }
         guard let previewAnchor else { return nil }
         let mapped = previewAnchor.media + target - previewAnchor.programme
-        return mapped.isFinite ? max(0, mapped) : nil
+        guard mapped.isFinite else { return nil }
+        let length = item.duration.seconds
+        return length.isFinite && length > 0 ? min(max(0, mapped), max(0, length - 0.1)) : max(0, mapped)
     }
 
     /// The frame above the bar's point, kept within its width as the players' seek bars do.

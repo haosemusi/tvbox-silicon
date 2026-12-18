@@ -134,7 +134,17 @@ import TVCore
     private(set) var liveGuide: LiveGuide?
     /// Plays a live channel picked from `lineup`, with its playlist's guide.
     /// `source`: the playlist the list is, whose channel Play Last Channel opens next time (#3985).
+    #if os(tvOS)
+    var remoteLineup: LiveLineup?
+    func steppingLineup(for channel: Channel) -> LiveLineup? {
+        if let remoteLineup, remoteLineup.position(of: channel) != nil, !TVRemote.enabled(TVRemote.allChannels) { return remoteLineup }
+        return lineup(for: channel)
+    }
+    #endif
     func watch(_ channel: Channel, in lineup: LiveLineup, guide: LiveGuide? = nil, source: LiveSource? = nil) {
+        #if os(tvOS)
+        remoteLineup = nil
+        #endif
         liveLineup = lineup
         liveGuide = guide
         liveLineupSource = source?.id

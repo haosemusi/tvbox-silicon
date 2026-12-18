@@ -1063,6 +1063,7 @@ private struct TVChannelGuide: View {
                             ForEach(filtered) { channel in
                                 channelRow(channel)
                                     .focused($focusedChannel, equals: channel.id)
+                                    .remotePlay { watch(channel) }
                             }
                         }.padding(4)
                     }.scrollClipDisabled().tvFocusSection()
@@ -1072,6 +1073,12 @@ private struct TVChannelGuide: View {
         .padding(.horizontal, Layout.gutter).padding(.top, 24).padding(.bottom, 24)
         .screenBackdrop()
         .toolbar(.hidden, for: .navigationBar)
+        .remotePage(.channels)
+        .onChange(of: store.playing?.id) { last, current in
+            guard current == nil, let last, !TVRemote.enabled(TVRemote.forget),
+                  filtered.contains(where: { $0.id == last }) else { return }
+            focusedChannel = last
+        }
         .task(id: focusedChannel) {
             previewID = nil
             guard let id = focusedChannel, let channel = channelsByID[id] else { return }
@@ -1079,7 +1086,7 @@ private struct TVChannelGuide: View {
                 // Avoid laying out the guide header or opening streams while the remote is passing through rows.
                 try await Task.sleep(for: .milliseconds(150))
                 highlightedID = id
-                guard LiveChannelPreview.previews(channel.url) else { return }
+                guard !TVRemote.enabled(TVRemote.noLivePreview), LiveChannelPreview.previews(channel.url) else { return }
                 try await Task.sleep(for: .milliseconds(850))
                 previewID = id
             } catch { }
@@ -1191,8 +1198,13 @@ private struct TVChannelGuide: View {
         previewID = nil
     }
 
-    /// Plays a channel with the whole playlist to switch through in the player (#1010).
-    private func watch(_ channel: Channel) { store.watch(channel, in: LiveLineup(title: source.name, channels: channels), guide: guide, source: source) }
+    private func watch(_ channel: Channel) {
+        let lineup = LiveLineup(title: source.name, channels: channels)
+        store.watch(channel, in: lineup, guide: guide, source: source)
+        if !TVRemote.enabled(TVRemote.allChannels), filtered.count != channels.count {
+            store.remoteLineup = LiveLineup(title: source.name, channels: filtered)
+        }
+    }
 
     private func channelRow(_ channel: Channel) -> some View {
         Button { watch(channel) } label: {
@@ -1397,6 +1409,7 @@ struct FavoritesView: View {
         .screenBackdrop()
         #if os(tvOS)
         .screenTitle(L10n.text("Film Favorites"), shown: openedFromHistory)
+        .remotePage(.favorites)
         #else
         .screenTitle(openedFromHistory ? L10n.text("Film Favorites") : L10n.text("Favorites"))
         .toolbar {
@@ -1799,6 +1812,9 @@ struct FavoriteVideoOpener<Label: View>: View {
         if let listing = video.listingVideo(), let client = store.catalogClient(for: video) {
             RouteLink { VideoDetailView(video: listing, client: client) } label: { label }
                 .buttonStyle(IgnoreStripDragCardStyle(drag: drag))
+        #if os(tvOS)
+        .remoteVideo(listing, client)
+        #endif
         } else {
             Button {
                 if drag?.active != true { store.reportMissingFavoriteSource() }
@@ -1891,6 +1907,9 @@ private struct FavoriteEpisodeCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .cardButton()
+            #if os(tvOS)
+            .remotePlay { store.play(episode) }
+            #endif
             .favoriteMenu(.episode(episode), name: episode.video.videoName)
             #if !os(tvOS)
             FavoriteHeartButton(item: .episode(episode), name: episode.video.videoName, onArtwork: true, revealed: heartRevealed)
@@ -2030,6 +2049,9 @@ struct ChannelCard: View {
         Group {
             if compact { compactCard } else { regularCard }
         }
+        #if os(tvOS)
+        .remotePlay { if let play { play(channel) } else { store.playing = channel } }
+        #endif
         #if os(iOS)
         // Not in a strip that reorders by dragging: there a long press starts a drag.
         .modifier(ChannelPreviewMenu(channel: channel, enabled: drag == nil) {

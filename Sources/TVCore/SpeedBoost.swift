@@ -102,7 +102,8 @@ extension SpeedBoost {
         public mutating func update(ahead: Double?, waiting: Bool, remaining: Double = .infinity) {
             guard wanted > 1 else { return }
             let known = ahead.flatMap { $0.isFinite ? max(0, $0) : nil }
-            let steps = SpeedBoost.rates.filter { $0 >= 1 && $0 <= wanted }
+            // A remote may request an intermediate value such as 3.5×.
+            let steps = SpeedBoost.rates.filter { $0 >= 1 && $0 < wanted } + [wanted]
             guard let index = steps.firstIndex(of: rate) else { return }
             let atEnd = known.map { remaining.isFinite && $0 >= remaining - 0.5 } ?? false
             if let known, !atEnd {

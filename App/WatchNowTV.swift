@@ -63,6 +63,187 @@ enum WatchNowTVSize: String {
 /// Watch Now on Apple TV.
 enum WatchNowTVControl: Hashable {
     case source, history, assistant, posterSize, search, retry
+    case category(WatchNowState.Tab)
+}
+
+/// The scroll view owns this state. Poster tasks wait only when several remote moves arrive together.
+@MainActor @Observable final class WatchNowTVActivity {
+    struct Preview {
+        let video: Video
+        let onLeft: Bool
+        var details: TMDBMatch.Details?
+    }
+    var preview: Preview?
+    @ObservationIgnored var lastTile: String?
+    @ObservationIgnored private var matches: [String: TMDBMatch.Details] = [:]
+    @ObservationIgnored var returning = false
+    var restoringRail: Bool { returning && lastTile?.hasPrefix("rail|") == true }
+    @ObservationIgnored private var lastMove: ContinuousClock.Instant?
+    @ObservationIgnored private var resumeImages: ContinuousClock.Instant?
+
+    func moved(to key: String) {
+        preview = nil
+        returning = false
+        lastTile = key
+        let now = ContinuousClock.now
+        if let lastMove, now - lastMove < .milliseconds(240) { resumeImages = now.advanced(by: .milliseconds(180)) }
+        lastMove = now
+    }
+
+    /// Keep preview-only matches separate from detail matches, which can use episode data.
+    func details(for video: Video, site: Site) async -> TMDBMatch.Details? {
+        guard TMDBLookup.applies(to: site) else { return nil }
+        let key = TMDBMatchStore.key(source: site.key, video: video.id)
+        if let choice = await TMDBMatchStore.shared.choice(for: key) {
+            guard case .work(let type, let id, let season) = choice, !Task.isCancelled else { return nil }
+            return try? await TMDBMatch.details(type, id: id, season: season)
+        }
+        if let answer = await TMDBMatchStore.shared.answer(for: key) { return answer.details }
+        if let details = matches[key] { return details }
+        let request = TMDBMatch.Request(video: video, source: .init(key: site.key, name: site.name))
+        guard !Task.isCancelled, !TMDBMatch.labeledNotOnTMDB(request),
+              let answer = try? await TMDBMatch.lookup(request, progress: { _ in }),
+              !Task.isCancelled, let details = answer.details else { return nil }
+        if matches.count >= 20, let evicted = matches.keys.first { matches[evicted] = nil }
+        matches[key] = details
+        return details
+    }
+
+    func waitForScrolling() async throws {
+        while let until = resumeImages, until > .now {
+            try await Task.sleep(until: until, clock: .continuous)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var watchNowActivity: WatchNowTVActivity? = nil
+}
+
+struct WatchNowTVTile: ViewModifier {
+    @Environment(Store.self) private var store
+    @Environment(\.watchNowActivity) private var activity
+    @Environment(\.openRoute) private var openRoute
+    @AppStorage("watchNow.focusPreview") private var previews = true
+    @FocusState private var focused: Bool
+    @State private var rightHalf = false
+    let id: String
+    let video: Video?
+    let client: CatalogClient
+    var watchLater = false
+    var location: WatchNowState.Location? = nil
+    private var key: String { "\(location == nil ? "rail" : "grid")|\(client.origin)|\(client.site.key)|\(id)" }
+    private var playable: Video? {
+        guard let video, video.namesTitle, client.site.raw["indexs"]?.int != 1 else { return nil }
+        return video
+    }
+
+    func body(content: Content) -> some View {
+        Group {
+            if let video = playable, let openRoute {
+                content.remotePlay {
+                    openRoute(Route { AnyView(VideoDetailView(video: video, client: client, listedInWatchLater: watchLater, playOnOpen: true)) })
+                }
+            } else {
+                content
+            }
+        }
+        .focused($focused)
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.frame(in: .named("watchNowTV")).midX > (proxy.bounds(of: .named("watchNowTV"))?.width ?? 1920) / 2
+        } action: { rightHalf = $0 }
+        .onChange(of: focused) { _, active in
+            if active {
+                if let location { store.watchNow.remember(id, at: location) }
+                activity?.moved(to: key)
+            } else if activity?.lastTile == key {
+                activity?.preview = nil
+            }
+        }
+        .onAppear {
+            guard !TVRemote.enabled(TVRemote.forget), let activity, activity.returning, activity.lastTile == key else { return }
+            activity.returning = false
+            Task { @MainActor in
+                await Task.yield()
+                if activity.lastTile == key { focused = true }
+            }
+        }
+        .task(id: focused && previews) {
+            guard focused, previews, let video = playable, let activity else { return }
+            do { try await Task.sleep(for: .milliseconds(TVRemote.number(TVRemote.delay, 800))) } catch { return }
+            guard focused, activity.lastTile == key else { return }
+            activity.preview = .init(video: video, onLeft: rightHalf)
+            guard let details = await activity.details(for: video, site: client.site),
+                  !Task.isCancelled, focused, activity.lastTile == key else { return }
+            activity.preview?.details = details
+        }
+    }
+}
+
+/// Draw over the opposite side of the grid without laying out the focused row again.
+private struct WatchNowTVPreview: View {
+    let activity: WatchNowTVActivity
+    var settings = TMDBDisplaySettings()
+    var body: some View {
+        if let preview = activity.preview {
+            let video = preview.video
+            let display = settings.display
+            let details = preview.details
+            let backdrop = display.shows(.backdrop) ? details?.backdrop : nil
+            let synopsis = display.shows(.overview) ? details?.story ?? video.synopsis : video.synopsis
+            VStack(alignment: .leading, spacing: 12) {
+                Text(video.displayName).font(.headline).lineLimit(2)
+                HStack(spacing: 16) {
+                    if let year = video.year { Text(year) }
+                    if display.shows(.ratings), let rating = details?.rating, rating > 0 {
+                        Label(String(format: "%.1f", rating), systemImage: "star.fill").foregroundStyle(.yellow)
+                    }
+                    if !video.displayRemarks.isEmpty { Text(video.displayRemarks).lineLimit(1) }
+                }.font(.caption)
+                if !synopsis.isEmpty { Text(synopsis).font(.caption).lineLimit(3) }
+            }
+            .padding(30).frame(width: 680, height: 360, alignment: .bottomLeading)
+            .background {
+                PosterImage(url: backdrop ?? video.poster, headers: backdrop == nil ? video.posterHeaders : [:], symbol: nil)
+                    .overlay(LinearGradient(colors: [.black.opacity(0.2), .black.opacity(0.92)], startPoint: .top, endPoint: .bottom))
+            }
+            .background(.black)
+            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .shadow(radius: 20)
+            .frame(maxWidth: .infinity, alignment: preview.onLeft ? .leading : .trailing)
+            .padding(.horizontal, Layout.gutter)
+            .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+/// Observe only the vertical Watch Now scroll view. A short Up still belongs to the focus engine.
+private struct WatchNowHoldUp: UIViewRepresentable {
+    let action: () -> Void
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) { view.action = action }
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.detach() }
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var action: (() -> Void)?
+        private lazy var press = UILongPressGestureRecognizer(target: self, action: #selector(held))
+        func detach() { press.view?.removeGestureRecognizer(press) }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let parent = ancestor, !(parent is UIScrollView) { ancestor = parent.superview }
+            press.allowedPressTypes = [NSNumber(value: UIPress.PressType.upArrow.rawValue)]
+            press.allowedTouchTypes = []
+            press.minimumPressDuration = 0.55
+            press.cancelsTouchesInView = false
+            press.delegate = self
+            ancestor?.addGestureRecognizer(press)
+        }
+        @objc private func held() { if press.state == .began, !TVRemote.enabled(TVRemote.disableTop) { action?() } }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
 }
 
 struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
@@ -70,6 +251,8 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
     let config: Subscription
     let sections: Set<HomeSection>
     @Binding var posterSize: WatchNowTVSize
+    let currentTab: WatchNowState.Tab?
+    @State private var activity = WatchNowTVActivity()
     let controlFocus: FocusState<WatchNowTVControl?>.Binding
     @ViewBuilder let sourceControl: () -> SourceControl
     @ViewBuilder let recommendations: () -> Recommendations
@@ -81,6 +264,29 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 30) { rows }
                         .padding(.bottom, 60)
+                        .id("watchNowTop")
+                        .background {
+                            WatchNowHoldUp {
+                                activity.preview = nil
+                                activity.lastTile = nil
+                                reader.scrollTo(sections.contains(.recommendations) ? "recommendations" : "watchNowTop", anchor: .top)
+                                Task { @MainActor in
+                                    await Task.yield()
+                                    controlFocus.wrappedValue = currentTab.map(WatchNowTVControl.category) ?? .history
+                                }
+                            }
+                        }
+                }
+                .environment(\.watchNowReader, reader)
+                .environment(\.watchNowActivity, activity)
+                .coordinateSpace(name: "watchNowTV")
+                .overlay { WatchNowTVPreview(activity: activity) }
+                .onChange(of: controlFocus.wrappedValue) { _, control in
+                    if control != nil, !activity.returning { activity.lastTile = nil }
+                }
+                .onDisappear {
+                    activity.preview = nil
+                    activity.returning = !TVRemote.enabled(TVRemote.forget) && activity.lastTile != nil
                 }
                 .modifier(WatchNowRefresh(enabled: sections.contains(.recommendations)))
                 .scrollIndicators(.hidden)
@@ -95,6 +301,7 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
         .ignoresSafeArea(edges: TVBack.usesFloatingSidebar ? .all : [.horizontal, .bottom])
+        .remotePage(.home)
     }
 
     @ViewBuilder private var rows: some View {
@@ -180,36 +387,28 @@ struct WatchNowTVRail<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            WatchNowTVHeading(title: title, gutter: gutter)
-            WatchNowTVRow(seeAll: seeAll, gutter: gutter, spacing: size.rowSpacing, content: content)
+            HStack {
+                WatchNowTVHeading(title: title, gutter: gutter)
+                Spacer()
+                if let seeAll { seeAll.padding(.trailing, gutter) }
+            }
+            WatchNowTVRow(gutter: gutter, spacing: size.rowSpacing, content: content)
         }
     }
 }
 
-/// A row of covers with room for the focus lift. See All waits at the start of the row, as on Discover: a sliver in the
-/// margin, invisible, that Left from the first cover lands on and opens; it closes again when focus leaves it.
+/// See All lives in the heading so Left from the first cover can reach the sidebar.
 struct WatchNowTVRow<Content: View>: View {
-    var seeAll: WatchNowTVSeeAll? = nil
     var gutter = DiscoverLayout.gutter
     var spacing = DiscoverLayout.spacing
     @ViewBuilder let content: () -> Content
-    @FocusState private var seeAllFocused: Bool
-    @State private var revealed = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: spacing) {
-                if let seeAll { seeAll.revealing(revealed).focused($seeAllFocused) }
-                content()
-            }
-            .padding(.leading, seeAll != nil && !revealed ? gutter - spacing - 1 : gutter)
-            .padding(.trailing, gutter).padding(.vertical, 24)
+            LazyHStack(alignment: .top, spacing: spacing, content: content)
+                .padding(.horizontal, gutter).padding(.vertical, 24)
         }
         .scrollClipDisabled().scrollIndicators(.hidden)
         .focusSection()
-        .onChange(of: seeAllFocused) { _, focused in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { revealed = focused }
-        }
     }
 }
 
@@ -254,36 +453,19 @@ struct WatchNowTVCover: View {
     }
 }
 
-/// The end of a row: a dim plate as tall as the covers that turns light under focus, as Discover's See All.
 struct WatchNowTVSeeAll: View {
-    let height: CGFloat
-    var destination: Route? = nil
-    var action: () -> Void = {}
-    /// Hidden to a one-point sliver until the row opens it (`WatchNowTVRow`).
-    private var isRevealed = true
-    init(height: CGFloat, action: @escaping () -> Void) { self.height = height; self.action = action }
-    init(height: CGFloat, route: Route) { self.height = height; self.destination = route }
-    func revealing(_ revealed: Bool) -> Self { var copy = self; copy.isRevealed = revealed; return copy }
+    let destination: Route?
+    let action: () -> Void
     @Environment(\.openRoute) private var openRoute
+    init(height: CGFloat, action: @escaping () -> Void) { self.destination = nil; self.action = action }
+    init(height: CGFloat, route: Route) { self.destination = route; self.action = {} }
     var body: some View {
         Button { if let destination { openRoute?(destination) } else { action() } } label: {
-            VStack(spacing: 12) {
-                Text(L10n.text("See All")).font(.system(size: 26, weight: .medium)).multilineTextAlignment(.center)
-                Image(systemName: "chevron.right.circle.fill").font(.system(size: 26, weight: .medium))
-            }
-            .fixedSize()
-            .frame(width: isRevealed ? 120 : 1, height: height)
-            .clipped()
-        }
-        .buttonStyle(WatchNowTVPlateStyle())
-        // Not 0: the focus engine passes over a fully transparent view, and Left from the first cover then opened the
-        // sidebar instead of See All. A one-point sliver this faint is still invisible.
-        .opacity(isRevealed ? 1 : 0.02)
-        // As tall as a cover with its captions: it opens the row, and a lazy row takes its height from its first item.
-        .frame(height: height + DiscoverLayout.captionHeight, alignment: .top)
-        .accessibilityHidden(!isRevealed)
-        .accessibilityLabel(L10n.text("See All"))
-        .accessibilityIdentifier("watchnow.more")
+            HStack(spacing: 8) {
+                Text(L10n.text("See All"))
+                Image(systemName: "chevron.right")
+            }.font(.system(size: 24, weight: .medium)).padding(.horizontal, 16).padding(.vertical, 8)
+        }.buttonStyle(WatchNowTVPlateStyle()).accessibilityIdentifier("watchnow.more")
     }
 }
 
@@ -331,6 +513,7 @@ struct WatchNowTVCategoryRail: View {
                                 Button { store.searchVideos(video.name) } label: { cover }.cardButton()
                             } else {
                                 RouteLink { CatalogDestination(video: video, client: client) } label: { cover }.cardButton()
+                                    .modifier(WatchNowTVTile(id: video.id, video: video, client: client))
                             }
                         }
                     } else {

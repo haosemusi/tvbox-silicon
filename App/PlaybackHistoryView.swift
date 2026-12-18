@@ -35,6 +35,9 @@ struct PlaybackHistoryView: View {
         .screenBackdrop()
         .historyDetailsDestination()
         .tabTitle(L10n.text("Playback History"))
+        #if os(tvOS)
+        .remotePage(.history)
+        #endif
         #if !os(tvOS)
         // The page's actions live in the bar and, while managing, on a floating bar: both are the system's Liquid Glass.
         .toolbar {
@@ -373,9 +376,15 @@ struct HistoryCard: View {
     private var resumeButton: some View {
         Button {
             guard drag?.active != true else { return }
+            #if os(tvOS)
+            if let detailsRoute, !TVRemote.enabled(TVRemote.nativePlay) { openDetails?(detailsRoute); return }
+            #endif
             if let action { action() } else { store.resume(entry) }
         } label: { cardLabel }
         .cardButton()
+        #if os(tvOS)
+        .remotePlay { if action == nil { store.resume(entry) } else { action?() } }
+        #endif
     }
 
     /// The short episode label when history kept a netdisk file's name (#521, #522): the card cut a long name off after

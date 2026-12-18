@@ -333,6 +333,9 @@ struct DiscoverView: View {
                     .modifier(DiscoverScrollReader(space: "discoverScroll"))
                 }
                 .coordinateSpace(name: "discoverScroll")
+        #if os(tvOS)
+        .remotePage(.discover)
+        #endif
                 .modifier(DiscoverScrollObserver { value in
                     // Past the hero's foot the backdrop has faded out and nothing else follows the scroll: the offset
                     // stops there, so scrolling the shelves no longer draws the backdrop again on every frame (#3412).
