@@ -306,6 +306,7 @@
 
 "Done" = "完成";
 "Link" = "連結";
+"No share link was found for this title. Try another source." = "找不到這部影片的雲端硬碟分享連結，請嘗試切換來源。";
 "Cloud Links" = "雲端硬碟連結";
 "Scan to open the link." = "掃描以開啟連結。";
 "Xunlei Drive" = "迅雷網盤";
@@ -625,7 +626,7 @@
 "Back to search results" = "返回搜尋結果";
 "No danmaku found. Try another title or server." = "未找到彈幕，請嘗試其他片名或服務。";
 "Find Danmaku" = "尋找彈幕";
-"Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments." = "搜尋只會向所選彈幕服務傳送片名，請選擇正確的季度和集數，部分影片沒有彈幕。";
+"Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode." = "搜尋會將片名傳送至所選服務。開啟官方劇集查詢後，內建服務找不到結果時還會向愛奇藝查詢片名。請選擇對應的季數與集數。";
 "Danmaku server URL" = "彈幕服務位址";
 "Danmaku Service" = "彈幕服務";
 "Uses a public Dandanplay-compatible service. You can enter your own danmu_api server. Availability depends on the service." = "使用公開的彈彈play相容服務，也可填入自建 danmu_api 服務位址；可用性取決於伺服器。";
@@ -876,7 +877,7 @@
 "Forward 15 Seconds" = "快轉 15 秒";
 "Audio Source" = "音源";
 "Order of Use" = "使用順序";
-"Tried from the top. Drag ≡ to change the order." = "從上往下依序嘗試，拖動 ≡ 調整順序。";
+"The last working source is tried first. Drag ≡ to change the order and start from the top." = "優先嘗試上次播放成功的音源。拖移 ≡ 調整順序後，從第一項開始。";
 "Opens its page." = "打開它的頁面。";
 "Stays off until a key is entered." = "填寫金鑰後才會使用。";
 "Up to %lld requests every 5 minutes." = "每 5 分鐘最多 %lld 次請求。";
@@ -906,7 +907,7 @@
 "Choose another source below." = "請在下方選擇其他音源。";
 "None of the sources could play this song." = "所有音源都無法播放這首歌。";
 "Search Order" = "搜尋順序";
-"Sources are tried from the top. Changes apply from the next song." = "從上往下依次嘗試，下一首起生效。";
+"The last source that played is tried first, then the others in order. Reordering resets this preference." = "優先嘗試上次播放成功的音源，找不到合適的音訊時再依序切換。調整順序後從第一項開始。";
 "Reset to Recommended Order" = "還原推薦順序";
 "Press and hold a source to move it." = "按住一個音源即可移動它。";
 "Open in Video Player" = "在影片播放器中打開";
@@ -1594,8 +1595,6 @@
 "Top Charts" = "排行榜";
 "Recommended Playlists" = "推薦歌單";
 "New Albums" = "新碟上架";
-"Top Songs" = "熱門單曲";
-"No Albums" = "暫無專輯";
 "Recommended Artists" = "推薦歌手";
 "More Charts" = "更多榜單";
 "Add from File…" = "從檔案加入…";
@@ -2308,7 +2307,6 @@
 "Sunset" = "日落";
 "Songti" = "宋體";
 "Kaiti" = "楷體";
-"Custom Font" = "自訂字體";
 "Upload Font…" = "上傳字體…";
 "Replace Font…" = "替換字體…";
 "Remove Custom Font" = "移除自訂字體";
@@ -2345,7 +2343,18 @@
 "Program Guide" = "節目表";
 "Now On" = "正在播出";
 "Coming Up" = "即將播出";
-"An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide." = "XMLTV 檔案（.xml 或 .xml.gz），或帶 {name} 的按頻道查詢網址。留空則使用直播源內建的節目表。";
+"Primary Address" = "首選位址";
+"Backup Address %lld" = "備用位址 %lld";
+"Add Backup Address" = "新增備用位址";
+"Enter a valid program guide URL." = "請輸入有效的節目表位址。";
+"Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide." = "依序嘗試各位址，支援 XMLTV 和含 {name} 的分頻道查詢位址。全部留空則使用直播源自帶的節目表。";
+"Channels" = "頻道";
+"Programs" = "節目";
+"%lld/%lld Lines" = "%lld/%lld線路";
+"Channels & Guide" = "頻道與節目表";
+"No Channels" = "沒有頻道";
+"Upcoming" = "未播放";
+"Replay" = "回看";
 
 /* Settings › App Icon */
 "App Icon" = "App 圖像";
@@ -2584,6 +2593,7 @@
 "You've already redeemed this code." = "你已兌換過此兌換碼。";
 "You've been signed out. Sign in again." = "你已登出，請重新登入。";
 "Profiles" = "使用者";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "正在重新整理訂閱，完成後即可切換使用者。";
 "Main Profile" = "主要使用者";
 "Profile" = "使用者";
 "Add Profile" = "新增使用者";
@@ -2712,7 +2722,6 @@
 "All these songs are already in “%@”." = "這些歌曲已在「%@」中。";
 "Imported %lld songs into “%@”." = "已將 %lld 首歌曲匯入「%@」。";
 "Add to Playlist" = "加入歌單";
-"Added to “%@”" = "已加入「%@」";
 "Already in “%@”" = "已在「%@」中";
 "Moved to “%@”" = "已移到「%@」";
 "New Playlist" = "新增歌單";
@@ -3511,7 +3520,7 @@
 "That code isn't right." = "代碼不正確。";
 "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "貼上訂閱或直播清單的網址。在螢幕上確認之前，不會加入任何內容。";
 "Subscription or live playlist URL" = "訂閱或直播清單網址";
-"Program guide (EPG) URL (optional)" = "節目表（EPG）網址（選填）";
+"Program guide (EPG) URLs (optional, one per line)" = "節目表（EPG）位址（選填，每行一個）";
 "Enter a subscription URL." = "請輸入訂閱網址。";
 "Sent. Confirm it on the screen to add it." = "已傳送。請在螢幕上確認加入。";
 "Added." = "已加入。";
@@ -3646,8 +3655,6 @@
 "plex.tv didn't return a code. Try again." = "plex.tv 沒有回傳代碼。請再試一次。";
 
 /* Music platform accounts */
-"Kugou Music" = "酷狗音樂";
-"Qishui Music" = "汽水音樂";
 "Bodian Music" = "波點音樂";
 "Music Account" = "音樂帳號";
 "Music Platform Accounts" = "音樂平台帳號";

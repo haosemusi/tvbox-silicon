@@ -178,10 +178,15 @@ public enum SubscriptionFiling {
     public static func away(entry: SubscriptionEntry, groups: [SourceGroup], document: Subscription?, folders: [SourceFolder], folderKey: (Site) -> String) -> Bool {
         guard entry.enabled, !folders.isEmpty, !groups.contains(where: { $0.id == entry.address }), let document,
               !document.sites.contains(where: \.isBuiltIn) else { return false }
+        // Different subscription URLs can redirect to the same origin. A filed source
+        // from a sibling subscription must not stand this card down after a merge.
         let filed = Set(folders.flatMap(\.keys))
+        let own = Set(document.sites.map(\.sourceKey))
         return groups.contains { group in
             (group.folderID != nil || group.kind == .hidden) &&
-                group.sites.contains { $0.provenance?.origin == document.origin && filed.contains(folderKey($0)) }
+                group.sites.contains {
+                    $0.provenance?.origin == document.origin && own.contains($0.sourceKey) && filed.contains(folderKey($0))
+                }
         }
     }
 }

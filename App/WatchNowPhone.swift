@@ -47,9 +47,6 @@ struct WatchNowPhonePage: View {
                 WatchNowPhoneSourceRail(site: site, config: config)
             }
         }
-        WatchNowEditButton()
-            .pageContainer()
-            .padding(.top, 24)
     }
 }
 

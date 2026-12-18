@@ -56,15 +56,29 @@ public enum GuideAddress: Hashable, Sendable {
         return list.filter { seen.insert($0).inserted }
     }
 
-    /// `a.xml, b.xml.gz`: addresses split at commas (also `，`) and line breaks. A comma inside one address, in a query
-    /// value, keeps it whole: the text splits only when every piece is an address of its own.
+    /// A line always starts a new address. Within a line, keep commas in query values like `?ids=1,2`.
     public static func pieces(_ text: String) -> [String] {
-        let parts = text.components(separatedBy: CharacterSet(charactersIn: ",\u{FF0C}\n\r"))
-            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard parts.count > 1, parts.allSatisfy({ $0.contains("://") || WebAddress.schemed(typed: $0) != $0 }) else {
-            return [text.trimmingCharacters(in: .whitespacesAndNewlines)]
+        text.components(separatedBy: .newlines).flatMap { line -> [String] in
+            let parts = line.components(separatedBy: CharacterSet(charactersIn: ",，"))
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard parts.count > 1 else { return parts }
+            guard parts.allSatisfy({ $0.contains("://") || WebAddress.schemed(typed: $0) != $0 }) else {
+                return [line.trimmingCharacters(in: .whitespaces)]
+            }
+            return parts
         }
-        return parts
+    }
+
+    /// Keep the spelling of the first occurrence, including bare hosts and DIYP placeholders.
+    /// An empty string restores the playlist default. A malformed entry needs correction before saving.
+    public static func edited(_ rows: [String]) -> String? {
+        var seen = Set<GuideAddress>(), result: [String] = []
+        for text in rows.flatMap(pieces) {
+            guard let address = GuideAddress(typed: text) else { return nil }
+            if case .perChannel = address, address.address(for: "TV", on: Date())?.host?.isEmpty != false { return nil }
+            if seen.insert(address).inserted { result.append(text) }
+        }
+        return result.joined(separator: "\n")
     }
 
     /// A DIYP server's address given without `{name}`, as DIYP players take it: `…/api/diyp/`, or `…?ch=` with the name
@@ -497,5 +511,52 @@ public actor ProgramGuides {
             failures[key] = now.addingTimeInterval(300)
             return days[key]?.programmes ?? []
         }
+    }
+}
+
+/// A playlist with DIYP entries must try its addresses for the requested channel and day.
+/// Share an XMLTV lookup across visible rows, including a failed download, so scrolling past
+/// a broken file doesn't send another request per channel.
+public actor GuideDayLookup {
+    private let addresses: [GuideAddress]
+    private let channels: [Channel]
+    private let context: GuideRequestContext
+    private let guides: ProgramGuides
+    private var files: [URL: (at: Date, task: Task<ProgramGuide?, Never>)] = [:]
+
+    public init(addresses: [GuideAddress], channels: [Channel], context: GuideRequestContext, guides: ProgramGuides = .shared) {
+        self.addresses = addresses
+        self.channels = channels
+        self.context = context
+        self.guides = guides
+    }
+
+    public func schedule(for channel: Channel, on date: Date) async -> [Programme] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = context.timeZone
+        guard let day = calendar.dateInterval(of: .day, for: date) else { return [] }
+        for address in addresses {
+            guard !Task.isCancelled else { return [] }
+            let programmes: [Programme]?
+            switch address {
+            case .perChannel:
+                programmes = await guides.schedule(address, name: channel.name, context: context, on: date)
+            case .xmltv(let url):
+                if let file = files[url], Date().timeIntervalSince(file.at) < 60 {
+                    programmes = await file.task.value?.schedule(for: channel)
+                } else {
+                    let task = Task { [guides, channels, context] in
+                        try? await guides.guide(url, for: channels, context: context)
+                    }
+                    files[url] = (Date(), task)
+                    programmes = await task.value?.schedule(for: channel)
+                }
+            }
+            guard !Task.isCancelled else { return [] }
+            if let result = programmes?.filter({ $0.start < day.end && $0.end > day.start }), !result.isEmpty {
+                return result
+            }
+        }
+        return []
     }
 }

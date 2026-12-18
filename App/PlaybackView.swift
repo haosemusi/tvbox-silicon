@@ -2596,8 +2596,9 @@ import CoreAudio
             #endif
             if let room {
                 let requestedAt = Date()
-                do { (channel, liveQualities, liveQuality) = try await LiveCatalog.resolve(channel) }
-                catch {
+                do {
+                    (channel, liveQualities, liveQuality) = try await LiveCatalog.resolve(channel, preferredLabel: PreferredQuality.label)
+                } catch {
                     guard self.generation == activeGeneration, !Task.isCancelled else { return }
                     Diagnostics.shared.failure("player", "live room=\(channel.url.absoluteString)", error)
                     self.error = error.localizedDescription; self.loading = false; return
@@ -2630,6 +2631,9 @@ import CoreAudio
             self.automatic = address
             self.qualities = liveQualities
             self.quality = liveQuality
+            if room?.platform.plugin != nil, let selected = liveQualities.first(where: { $0.id == liveQuality }) {
+                self.liveRoom = Channel(name: channel.name, group: channel.group, url: selected.url, logo: channel.logo)
+            }
             self.configure(channel, url: address, generation: activeGeneration)
             // Plugin chat and playback share one JavaScript runtime. Give playback the first call.
             if let room, room.platform.plugin != nil, let chat = LiveChats.make(room.platform, room: room.id, address: roomAddress) {
@@ -2638,7 +2642,7 @@ import CoreAudio
             self.playing = channel
             self.externalSubtitles.begin(channel, playing: address)
             self.loadPartExtras(channel, generation: activeGeneration)
-            applyRememberedQuality()
+            if room?.platform.plugin == nil { applyRememberedQuality() }
         }
     }
 

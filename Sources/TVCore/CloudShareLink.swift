@@ -29,7 +29,7 @@ public struct CloudShareLink: Identifiable, Equatable, Sendable {
     }
 
     /// A title's own shares take precedence over any episode addresses on that drive. Otherwise a line
-    /// must point to the same share throughout. A lone bare episode URL doesn't establish a folder.
+    /// must point to the same share throughout. A single-episode title can supply its share directly.
     public static func resourceLinks(in videos: [Video]) -> [CloudShareLink] {
         var seen = Set<URL>()
         var roots = videos.flatMap { links(in: $0.id) }.compactMap(\.root).filter { seen.insert($0.url).inserted }
@@ -40,7 +40,7 @@ public struct CloudShareLink: Identifiable, Equatable, Sendable {
             for episode in video.episodes where checked.insert(episode.flag).inserted {
                 guard let line = lines[episode.flag], let link = link(in: episode.address),
                       !explicit.contains(link.provider), let root = link.root, !seen.contains(root.url),
-                      line.count > 1 || episode.address.contains("$$") || link.hasFileSelector,
+                      video.episodes.count == 1 || line.count > 1 || episode.address.contains("$$") || link.hasFileSelector,
                       line.dropFirst().allSatisfy({ Self.link(in: $0.address)?.root == root }) else { continue }
                 roots.append(root)
                 seen.insert(root.url)

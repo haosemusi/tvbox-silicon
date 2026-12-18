@@ -133,7 +133,6 @@ struct HomeView: View {
                     }
                 }
                 if rows.isEmpty { allHidden }
-                WatchNowEditButton()
             } else {
                 if !history.isEmpty {
                     VStack(alignment: .leading, spacing: Layout.headerSpacing) {

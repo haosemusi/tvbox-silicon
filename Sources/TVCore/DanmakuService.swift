@@ -168,6 +168,10 @@ public enum DanmakuService {
             defaults.set([canonical] + list.dropFirst().filter { Self.canonical($0) != canonical }, forKey: serversKey)
         }
         defaults.set(canonical, forKey: serverKey)
+        saveMatching(preferredSource: preferredSource, automatic: automatic, defaults: defaults)
+    }
+    /// Changing the platform or matching switch must never rewrite the server list from an old view snapshot.
+    public static func saveMatching(preferredSource: DanmakuProvider, automatic: Bool, defaults: UserDefaults = .standard) {
         defaults.set(preferredSource.rawValue, forKey: preferredSourceKey)
         defaults.set(automatic, forKey: automaticKey)
         NotificationCenter.default.post(name: changed, object: nil)
@@ -191,7 +195,11 @@ public enum DanmakuService {
             officialLookupKey: (defaults.object(forKey: officialLookupKey) as? Bool ?? true) ? "1" : "0",
             preferredSourceKey: defaults.string(forKey: preferredSourceKey) ?? "",
         ]
-        if let data = try? JSONEncoder().encode(servers(defaults: defaults)), let text = String(data: data, encoding: .utf8) {
+        // A fresh device has no server preference. Publishing its implicit default as a new
+        // edit would overwrite a configured device on first sync. Explicit removals still travel.
+        let list = servers(defaults: defaults)
+        if (defaults.stringArray(forKey: serversKey)?.isEmpty == false || list != [CatalogDanmakuClient.defaultServer]),
+           let data = try? JSONEncoder().encode(list), let text = String(data: data, encoding: .utf8) {
             values[serversKey] = text
         }
         return values

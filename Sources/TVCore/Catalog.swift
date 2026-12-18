@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Category: Identifiable, Sendable {
+public struct Category: Identifiable, Hashable, Codable, Sendable {
     public let id: String
     public let name: String
     /// The source's filters for this category (TVBox `filters`), such as 类型, 地区 or 年份, in its order.
@@ -25,8 +25,8 @@ extension Category {
 
 /// One of a category's filters: a group of values (TVBox `{key, name, init, value: [{n, v}]}`) of which the chosen one
 /// goes to the source's category request in `extend`, under `key`.
-public struct CategoryFilter: Identifiable, Hashable, Sendable {
-    public struct Option: Hashable, Sendable {
+public struct CategoryFilter: Identifiable, Hashable, Codable, Sendable {
+    public struct Option: Hashable, Codable, Sendable {
         public let name: String
         public let value: String
         public init(name: String, value: String) { self.name = name; self.value = value }
@@ -412,7 +412,7 @@ enum HTMLText {
     }
 }
 
-public struct CatalogPage: Sendable {
+public struct CatalogPage: Codable, Sendable {
     public let categories: [Category]
     public let videos: [Video]
     public let pageCount: Int
@@ -421,7 +421,7 @@ public struct CatalogPage: Sendable {
     init(videos: [Video], pageCount: Int = 1) {
         categories = []; self.videos = videos; self.pageCount = pageCount; coverRatio = nil
     }
-    private init(categories: [Category], videos: [Video], pageCount: Int, coverRatio: Double?) {
+    init(categories: [Category], videos: [Video], pageCount: Int, coverRatio: Double?) {
         self.categories = categories; self.videos = videos; self.pageCount = pageCount; self.coverRatio = coverRatio
     }
     public init(json: [String: JSONValue], origin: URL) {

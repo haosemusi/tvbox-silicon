@@ -9,7 +9,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CACHE="${TVBOX_AETHER_CACHE:-$HOME/Library/Caches/tvbox-aether}"
 PACKAGE="$PWD/Packages/AetherBridge"
-SIGNATURE="$({ sed -n '/^# RECIPE$/,/^# END$/p' "$0"; cat "$PACKAGE/Package.swift" "$PACKAGE/Package.resolved" "$PACKAGE"/Sources/YXAether/*.swift; } | shasum -a 256 | cut -c1-16)"
+PATCHES="$PWD/Vendor/Aether/patches"
+SIGNATURE="$({ sed -n '/^# RECIPE$/,/^# END$/p' "$0"; cat "$PATCHES"/*.patch "$PACKAGE/Package.swift" "$PACKAGE/Package.resolved" "$PACKAGE"/Sources/YXAether/*.swift; } | shasum -a 256 | cut -c1-16)"
 OUTPUT="$CACHE/$SIGNATURE"
 LINK="$PWD/build/Aether"
 link() {
@@ -68,13 +69,34 @@ WORK="$CACHE/work"
 # `traits:`), so a DerivedData built without them would be reused as it is: each Package.swift gets its own.
 DERIVED="$WORK/DerivedData-$(shasum -a 256 "$PACKAGE/Package.swift" | cut -c1-8)"
 rm -rf "$OUTPUT.partial"; mkdir -p "$OUTPUT.partial" "$WORK"
+# Keep SwiftPM's shared checkouts pristine. Only the local package in build/ receives our iOS backport.
+ENGINE_VERSION=7.83.1
+ENGINE_COMMIT=83ca75107dd41c6925bcefb479accccac3ded7d7
+UPSTREAM="$WORK/AetherEngine-$ENGINE_VERSION.git"
+# The previous integration fetched the same tag through SwiftPM. Reuse it offline when present.
+for repo in "$HOME"/Library/Caches/org.swift.swiftpm/repositories/AetherEngine-*; do
+  if [ -d "$repo" ] && [ "$(git -C "$repo" rev-parse --verify "refs/tags/$ENGINE_VERSION^{commit}" 2>/dev/null)" = "$ENGINE_COMMIT" ]; then
+    UPSTREAM="$repo"
+    break
+  fi
+done
+if [ ! -d "$UPSTREAM" ]; then
+  git clone --bare --depth 1 --branch "$ENGINE_VERSION" https://github.com/superuser404notfound/AetherEngine.git "$UPSTREAM"
+fi
+test "$(git -C "$UPSTREAM" rev-parse "refs/tags/$ENGINE_VERSION^{commit}")" = "$ENGINE_COMMIT" ||
+  { echo "Unexpected AetherEngine $ENGINE_VERSION revision" >&2; exit 1; }
+ENGINE="$PWD/build/AetherEngine"
+rm -rf "$ENGINE.partial"; mkdir -p "$ENGINE.partial"
+git -C "$UPSTREAM" archive "$ENGINE_COMMIT" | tar -xf - -C "$ENGINE.partial"
+for patchfile in "$PATCHES"/*.patch; do patch -s -F 0 -p1 -d "$ENGINE.partial" < "$patchfile"; done
+rm -rf "$ENGINE"; mv "$ENGINE.partial" "$ENGINE"
 frameworks=()
 # LibDovi has no x86_64 tvOS Simulator slice, so that one is arm64 only (Apple silicon Macs).
 for entry in 'iOS|iphoneos|' 'iOS Simulator|iphonesimulator|' 'tvOS|appletvos|' 'tvOS Simulator|appletvsimulator|ARCHS=arm64' 'macOS|macosx|'; do
   IFS='|' read -r platform sdk archs <<< "$entry"
   echo "Building YXAether for $platform"
   # Release, every architecture of the platform (the Mac app is universal). The package's own Package.resolved pins
-  # AetherEngine and its dependencies (FFmpegBuild, LibDovi), so every build compiles the same sources.
+  # FFmpegBuild and LibDovi. The local AetherEngine source is pinned and patched above.
   (cd "$PACKAGE" && xcodebuild -scheme AetherBridge -destination "generic/platform=$platform" -configuration Release \
     -derivedDataPath "$DERIVED" -onlyUsePackageVersionsFromResolvedFile ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
     ${archs:+"$archs"} build > "$WORK/build-$sdk.log" 2>&1) || { tail -40 "$WORK/build-$sdk.log"; exit 1; }
@@ -97,11 +119,16 @@ for entry in 'iOS|iphoneos|' 'iOS Simulator|iphonesimulator|' 'tvOS|appletvos|' 
   else
     cp -R "$resources" "$WORK/slices/$sdk/YXAether.framework/"
   fi
-  # The app runs on iOS and tvOS 17.0 and loads YXAether only on 17.4 or later (`AetherEngineLoader`). An embedded
-  # framework that claims a newer system than the app is refused by App Store validation, so it claims the app's.
+  # Old iOS slices also declared 17.0 for embedding, despite requiring 17.4. Mark only genuine 17.0 builds.
   case "$sdk" in
+    iphoneos|iphonesimulator)
+      binary="$WORK/slices/$sdk/YXAether.framework/YXAether"
+      [ "$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" { print $2 }' | sort -u)" = 17.0 ] ||
+        { echo "YXAether must be compiled for iOS 17.0 ($sdk)" >&2; exit 1; }
+      plutil -insert YXAetherSupportsIOS17 -bool YES "$WORK/slices/$sdk/YXAether.framework/Info.plist"
+      vplatform= ;;
+    # tvOS keeps the 17.4 runtime guard and the 17.0 embedding metadata for App Store validation.
     # Mach-O platform numbers (vtool knows no name for the tvOS Simulator).
-    iphoneos) vplatform=2 ;; iphonesimulator) vplatform=7 ;;
     appletvos) vplatform=3 ;; appletvsimulator) vplatform=8 ;; *) vplatform= ;;
   esac
   if [ -n "$vplatform" ]; then

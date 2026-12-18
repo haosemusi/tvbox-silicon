@@ -116,6 +116,28 @@ private func episode(_ id: String, flag: String, name: String, episodeID: String
     #expect(!favorites.contains(.cloud(otherDrive)))
 }
 
+@Test @MainActor func playlistFavoritesFollowEditsAndRestores() throws {
+    let suite = "favorites." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let favorites = Favorites(defaults: defaults)
+    let news = channel("News"), sameStream = channel("Other")
+    let room = channel("Host", url: "bilibili-live://room/42")
+    let renamed = channel("New title", url: "bilibili-live://room/42")
+    favorites.toggle(.video(video("News", origin: origin)))
+    #expect(!favorites.containsAnyChannel(in: [news, renamed]))
+    favorites.toggle(.live(news))
+    #expect(favorites.containsAnyChannel(in: [sameStream, news]))
+    #expect(!favorites.contains(.live(sameStream)))
+    favorites.removeLive(channelIDs: [news.id])
+    #expect(!favorites.contains(.live(news)))
+    favorites.restore([.live(room)], collections: [])
+    #expect(favorites.containsAnyChannel(in: [renamed]))
+    #expect(Favorites(defaults: defaults).contains(.live(renamed)))
+    favorites.toggle(.live(renamed))
+    #expect(!favorites.containsAnyChannel(in: [room, renamed]))
+}
+
 @Test @MainActor func roomFavoritesMatchByAddress() {
     let favorites = Favorites(defaults: UserDefaults(suiteName: "favorites." + UUID().uuidString)!)
     let room = channel("Host", url: "bilibili-live://room/42")

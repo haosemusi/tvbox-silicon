@@ -181,7 +181,42 @@ extension FavoriteItem {
 }
 
 @MainActor @Observable public final class Favorites {
-    public private(set) var items: [FavoriteItem] = []
+    public private(set) var items: [FavoriteItem] = [] {
+        didSet { liveIndex = nil }
+    }
+
+    /// A playlist checks every channel for the Favorites filter and checks each visible row again.
+    /// Keep the two ways FavoriteItem.matches identifies a live favorite, including renamed rooms.
+    private struct LiveIndex {
+        var ids: Set<String> = []
+        var rooms: Set<URL> = []
+
+        init(_ items: [FavoriteItem]) {
+            for case .live(let channel) in items {
+                ids.insert(channel.id)
+                if LiveCatalog.isRoomAddress(channel.url) { rooms.insert(channel.url) }
+            }
+        }
+
+        func contains(_ channel: Channel) -> Bool {
+            !ids.isEmpty && (ids.contains(channel.id) || rooms.contains(channel.url))
+        }
+    }
+
+    @ObservationIgnored private var liveIndex: LiveIndex?
+    private var indexedLive: LiveIndex {
+        access(keyPath: \.items)
+        if let liveIndex { return liveIndex }
+        let index = LiveIndex(items)
+        liveIndex = index
+        return index
+    }
+
+    public func containsAnyChannel(in channels: [Channel]) -> Bool {
+        let index = indexedLive
+        return !index.ids.isEmpty && channels.contains(where: index.contains)
+    }
+
     public private(set) var persistenceError: String?
     private let defaults: UserDefaults
     private static let storageKey = "favorites"
@@ -325,7 +360,10 @@ extension FavoriteItem {
         return added
     }
 
-    public func contains(_ item: FavoriteItem) -> Bool { items.contains { $0.matches(item) } }
+    public func contains(_ item: FavoriteItem) -> Bool {
+        if case .live(let channel) = item { return indexedLive.contains(channel) }
+        return items.contains { $0.matches(item) }
+    }
 
     public func toggle(_ item: FavoriteItem) {
         let removed: Bool

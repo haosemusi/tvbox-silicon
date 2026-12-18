@@ -9,7 +9,6 @@ struct DanmakuServiceSettings: View {
     var showsSwitch = true
     var showsDisplay = true
     @AppStorage(DanmakuPreference.key) private var enabled = true
-    @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
     @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
@@ -32,13 +31,13 @@ struct DanmakuServiceSettings: View {
             }
             Toggle(isOn: Binding(
                 get: { automatic },
-                set: { save(server: server, source: source, automatic: $0) })) {
+                set: { save(source: source, automatic: $0) })) {
                 FormLabel(symbol: "wand.and.stars", tint: .purple, title: L10n.text("Automatically match the current episode"))
             }
                 .settingsSwitch().accessibilityIdentifier("danmaku.automatic")
             Picker(selection: Binding(
                 get: { source },
-                set: { save(server: server, source: $0, automatic: automatic) })) {
+                set: { save(source: $0, automatic: automatic) })) {
                 ForEach(DanmakuProvider.allCases, id: \.self) { option in
                     Text(option.title).tag(option)
                 }
@@ -185,13 +184,9 @@ struct DanmakuServiceSettings: View {
         do { try edit(); failure = nil; tested = nil; saved = true } catch { failure = error.localizedDescription; saved = false }
     }
 
-    private func save(server address: String, source: DanmakuProvider, automatic: Bool) {
-        do {
-            try DanmakuService.save(server: address, preferredSource: source, automatic: automatic)
-            failure = nil; saved = true
-        } catch {
-            failure = error.localizedDescription; saved = false
-        }
+    private func save(source: DanmakuProvider, automatic: Bool) {
+        DanmakuService.saveMatching(preferredSource: source, automatic: automatic)
+        failure = nil; saved = true
     }
 }
 #endif

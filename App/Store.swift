@@ -96,7 +96,10 @@ import TVCore
         liveRoomListings = Dictionary(entries.map { ($0.0.url, $0.1) }, uniquingKeysWith: { first, _ in first })
         liveRoomListings[channel.url] = room
         if entries.count > 1 {
-            watch(channel, in: LiveLineup(title: L10n.text("Switch Channel"), channels: entries.map { $0.0 }))
+            let lineup = LiveLineup(title: L10n.text("Switch Channel"), channels: entries.map { $0.0 }) {
+                liveRoomListings[$0]?.platform.brandName
+            }
+            watch(channel, in: lineup)
             return
         }
         #endif
@@ -1212,7 +1215,7 @@ import TVCore
     /// subscription. The entry keeps its name, place and switch, and what was saved against its sources (pins, hides,
     /// the source order, source health, Continue Watching, favorites, intro and outro times) follows it. Nil when it
     /// worked, else why not; nothing changes then.
-    func changeSubscriptionAddress(_ entry: SubscriptionEntry, to typed: String) async -> String? {
+    func changeSubscriptionAddress(_ entry: SubscriptionEntry, to typed: String, onMoved: (String) -> Void) async -> String? {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, text != entry.address, !importing else { return nil }
         importing = true
@@ -1252,6 +1255,7 @@ import TVCore
         }
         saveSubscriptionList()
         rebuildSubscription()
+        onMoved(moved.address)
         return nil
     }
     private func moveSavedState(from old: URL, to new: URL) {

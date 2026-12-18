@@ -114,20 +114,50 @@ public struct OfficialDanmakuCatalog: Sendable {
     public let http: DanmakuHTTP
     public init(http: DanmakuHTTP = .init()) { self.http = http }
     public func iqiyi(_ context: PlaybackHistoryContext) async throws -> DanmakuMapping? {
-        var url = URLComponents(string: "https://mesh.if.iqiyi.com/portal/lw/search/homePageV3")!
-        url.queryItems = ["key": CatalogDanmakuMatcher.withoutReleaseNotes(context.videoName), "current_page": "1", "mode": "1", "source": "input", "pcv": "13.074.22699",
-            "version": "13.074.22699", "pageNum": "1", "pageSize": "25", "pu": "", "u": UUID().uuidString,
-            "userVip": "0", "vipType": "-1", "osShortName": "win10"].map { URLQueryItem(name: $0.key, value: $0.value) }
-        let root = try await http.json(url.url!, referer: "https://www.iqiyi.com/")
+        let root = try await iqiyiSearch(CatalogDanmakuMatcher.withoutReleaseNotes(context.videoName))
         return Self.parseIQiyi(root, context: context)
     }
-    public static func parseIQiyi(_ root: [String: Any], context: PlaybackHistoryContext) -> DanmakuMapping? {
+    private func iqiyiSearch(_ title: String) async throws -> [String: Any] {
+        var url = URLComponents(string: "https://mesh.if.iqiyi.com/portal/lw/search/homePageV3")!
+        url.queryItems = ["key": title, "current_page": "1", "mode": "1", "source": "input", "pcv": "13.074.22699",
+            "version": "13.074.22699", "pageNum": "1", "pageSize": "25", "pu": "", "u": UUID().uuidString,
+            "userVip": "0", "vipType": "-1", "osShortName": "win10"].map { URLQueryItem(name: $0.key, value: $0.value) }
+        return try await http.json(url.url!, referer: "https://www.iqiyi.com/")
+    }
+
+    /// A manual pick can disambiguate seasons and named variety-show parts. Keep the real
+    /// titles, since the directory may number the newest episode first.
+    func manualAlbums(_ query: String, source: DanmakuProvider) async throws -> [CatalogDanmakuAnime: [CatalogDanmakuEpisode]] {
+        let root = try await iqiyiSearch(query)
+        let key = CatalogDanmakuMatcher.normalized(query)
+        var results: [CatalogDanmakuAnime: [CatalogDanmakuEpisode]] = [:]
+        var seen = Set<URL>()
+        for album in Self.albums(root) {
+            guard let raw = album["title"] as? String else { continue }
+            let title = HTMLText.plain(raw)
+            guard !key.isEmpty, CatalogDanmakuMatcher.normalized(title).contains(key) else { continue }
+            let year = (album["year"] as? [String: Any])?["value"] as? String
+            for track in Self.iqiyiTracks(album) {
+                guard let page = track.page, seen.insert(page).inserted else { continue }
+                let platform = CatalogDanmakuMatcher.episodeSource(title: "", url: page)
+                guard source == .automatic || platform == source.rawValue else { continue }
+                let id = String(describing: album["qipuId"] ?? title)
+                let show = CatalogDanmakuAnime(id: "official-" + platform + "-" + id, title: title, source: platform, year: year)
+                results[show, default: []].append(CatalogDanmakuEpisode(id: page.absoluteString, title: track.title, source: platform, url: page))
+            }
+        }
+        return results
+    }
+
+    private static func albums(_ root: [String: Any]) -> [[String: Any]] {
         let templates = (root["data"] as? [String: Any])?["templates"] as? [[String: Any]] ?? []
-        let albums = templates.flatMap { item -> [[String: Any]] in
+        return templates.flatMap { item -> [[String: Any]] in
             if let album = item["albumInfo"] as? [String: Any] { return [album] }
             return item["intentAlbumInfos"] as? [[String: Any]] ?? []
         }
-        let matches = albums.filter { album in
+    }
+    public static func parseIQiyi(_ root: [String: Any], context: PlaybackHistoryContext) -> DanmakuMapping? {
+        let matches = albums(root).filter { album in
             guard let title = album["title"] as? String,
                   CatalogDanmakuMatcher.sameWork(HTMLText.plain(title), context.videoName) else { return false }
             let year = (album["year"] as? [String: Any])?["value"] as? String ?? album["superscript"] as? String

@@ -139,9 +139,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/invalid.json': return self.send('{invalid JSON')
         if path == '/empty.m3u': return self.send('#EXTM3U', mime='audio/x-mpegurl')
         if path == '/failure.m3u': return self.send('Unavailable',503,'text/plain')
-        if path == '/live.m3u':
+        if path == '/long-live.json':
+            return self.send({'sites': [], 'lives': [{'name': '长频道列表', 'url': base + '/long-live.m3u'}]})
+        if path in ('/live.m3u', '/long-live.m3u'):
             lines=['#EXTM3U']
-            for i in range(1,19):
+            for i in range(1, 1001 if path == '/long-live.m3u' else 19):
                 group=['新闻','电影','Sports'][i%3]
                 lines += [f'#EXTINF:-1 tvg-logo="{base}/poster.png" group-title="{group}",测试频道 {i:02d}',f'{base}/clip.mp4?channel={i}']
             lines += ['#EXTINF:-1 group-title="故障测试",无法播放的频道',base+'/missing.mp4']

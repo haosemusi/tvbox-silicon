@@ -1,0 +1,145 @@
+--- a/Package.swift
++++ b/Package.swift
+@@ -6,5 +6,5 @@
+     name: "AetherEngine",
+     platforms: [
+-        .iOS("17.4"),
++        .iOS("17.0"),
+         .tvOS("17.4"),
+         .macOS("14.4"),
+--- a/Sources/AetherEngine/Audio/AudioRouteDescription.swift
++++ b/Sources/AetherEngine/Audio/AudioRouteDescription.swift
+@@ -28,6 +28,12 @@
+         let session = AVAudioSession.sharedInstance()
+         let ports = session.currentRoute.outputs.map(portDescription).joined(separator: ", ")
++        let rendering: String
++        if #available(iOS 17.2, *) {
++            rendering = renderingModeName(session.renderingMode)
++        } else {
++            rendering = "unavailable"
++        }
+         return "output=\(session.outputNumberOfChannels) preferred=\(session.preferredOutputNumberOfChannels) "
+-            + "max=\(session.maximumOutputNumberOfChannels) rendering=\(renderingModeName(session.renderingMode)) "
++            + "max=\(session.maximumOutputNumberOfChannels) rendering=\(rendering) "
+             + "multichannelContent=\(session.supportsMultichannelContent) ports=[\(ports)] "
+             + "latency=\(String(format: "%.0f", session.outputLatency * 1000))ms "
+@@ -77,7 +83,10 @@
+             EngineLog.emit("[AetherEngine] audioRoute changed reason=\(reason) \(route)", category: .engine)
+         }
+-        for (name, what) in [(AVAudioSession.renderingModeChangeNotification, "rendering mode"),
+-                             (AVAudioSession.renderingCapabilitiesChangeNotification, "rendering capabilities"),
+-                             (AVAudioSession.spatialPlaybackCapabilitiesChangedNotification, "spatial playback")] {
++        var changes = [(AVAudioSession.spatialPlaybackCapabilitiesChangedNotification, "spatial playback")]
++        if #available(iOS 17.2, *) {
++            changes.append((AVAudioSession.renderingModeChangeNotification, "rendering mode"))
++            changes.append((AVAudioSession.renderingCapabilitiesChangeNotification, "rendering capabilities"))
++        }
++        for (name, what) in changes {
+             _ = NotificationCenter.default.addObserver(forName: name, object: session, queue: nil) { _ in
+                 guard let route = current() else { return }
+--- a/Sources/AetherEngine/Native/SoftwarePlaybackHost.swift
++++ b/Sources/AetherEngine/Native/SoftwarePlaybackHost.swift
+@@ -328,5 +328,5 @@
+     /// newest frame enqueued, which a layer that is not on screen is all there is of.
+     func displayedFrame() -> CVPixelBuffer? {
+-        if #available(visionOS 1.1, *),
++        if #available(iOS 17.4, visionOS 1.1, *),
+            let shown = renderer.displayLayer.sampleBufferRenderer.displayedPixelBuffer() {
+             return shown
+@@ -1068,5 +1068,5 @@
+     /// #315: publish the renderer layer's own `readyForDisplay` as `isVideoReadyForDisplay`.
+     /// AVFoundation posts a notification for it rather than supporting KVO, and it arrived in
+-    /// tvOS/iOS 17.4, macOS 14.4 and visionOS 1.1. Only visionOS still has a floor below that (1.0).
++    /// tvOS/iOS 17.4, macOS 14.4 and visionOS 1.1. iOS 17.0–17.3 and visionOS 1.0 need the fallback.
+     /// Where it is missing the fallback is the first frame handed to the renderer
+     /// (`disarmedFallbackFirstFrame`), which is one hop earlier than presentation and is documented as
+@@ -1077,5 +1077,5 @@
+     private func armReadyForDisplayObserver() {
+         disarmReadyForDisplayObserver()
+-        guard #available(visionOS 1.1, *) else { return }
++        guard #available(iOS 17.4, visionOS 1.1, *) else { return }
+         let layer = renderer.displayLayer
+         readyForDisplayObserver = NotificationCenter.default.addObserver(
+@@ -1104,10 +1104,10 @@
+     }
+
+-    /// #315 fallback below visionOS 1.1, the one floor that predates `readyForDisplay` on the layer,
++    /// #315 fallback on iOS 17.0–17.3 and visionOS 1.0. The layer lacks `readyForDisplay`,
+     /// so the first frame the decoder hands the renderer is the closest observable. Called off-main.
+     /// Mirrors the observer's list exactly: a platform named there and not here would get neither the
+     /// notification nor the fallback, so it would never publish readiness at all.
+     nonisolated private func noteFirstFrameEnqueuedForDisplayFallback() {
+-        guard #unavailable(visionOS 1.1) else { return }
++        guard #unavailable(iOS 17.4, visionOS 1.1) else { return }
+         Task { @MainActor [weak self] in self?.isVideoReadyForDisplay = true }
+     }
+@@ -5682,5 +5682,5 @@
+             // #344: `*` is visionOS's declared floor (1.0), not "anything newer", and
+             // isReadyForDisplay arrived in 1.1. Name the platform or the visionOS build breaks.
+-            if #available(visionOS 1.1, *) {
++            if #available(iOS 17.4, visionOS 1.1, *) {
+                 r4d = layer.isReadyForDisplay ? "y" : "n"
+             } else {
+--- a/Sources/AetherEngine/Renderer/SampleBufferRenderer.swift
++++ b/Sources/AetherEngine/Renderer/SampleBufferRenderer.swift
+@@ -90,9 +90,9 @@
+     /// Switches arrival-order handover on for a stream of `frameRate` frames per second, or off with
+     /// nil. Stays off without a usable rate, since the floor walks the frame grid and a wrong grid
+-    /// would promise past frames still to come, and on visionOS 1.0, which has no expectation API.
++    /// would promise past frames still to come, and on iOS 17.0–17.3 and visionOS 1.0, which lack the expectation API.
+     func setArrivalOrderHandover(frameRate: Double?) {
+         reorderLock.lock()
+         defer { reorderLock.unlock() }
+-        if #available(visionOS 1.1, *), let rate = frameRate, Self.arrivalOrderFrameRates.contains(rate) {
++        if #available(iOS 17.4, visionOS 1.1, *), let rate = frameRate, Self.arrivalOrderFrameRates.contains(rate) {
+             arrivalFloor = PresentationFloor(interval: 1 / rate)
+         } else {
+@@ -646,6 +646,6 @@
+     }
+
+-    /// nil only on visionOS 1.0: the metrics accessor arrived in tvOS/iOS 17.4, macOS 14.4 and visionOS
+-    /// 1.1, and visionOS is the one platform whose package floor still sits below it.
++    /// nil on iOS 17.0–17.3 and visionOS 1.0: the metrics accessor arrived in tvOS/iOS 17.4, macOS 14.4 and visionOS
++    /// 1.1.
+     ///
+     /// #313: reads through the completion-handler accessor rather than the async one. A toolchain that
+@@ -658,5 +658,5 @@
+     @MainActor
+     func loadRenderMetrics() async -> RenderMetrics? {
+-        guard #available(visionOS 1.1, *) else { return nil }
++        guard #available(iOS 17.4, visionOS 1.1, *) else { return nil }
+         let renderer = videoRenderer
+         return await withCheckedContinuation { (cont: CheckedContinuation<RenderMetrics?, Never>) in
+@@ -744,5 +744,5 @@
+                 heldFloorPromise = nil
+                 let timeline = _timeline
+-                if let promise, promise.generation == _flushGeneration, #available(visionOS 1.1, *) {
++                if let promise, promise.generation == _flushGeneration, #available(iOS 17.4, visionOS 1.1, *) {
+                     let source = CMTime(seconds: promise.seconds, preferredTimescale: 90_000)
+                     videoRenderer.presentationTimeExpectation =
+@@ -995,5 +995,5 @@
+         flushFrame(pixelBuffer: pixelBuffer, pts: pts, hdr10PlusData: hdr10PlusData,
+                    displayOrderSpacing: step.contiguous)
+-        if let raised = step.raisedFloor, #available(visionOS 1.1, *) {
++        if let raised = step.raisedFloor, #available(iOS 17.4, visionOS 1.1, *) {
+             let source = CMTime(seconds: raised, preferredTimescale: 90_000)
+             // A flush in between dropped this promise along with the frames it covered; setting it
+@@ -1074,5 +1074,5 @@
+         // Arrival order: nothing is held, but a hole in the last GOP would leave the promise below
+         // the tail with no further frame to move it.
+-        if arrivalFloor != nil, #available(visionOS 1.1, *) {
++        if arrivalFloor != nil, #available(iOS 17.4, visionOS 1.1, *) {
+             videoRenderer.presentationTimeExpectation = .none
+         }
+--- a/Sources/AetherEngine/Transcode/VideoTranscoder.swift
++++ b/Sources/AetherEngine/Transcode/VideoTranscoder.swift
+@@ -403,7 +403,6 @@
+
+     private static func makeSession(_ configuration: Configuration) throws -> VTCompressionSession {
+-        // The hardware encoder keys arrived in visionOS 1.1 and the package still allows 1.0. A 1.0 device
+-        // gets no transcode route rather than a session nobody can prove is a hardware one.
+-        guard #available(visionOS 1.1, *) else { throw VideoTranscoderError.notHardwareAccelerated }
++        // Only transcode when the system can require and confirm a hardware encoder.
++        guard #available(iOS 17.4, visionOS 1.1, *) else { throw VideoTranscoderError.notHardwareAccelerated }
+         // The route exists to move work onto the media engine: a software encoder would cost more than
+         // the decode it sits behind, so the session is only ever a hardware one.

@@ -307,6 +307,7 @@
 
 "Done" = "Done";
 "Link" = "Link";
+"No share link was found for this title. Try another source." = "No share link was found for this title. Try another source.";
 "Cloud Links" = "Cloud Links";
 "Scan to open the link." = "Scan to open the link.";
 "Xunlei Drive" = "Xunlei Drive";
@@ -626,7 +627,7 @@
 "Back to search results" = "Back to search results";
 "No danmaku found. Try another title or server." = "No danmaku found. Try another title or server.";
 "Find Danmaku" = "Find Danmaku";
-"Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments." = "Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments.";
+"Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode." = "Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode.";
 "Danmaku server URL" = "Danmaku server URL";
 "Danmaku Service" = "Danmaku Service";
 "Uses a public Dandanplay-compatible service. You can enter your own danmu_api server. Availability depends on the service." = "Uses a public Dandanplay-compatible service. You can enter your own danmu_api server. Availability depends on the service.";
@@ -877,7 +878,7 @@
 "Forward 15 Seconds" = "Forward 15 Seconds";
 "Audio Source" = "Audio Source";
 "Order of Use" = "Order of Use";
-"Tried from the top. Drag ≡ to change the order." = "Tried from the top. Drag ≡ to change the order.";
+"The last working source is tried first. Drag ≡ to change the order and start from the top." = "The last working source is tried first. Drag ≡ to change the order and start from the top.";
 "Opens its page." = "Opens its page.";
 "Stays off until a key is entered." = "Stays off until a key is entered.";
 "Up to %lld requests every 5 minutes." = "Up to %lld requests every 5 minutes.";
@@ -907,7 +908,7 @@
 "Choose another source below." = "Choose another source below.";
 "None of the sources could play this song." = "None of the sources could play this song.";
 "Search Order" = "Search Order";
-"Sources are tried from the top. Changes apply from the next song." = "Sources are tried from the top. Changes apply from the next song.";
+"The last source that played is tried first, then the others in order. Reordering resets this preference." = "The last source that played is tried first, then the others in order. Reordering resets this preference.";
 "Reset to Recommended Order" = "Reset to Recommended Order";
 "Press and hold a source to move it." = "Press and hold a source to move it.";
 "Open in Video Player" = "Open in Video Player";
@@ -1597,8 +1598,6 @@
 "Top Charts" = "Top Charts";
 "Recommended Playlists" = "Recommended Playlists";
 "New Albums" = "New Albums";
-"Top Songs" = "Top Songs";
-"No Albums" = "No Albums";
 "Recommended Artists" = "Recommended Artists";
 "More Charts" = "More Charts";
 "Add from File…" = "Add from File…";
@@ -2311,7 +2310,6 @@
 "Sunset" = "Sunset";
 "Songti" = "Songti";
 "Kaiti" = "Kaiti";
-"Custom Font" = "Custom Font";
 "Upload Font…" = "Upload Font…";
 "Replace Font…" = "Replace Font…";
 "Remove Custom Font" = "Remove Custom Font";
@@ -2348,7 +2346,18 @@
 "Program Guide" = "Program Guide";
 "Now On" = "Now On";
 "Coming Up" = "Coming Up";
-"An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide." = "An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide.";
+"Primary Address" = "Primary Address";
+"Backup Address %lld" = "Backup Address %lld";
+"Add Backup Address" = "Add Backup Address";
+"Enter a valid program guide URL." = "Enter a valid program guide URL.";
+"Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide." = "Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide.";
+"Channels" = "Channels";
+"Programs" = "Programs";
+"%lld/%lld Lines" = "%lld/%lld Lines";
+"Channels & Guide" = "Channels & Guide";
+"No Channels" = "No Channels";
+"Upcoming" = "Upcoming";
+"Replay" = "Replay";
 
 /* Settings › App Icon */
 "App Icon" = "App Icon";
@@ -2587,6 +2596,7 @@
 "You've already redeemed this code." = "You've already redeemed this code.";
 "You've been signed out. Sign in again." = "You've been signed out. Sign in again.";
 "Profiles" = "Profiles";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "Subscriptions are refreshing — profile switching will be available when it finishes.";
 "Main Profile" = "Main Profile";
 "Profile" = "Profile";
 "Add Profile" = "Add Profile";
@@ -2715,7 +2725,6 @@
 "All these songs are already in “%@”." = "All these songs are already in “%@”.";
 "Imported %lld songs into “%@”." = "Imported %lld songs into “%@”.";
 "Add to Playlist" = "Add to Playlist";
-"Added to “%@”" = "Added to “%@”";
 "Already in “%@”" = "Already in “%@”";
 "Moved to “%@”" = "Moved to “%@”";
 "New Playlist" = "New Playlist";
@@ -3511,7 +3520,7 @@
 "That code isn't right." = "That code isn't right.";
 "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen.";
 "Subscription or live playlist URL" = "Subscription or live playlist URL";
-"Program guide (EPG) URL (optional)" = "Program guide (EPG) URL (optional)";
+"Program guide (EPG) URLs (optional, one per line)" = "Program guide (EPG) URLs (optional, one per line)";
 "Enter a subscription URL." = "Enter a subscription URL.";
 "Sent. Confirm it on the screen to add it." = "Sent. Confirm it on the screen to add it.";
 "Added." = "Added.";
@@ -3646,8 +3655,6 @@
 "plex.tv didn't return a code. Try again." = "plex.tv didn't return a code. Try again.";
 
 /* Music platform accounts */
-"Kugou Music" = "Kugou Music";
-"Qishui Music" = "Qishui Music";
 "Bodian Music" = "Bodian Music";
 "Music Account" = "Music Account";
 "Music Platform Accounts" = "Music Platform Accounts";

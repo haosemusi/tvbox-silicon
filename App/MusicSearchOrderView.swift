@@ -20,8 +20,8 @@ import TVCore
 
     func items(channelsOnly: Bool) -> [MusicProviderID] { channelsOnly ? channelItems : items }
 
-    static var footer: String { L10n.text("Sources are tried from the top. Changes apply from the next song.") }
-    static var dragFooter: String { L10n.text("Tried from the top. Drag ≡ to change the order.") }
+    static var footer: String { L10n.text("The last source that played is tried first, then the others in order. Reordering resets this preference.") }
+    static var dragFooter: String { L10n.text("The last working source is tried first. Drag ≡ to change the order and start from the top.") }
     static var ownSongsNote: String { L10n.text("Servers, Local Music and extensions play only their own songs, so they aren't listed.") }
 
     private static func listed(_ provider: MusicProviderID) -> Bool {

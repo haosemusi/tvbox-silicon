@@ -60,6 +60,52 @@ public struct MobilePiPState: Sendable, Equatable {
     }
 }
 
+/// Automatic PiP needs a frame before the app leaves. A live quality switch replaces the item
+/// within the same session, so only a frame taken from that item can replace the player's layer.
+public enum LivePiPStandby: Equatable, Sendable {
+    case off, waiting, capturing(ObjectIdentifier), ready(ObjectIdentifier)
+
+    public var usesPlayerLayer: Bool {
+        switch self {
+        case .waiting, .capturing: true
+        case .off, .ready: false
+        }
+    }
+
+    public func updated(enabled: Bool, item: ObjectIdentifier?, playing: Bool) -> Self {
+        guard enabled else { return .off }
+        guard let item else { return .waiting }
+        if self == .ready(item) { return self }
+        return playing ? .capturing(item) : .waiting
+    }
+}
+
+/// A live overlay can redraw the same video frame for each incoming comment. Only new frames
+/// from the player count as progress. Allow a short gap before reconnecting the video output once.
+public struct LivePiPRecovery: Sendable {
+    public enum Action: Sendable { case redraw, reattach }
+    private var suspended = false
+    private var missingSince: Double?
+    private var reattached = false
+
+    public init() {}
+
+    public mutating func sample(suspended: Bool, playing: Bool, newFrame: Bool, now: Double) -> Action? {
+        let resumed = self.suspended && !suspended
+        self.suspended = suspended
+        if suspended || !playing || newFrame || resumed {
+            missingSince = nil
+            reattached = false
+            return resumed ? .redraw : nil
+        }
+        guard !reattached else { return nil }
+        guard let since = missingSince else { missingSince = now; return nil }
+        guard now - since >= 3 else { return nil }
+        reattached = true
+        return .reattach
+    }
+}
+
 /// What a player does with its session coming back from the floating window. The queue can move the window on to the
 /// next episode by itself, and only the window follows it then: the player still shows the episode it had (#4519).
 public enum FloatingReturn: Equatable, Sendable {

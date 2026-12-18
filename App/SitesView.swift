@@ -377,6 +377,9 @@ struct SitesView: View {
                         }
                     }
                 }.pageContainer()
+                #if os(iOS)
+                .tabBarClearance()
+                #endif
                 #if !os(tvOS)
                 // The page's top, for a change of group to go back to.
                 .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.pageTop) }
@@ -3500,7 +3503,7 @@ struct VideoDetailView: View {
     @State private var detail: Video?
     /// Filled after the detail and its episode names are already on screen.
     @State private var episodeInfoTask: Task<Void, Never>?
-    @State private var cloudLinksTask: Task<Void, Never>?
+    @State private var showMissingCloudLinks = false
     /// Short labels (第1集) for lines whose episode names are file names, by episode id (#318). Display only.
     @State private var episodeLabels: [Episode.ID: String] = [:]
     /// Resolution and size read from file names (4K · 5.2G, #620), or their media badges, under the episodes' names.
@@ -3740,7 +3743,20 @@ struct VideoDetailView: View {
         .onDisappear {
             requestTask?.cancel()
             episodeInfoTask?.cancel()
-            cloudLinksTask?.cancel()
+        }
+        .task(id: detail) {
+            cloudLinks = []
+            let videos = [video] + (detail.map { [$0] } ?? [])
+            let links = await Task.detached(priority: .userInitiated) {
+                CloudShareLink.resourceLinks(in: videos)
+            }.value
+            guard !Task.isCancelled else { return }
+            cloudLinks = links
+        }
+        .alert(L10n.text("Cloud Links"), isPresented: $showMissingCloudLinks) {
+            Button(L10n.text("Done"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("No share link was found for this title. Try another source."))
         }
         .task(id: looksUpTMDB ? detail?.id ?? "" : nil) { await startTMDB() }
         .task(id: shouldFindSourceSeasons) { await findSourceSeasons() }
@@ -3888,6 +3904,7 @@ struct VideoDetailView: View {
                         Button { changeSource() } label: { Label(L10n.text("Change Source"), systemImage: "magnifyingglass") }
                             .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
                             .accessibilityIdentifier("detail.searchOtherSources")
+                        cloudLinkButton
                         Button { dismiss() } label: { Label(L10n.text("Go back"), systemImage: "chevron.backward") }
                             .buttonStyle(DiscoverTVActionStyle(height: 82, font: 28))
                             .accessibilityIdentifier("detail.goBack")
@@ -4099,21 +4116,11 @@ struct VideoDetailView: View {
     /// The page shows the detail and its episode names first. Labels, media facts and cloud links fill in afterwards.
     private func refreshDetailAuxiliaries(for value: Video) {
         episodeInfoTask?.cancel()
-        cloudLinksTask?.cancel()
         episodeLabels = [:]
         episodeDetails = [:]
         lineTags = [:]
-        cloudLinks = []
         let episodes = value.episodes
         episodeInfoTask = Task { await workOutEpisodeInfo(episodes) }
-        let videos = [video, value]
-        cloudLinksTask = Task {
-            let links = await Task.detached(priority: .userInitiated) { () -> [CloudShareLink] in
-                CloudShareLink.resourceLinks(in: videos)
-            }.value
-            guard !Task.isCancelled, detail == value else { return }
-            cloudLinks = links
-        }
     }
     /// The video's own name and remarks (「4K 杜比视界」) with what the line shown says: the badges under the title.
     private var mediaBadges: (resolution: String?, others: [MediaBadge]) {
@@ -4559,6 +4566,7 @@ struct VideoDetailView: View {
             HStack(spacing: 10) {
                 videoFavoriteButton
                 searchOtherSourcesButton()
+                cloudLinkButton
             }
             #endif
         }
@@ -4591,18 +4599,21 @@ struct VideoDetailView: View {
     }
     @ViewBuilder private var cloudLinkButton: some View {
         #if os(tvOS)
-        if !cloudLinks.isEmpty {
-            Button { showingCloudLinks = true } label: { Text(Image(systemName: "link")).font(.headline).fixedSize() }
-                .controlButton().appControlSize(.large)
-                .accessibilityLabel(L10n.text("Cloud Links")).accessibilityIdentifier("detail.cloudLinks")
-        }
+        Button(action: openCloudLinks) { Text(Image(systemName: "link")).font(.headline).fixedSize() }
+            .controlButton().appControlSize(.large)
+            .accessibilityLabel(L10n.text("Cloud Links")).accessibilityIdentifier("detail.cloudLinks")
         #else
         copyLinkAction { Text(Image(systemName: copyLinkSymbol)).font(.headline).fixedSize() }
             .controlButton().appControlSize(.large)
         #endif
     }
 
-    #if !os(tvOS)
+    #if os(tvOS)
+    private func openCloudLinks() {
+        if cloudLinks.isEmpty { showMissingCloudLinks = true }
+        else { showingCloudLinks = true }
+    }
+    #else
     private var copyLinkSymbol: String { copiedDriveLink ? "checkmark" : "doc.on.doc" }
     private var copyLinkTitle: String { L10n.text(copiedDriveLink ? "Copied" : "Copy Link") }
 
@@ -4628,6 +4639,8 @@ struct VideoDetailView: View {
                     }
                 } label: { label() }
                 .menuStyle(.button).menuIndicator(.hidden)
+            } else {
+                Button { showMissingCloudLinks = true } label: { label() }
             }
         }
         .accessibilityLabel(copyLinkTitle).accessibilityIdentifier("detail.cloudLinks").help(copyLinkTitle)
@@ -5744,6 +5757,7 @@ extension VideoDetailView {
         #endif
         if let embed {
             changeSourceButton(embed)
+            cloudLinkButton
         }
         if let seasonControl = embed?.seasonControl {
             seasonControl
@@ -6239,6 +6253,7 @@ extension VideoDetailView {
                 .glassPill()
                 .accessibilityHint(L10n.text("Change Source"))
                 .accessibilityIdentifier("discover.sources.change")
+                cloudLinkButton
                 if let seasonControl = embed.seasonControl {
                     seasonControl
                 } else {
@@ -6952,10 +6967,8 @@ extension VideoDetailView {
                         tvPlate("magnifyingglass", caption: L10n.text("Change Source"), id: "detail.searchOtherSources", focus: .search) {
                             changeSource()
                         }
-                        if !cloudLinks.isEmpty {
-                            tvPlate("link", caption: L10n.text("Link"), id: "detail.cloudLinks", focus: .cloudLinks) { showingCloudLinks = true }
-                                .accessibilityLabel(L10n.text("Cloud Links"))
-                        }
+                        tvPlate("link", caption: L10n.text("Link"), id: "detail.cloudLinks", focus: .cloudLinks) { openCloudLinks() }
+                            .accessibilityLabel(L10n.text("Cloud Links"))
                     }
                 }
                 .frame(width: TVDetailMetrics.actionsWidth)

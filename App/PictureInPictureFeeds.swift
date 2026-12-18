@@ -5,6 +5,7 @@ import CoreText
 import Observation
 import TVCore
 import UIKit
+import VideoToolbox
 
 /// A picture Picture in Picture shows instead of the player's layer (`PictureInPictureSource`): a sample-buffer layer,
 /// with the window's play, pause and skip buttons and its time bar wired to the session. AVKit asks from its own
@@ -187,9 +188,10 @@ import UIKit
 
 /// Subtitles the app draws and danmaku in Picture in Picture (#6068, #6506, #2733). The window shows one layer's picture,
 /// and the player's layer has neither in it. With such subtitles or comments on, the window's source is this layer
-/// instead: while the window is up, and only then, AVPlayer's frames are scaled down (at most 1280x720, on the GPU) and
-/// the lines and comments drawn on them, on a queue of its own. With the window down nothing runs, and the layer, over
-/// the player's picture, stays empty and clear.
+/// instead: while the window is up, and only then, AVPlayer's frames are scaled down (at most 1280x720) and
+/// the lines and comments drawn on them, on a queue of its own. For automatic live PiP the layer holds one frame
+/// behind the player until the window opens. Live streams use VideoToolbox for scaling so a failed
+/// transfer can fall back to the decoded frame.
 @MainActor final class OverlayPictureInPictureFeed: PictureInPictureFeed {
     private let layer: AVSampleBufferDisplayLayer
     private let painter: OverlayPainter
@@ -197,6 +199,12 @@ import UIKit
         didSet { if showsDanmaku != oldValue, running { watch() } }
     }
     private var running = false
+    private var snapshot: Task<Void, Never>?
+    private var standby = LivePiPStandby.off
+    var preparesLivePicture = false {
+        didSet { if oldValue != preparesLivePicture { prepareLivePicture(installing: true) } }
+    }
+    private var liveWatch: Task<Void, Never>?
     private var observations: [NSKeyValueObservation] = []
     private var itemObservation: NSKeyValueObservation?
     private var jumps: NSObjectProtocol?
@@ -226,24 +234,74 @@ import UIKit
     }
 
     override var displayLayer: AVSampleBufferDisplayLayer { layer }
-    /// Empty and clear until `willStart`; the painter's first frame follows within a tick (33 ms).
+    /// A standby frame doesn't count here. Leaving the app must still start continuous drawing.
     override var hasPicture: Bool { painter.drewFrame }
+
+    /// AVKit can check the source before willResignActive. Keep the player's own layer as the
+    /// source until the new quality has actually supplied a frame to the overlay layer.
+    var waitingForLivePicture: Bool { standby.usesPlayerLayer }
+
+    private func prepareLivePicture(installing: Bool = false) {
+        guard !running else { return }
+        let player = session?.player
+        let current = player?.currentItem
+        let next = standby.updated(enabled: preparesLivePicture && session?.isLive == true,
+                                   item: current.map(ObjectIdentifier.init), playing: player?.timeControlStatus == .playing)
+        guard next != standby else { return }
+        let previous = standby
+        standby = next
+        snapshot?.cancel(); snapshot = nil
+        if !installing, previous.usesPlayerLayer != next.usesPlayerLayer { onSourceChange?() }
+        // A cancelled grab may already have enqueued its frame while waiting for display.
+        switch previous {
+        case .ready, .capturing: layer.flushAndRemoveImage()
+        case .off, .waiting: break
+        }
+        guard case .capturing(let id) = next, let current else { return }
+        snapshot = Task { [weak self] in
+            let frame = await FrameSaver.frame(of: current, paused: false)
+            guard let self, !Task.isCancelled, standby == next, current === session?.player.currentItem else { return }
+            defer { if !Task.isCancelled { snapshot = nil } }
+            var format: CMVideoFormatDescription?
+            guard let frame, let sample = OverlayPainter.sample(frame, at: current.currentTime(), immediately: true, format: &format) else {
+                standby = .waiting
+                return
+            }
+            layer.sampleBufferRenderer.enqueue(sample)
+            if #available(iOS 17.4, *) {
+                // Enqueue returns before the layer can display the frame. Keep native PiP available meanwhile.
+                for _ in 0..<20 where !layer.isReadyForDisplay {
+                    do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
+                }
+                guard current === session?.player.currentItem, layer.isReadyForDisplay else {
+                    standby = .waiting
+                    layer.flushAndRemoveImage()
+                    return
+                }
+            }
+            standby = .ready(id)
+            onSourceChange?()
+        }
+    }
 
     override func playbackChanged() {
         guard let player = session?.player else { return }
         let duration = player.currentItem?.duration.seconds ?? 0
         report(paused: player.timeControlStatus == .paused, duration: duration.isFinite ? max(0, duration) : 0)
+        prepareLivePicture()
     }
 
     private func itemChanged() {
         let item = session?.player.currentItem
         itemObservation = item?.observe(\.duration) { [weak self] _, _ in Task { @MainActor [weak self] in self?.playbackChanged() } }
         playbackChanged()
-        if running { follow(item) }
+        if running, self.item !== item { follow(item) }
     }
 
     override func willStart() {
         guard !running, let session else { return }
+        snapshot?.cancel(); snapshot = nil
+        standby = .off
         running = true
         let player = session.player
         // AVPlayer keeps decoding in the background only for its own layer's window; this window shows another layer.
@@ -259,19 +317,41 @@ import UIKit
         }
         painter.setRate(Double(player.rate))
         watch()
-        painter.start()
+        painter.start(live: session.isLive)
         Diagnostics.shared.record(.info, "player", "Picture in Picture overlays on danmaku=\(showsDanmaku)")
+    }
+
+    /// The player screen can be gone. Keep the window and sound running even if its video output needs replacing.
+    func watchLivePicture(_ controller: AVPictureInPictureController) {
+        guard running, session?.isLive == true, liveWatch == nil else { return }
+        liveWatch = Task { [weak self, weak controller] in
+            var recovery = LivePiPRecovery()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, running, let controller, let session, session.isLive else { return }
+                guard controller.isPictureInPictureActive || controller.isPictureInPictureSuspended,
+                      let item, item === session.player.currentItem else { continue }
+                let playing = session.player.timeControlStatus == .playing && item.status == .readyToPlay
+                guard let action = recovery.sample(suspended: controller.isPictureInPictureSuspended, playing: playing,
+                                                   newFrame: painter.takeNewFrame(), now: ProcessInfo.processInfo.systemUptime) else { continue }
+                if action == .reattach { follow(item) }
+                painter.jumped(to: item.currentTime().seconds)
+                Diagnostics.shared.record(.info, "player", "Live PiP overlays \(action)")
+            }
+        }
     }
 
     override func didStop() {
         guard running else { return }
         running = false
+        liveWatch?.cancel(); liveWatch = nil
         painter.stop()
         follow(nil)
         if let jumps { NotificationCenter.default.removeObserver(jumps); self.jumps = nil }
         if let policy, let player = session?.player { player.audiovisualBackgroundPlaybackPolicy = policy }
         policy = nil
         layer.flushAndRemoveImage()
+        prepareLivePicture()
     }
 
     /// Takes the frames of `item` (nil: none).
@@ -377,10 +457,14 @@ private final class OverlayPainter: @unchecked Sendable {
     private var changed = false
     private var rate = 1.0
     private var flushes = false
-    /// A frame went to the layer since `start`.
     private var drew = false
+    /// Only a new video frame counts. Moving comments can redraw a stale frame indefinitely.
+    private var newFrame = false
     // On `queue` only.
     private var timer: DispatchSourceTimer?
+    private var flushing = false
+    private var live = false
+    private var transfer: VTPixelTransferSession?
     private var last: CVPixelBuffer?
     private var pool: CVPixelBufferPool?
     private var poolSize = CGSize.zero
@@ -394,7 +478,7 @@ private final class OverlayPainter: @unchecked Sendable {
     }
 
     func setOutput(_ output: AVPlayerItemVideoOutput?, timed: Bool = false) {
-        lock.withLock { self.output = output; self.timed = timed; flushes = true }
+        lock.withLock { self.output = output; self.timed = timed; flushes = true; newFrame = false }
     }
 
     func set(_ overlays: Overlays) {
@@ -413,10 +497,12 @@ private final class OverlayPainter: @unchecked Sendable {
         lock.withLock { flushes = true; changed = true }
     }
 
-    func start() {
+    func start(live: Bool) {
         lock.withLock { drew = false }
         queue.async { [self] in
             guard timer == nil else { return }
+            self.live = live
+            if live { VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &transfer) }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now(), repeating: .milliseconds(33), leeway: .milliseconds(5))
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -427,29 +513,40 @@ private final class OverlayPainter: @unchecked Sendable {
 
     /// The layer has had a frame since `start`: a window can open on it.
     var drewFrame: Bool { lock.withLock { drew } }
+    func takeNewFrame() -> Bool { lock.withLock { defer { newFrame = false }; return newFrame } }
 
     func stop() {
         lock.withLock { drew = false }
         queue.async { [self] in
             timer?.cancel(); timer = nil
+            transfer = nil
             last = nil; pool = nil; poolSize = .zero; format = nil; text = nil
         }
     }
 
     private func tick() {
+        guard !flushing else { return }
         let (output, timed, flushes) = lock.withLock { () -> (AVPlayerItemVideoOutput?, Bool, Bool) in
             defer { self.flushes = false }
             return (self.output, self.timed, self.flushes)
         }
-        if flushes { renderer.flush() }
         guard let output else { return }
+        if (flushes && drewFrame) || renderer.requiresFlushToResumeDecoding || renderer.status == .failed {
+            // A flush can commit a UIKit layout transaction. Hold back new frames until it has finished.
+            flushing = true
+            DispatchQueue.main.async { [self] in
+                renderer.flush()
+                queue.async { [self] in flushing = false }
+            }
+            return
+        }
         // A frame a little ahead of now, so it is in the layer before its time comes.
         let time = output.itemTime(forHostTime: CACurrentMediaTime() + 0.03)
         var shown = CMTime.invalid
         if output.hasNewPixelBuffer(forItemTime: time),
            let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &shown) {
             last = buffer
-            lock.withLock { changed = false }
+            lock.withLock { changed = false; newFrame = true }
             draw(buffer, at: shown.isValid ? shown : time, immediately: !timed)
         } else if let last, lock.withLock({ defer { changed = false }; return changed }) {
             // Paused, or between frames: new lines show on the frame already there.
@@ -460,10 +557,21 @@ private final class OverlayPainter: @unchecked Sendable {
     private func draw(_ source: CVPixelBuffer, at time: CMTime, immediately: Bool) {
         let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
         let size = PictureInPictureFrame.size(width: width, height: height)
-        guard size.width > 0, let target = buffer(size) else { return }
-        let image = CIImage(cvPixelBuffer: source)
-            .transformed(by: CGAffineTransform(scaleX: size.width / CGFloat(width), y: size.height / CGFloat(height)))
-        context.render(image, to: target, bounds: CGRect(origin: .zero, size: size), colorSpace: space)
+        guard size.width > 0, let target = buffer(size) else {
+            if live { enqueue(source, at: time, immediately: immediately) }
+            return
+        }
+        if live {
+            // Core Image's GPU render has no success result. While hidden, never hand the window an
+            // unwritten buffer: use the decoded frame itself if scaling for the overlays is unavailable.
+            guard let transfer, VTPixelTransferSessionTransferImage(transfer, from: source, to: target) == noErr else {
+                return enqueue(source, at: time, immediately: immediately)
+            }
+        } else {
+            let image = CIImage(cvPixelBuffer: source)
+                .transformed(by: CGAffineTransform(scaleX: size.width / CGFloat(width), y: size.height / CGFloat(height)))
+            context.render(image, to: target, bounds: CGRect(origin: .zero, size: size), colorSpace: space)
+        }
         paint(target, size: size, time: time.seconds)
         enqueue(target, at: time, immediately: immediately)
     }
@@ -554,24 +662,29 @@ private final class OverlayPainter: @unchecked Sendable {
     }
 
     private func enqueue(_ buffer: CVPixelBuffer, at time: CMTime, immediately: Bool) {
+        guard let sample = Self.sample(buffer, at: time, immediately: immediately, format: &format) else { return }
+        renderer.enqueue(sample)
+        lock.withLock { drew = true }
+    }
+
+    static func sample(_ buffer: CVPixelBuffer, at time: CMTime, immediately: Bool,
+                       format: inout CMVideoFormatDescription?) -> CMSampleBuffer? {
         if format == nil || !CMVideoFormatDescriptionMatchesImageBuffer(format!, imageBuffer: buffer) {
             format = nil
             CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescriptionOut: &format)
         }
-        guard let format else { return }
+        guard let format else { return nil }
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: buffer, formatDescription: format,
-                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return }
+                                                       sampleTiming: &timing, sampleBufferOut: &sample) == noErr, let sample else { return nil }
         if immediately, let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true),
            CFArrayGetCount(attachments) > 0 {
             let first = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(first, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
                                  Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
-        if renderer.status == .failed { renderer.flush() }
-        renderer.enqueue(sample)
-        lock.withLock { drew = true }
+        return sample
     }
 }
 #endif

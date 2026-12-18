@@ -394,14 +394,22 @@ import UniformTypeIdentifiers
     }
 }
 
-/// Finding comments by hand over the playing video. On Apple TV it opens from the player's Danmaku menu (#1089).
+enum PlayerDanmakuPanel: String, Identifiable {
+    case search, settings
+    var id: String { rawValue }
+}
+
+/// The player opens search and settings separately. The combined panel is also used by QA.
 struct CatalogDanmakuSettingsView: View {
     let model: CatalogDanmakuModel
     let channelName: String
+    var panel: PlayerDanmakuPanel? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
     @State private var keyword = ""
+    @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
+    @State private var officialPages: [CatalogDanmakuAnime: [CatalogDanmakuEpisode]] = [:]
     @State private var animes: [CatalogDanmakuAnime] = []
     @State private var episodes: [CatalogDanmakuEpisode] = []
     @State private var selectedAnime: CatalogDanmakuAnime?
@@ -421,129 +429,133 @@ struct CatalogDanmakuSettingsView: View {
         NavigationStack {
             ScrollViewReader { proxy in
                 Form {
-                    #if !os(tvOS)
-                    DanmakuServiceSettings()
-                    #endif
-                    Section {
-                        Text(status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("danmaku.status")
-                        Button(L10n.text("Retry automatic matching")) { cancelWork(); model.retryAutomatic() }.disabled(model.context == nil)
-                        if !model.track.isEmpty {
-                            Text(model.track).font(.subheadline)
-                            Text(model.source + (model.fromCache ? " · " + L10n.text("From local cache") : "")).font(.caption).foregroundStyle(.secondary)
-                            Text(L10n.text("Loaded %lld comments", model.comments.count)).foregroundStyle(.secondary)
-                            #if os(tvOS)
-                            Text(L10n.text("Time Offset: %@ s", String(format: "%+.1f", model.offset)))
-                            #else
-                            Stepper(value: $model.offset, in: -300...300, step: 0.5) {
+                    if panel != .search {
+                        #if !os(tvOS)
+                        DanmakuServiceSettings()
+                        #endif
+                        Section {
+                            Text(status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("danmaku.status")
+                            Button(L10n.text("Retry automatic matching")) { cancelWork(); model.retryAutomatic() }.disabled(model.context == nil)
+                            if !model.track.isEmpty {
+                                Text(model.track).font(.subheadline)
+                                Text(model.source + (model.fromCache ? " · " + L10n.text("From local cache") : "")).font(.caption).foregroundStyle(.secondary)
+                                Text(L10n.text("Loaded %lld comments", model.comments.count)).foregroundStyle(.secondary)
+                                #if os(tvOS)
                                 Text(L10n.text("Time Offset: %@ s", String(format: "%+.1f", model.offset)))
-                            }
-                            #endif
-                            // In an iOS Form a row whose HStack holds several Buttons is one tappable row:
-                            // tapping any of them fired every Button in it, so a single tap added both 5 s and
-                            // 0.5 s (+/-5.5 s) instead of the one pressed (#6882). Borderless gives each Button
-                            // its own hit target and keeps its accent colour; the TV and the Mac never merged them.
-                            HStack {
-                                Button(L10n.text("Advance 5 s")) { shift(by: -5) }
-                                Button(L10n.text("Advance 0.5 s")) { shift(by: -0.5) }
-                            }
-                            #if os(iOS)
-                            .buttonStyle(.borderless)
-                            #endif
-                            HStack {
-                                Button(L10n.text("Delay 0.5 s")) { shift(by: 0.5) }
-                                Button(L10n.text("Delay 5 s")) { shift(by: 5) }
-                                Button(L10n.text("Reset Timing")) { model.offset = 0 }.disabled(model.offset == 0)
-                            }
-                            #if os(iOS)
-                            .buttonStyle(.borderless)
-                            #endif
-                            Text(L10n.text("A positive offset shows comments later. Playback controls stay available."))
-                                .font(.caption).foregroundStyle(.secondary)
-                            Button(L10n.text("Clear Danmaku"), role: .destructive) { cancelWork(); model.clear(keepingContext: true) }
-                        }
-                    } header: { Text(L10n.text("Current Danmaku")) }
-                    Section {
-                        if servers.count > 1 {
-                            #if os(tvOS)
-                            // A form Picker pushes its own selection list on the TV, and pushing one over
-                            // the player's controls closed the whole overlay mid-choice (#3647). A row that
-                            // steps through the servers in place, as Settings > Danmaku does, stays put.
-                            Button {
-                                searchServer = servers[((servers.firstIndex(of: searchServer) ?? 0) + 1) % servers.count]
-                            } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(L10n.text("Search On"))
-                                    Text(DanmakuService.title(for: searchServer)).font(.caption).foregroundStyle(.secondary)
+                                #else
+                                Stepper(value: $model.offset, in: -300...300, step: 0.5) {
+                                    Text(L10n.text("Time Offset: %@ s", String(format: "%+.1f", model.offset)))
                                 }
+                                #endif
+                                // In an iOS Form a row whose HStack holds several Buttons is one tappable row:
+                                // tapping any of them fired every Button in it, so a single tap added both 5 s and
+                                // 0.5 s (+/-5.5 s) instead of the one pressed (#6882). Borderless gives each Button
+                                // its own hit target and keeps its accent colour; the TV and the Mac never merged them.
+                                HStack {
+                                    Button(L10n.text("Advance 5 s")) { shift(by: -5) }
+                                    Button(L10n.text("Advance 0.5 s")) { shift(by: -0.5) }
+                                }
+                                #if os(iOS)
+                                .buttonStyle(.borderless)
+                                #endif
+                                HStack {
+                                    Button(L10n.text("Delay 0.5 s")) { shift(by: 0.5) }
+                                    Button(L10n.text("Delay 5 s")) { shift(by: 5) }
+                                    Button(L10n.text("Reset Timing")) { model.offset = 0 }.disabled(model.offset == 0)
+                                }
+                                #if os(iOS)
+                                .buttonStyle(.borderless)
+                                #endif
+                                Text(L10n.text("A positive offset shows comments later. Playback controls stay available."))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button(L10n.text("Clear Danmaku"), role: .destructive) { cancelWork(); model.clear(keepingContext: true) }
                             }
-                            .accessibilityIdentifier("danmaku.searchServer")
-                            #else
-                            Picker(L10n.text("Search On"), selection: $searchServer) {
-                                ForEach(servers, id: \.self) { Text(DanmakuService.title(for: $0)).tag($0) }
+                        } header: { Text(L10n.text("Current Danmaku")) }
+                    }
+                    if panel != .settings {
+                        Section {
+                            if servers.count > 1 {
+                                #if os(tvOS)
+                                // A form Picker pushes its own selection list on the TV, and pushing one over
+                                // the player's controls closed the whole overlay mid-choice (#3647). A row that
+                                // steps through the servers in place, as Settings > Danmaku does, stays put.
+                                Button {
+                                    searchServer = servers[((servers.firstIndex(of: searchServer) ?? 0) + 1) % servers.count]
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(L10n.text("Search On"))
+                                        Text(DanmakuService.title(for: searchServer)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .accessibilityIdentifier("danmaku.searchServer")
+                                #else
+                                Picker(L10n.text("Search On"), selection: $searchServer) {
+                                    ForEach(servers, id: \.self) { Text(DanmakuService.title(for: $0)).tag($0) }
+                                }
+                                .accessibilityIdentifier("danmaku.searchServer")
+                                #endif
                             }
-                            .accessibilityIdentifier("danmaku.searchServer")
-                            #endif
-                        }
-                        #if os(tvOS)
-                        // On tvOS the row focuses as a unit, so the field never got its own focus and the
-                        // pre-filled title could not be edited — only the Search button worked (#3427).
-                        // Separate rows so focus can land on the field itself.
-                        TextField(L10n.text("Video title"), text: $keyword).onSubmit { search() }.accessibilityIdentifier("danmaku.keyword")
-                        Button(L10n.text("Search")) { search() }.disabled(busy || keyword.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("danmaku.search")
-                        #else
-                        HStack {
+                            #if os(tvOS)
+                            // On tvOS the row focuses as a unit, so the field never got its own focus and the
+                            // pre-filled title could not be edited — only the Search button worked (#3427).
+                            // Separate rows so focus can land on the field itself.
                             TextField(L10n.text("Video title"), text: $keyword).onSubmit { search() }.accessibilityIdentifier("danmaku.keyword")
                             Button(L10n.text("Search")) { search() }.disabled(busy || keyword.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("danmaku.search")
-                        }
-                        #endif
-                        if busy { ProgressView(L10n.text("Loading…")) }
-                        if let error { Text(error).foregroundStyle(.red).font(.callout) }
-                        if let anime = selectedAnime {
-                            Button(L10n.text("Back to search results")) { cancelWork(); selectedAnime = nil; episodes = []; error = nil }
-                            Text(anime.title).font(.headline)
-                            Text(animeDetails(anime)).font(.caption).foregroundStyle(.secondary)
-                            ForEach(episodes, id: \.self) { episode in
-                                Button { load(episode, anime: anime) } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(episode.title)
-                                        if !episode.source.isEmpty { Text(episode.sourceTitle).font(.caption).foregroundStyle(.secondary) }
-                                    }
-                                }
-                                .disabled(busy).accessibilityIdentifier("danmaku.episode." + episode.id).id(episode.id)
+                            #else
+                            HStack {
+                                TextField(L10n.text("Video title"), text: $keyword).onSubmit { search() }.accessibilityIdentifier("danmaku.keyword")
+                                Button(L10n.text("Search")) { search() }.disabled(busy || keyword.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("danmaku.search")
                             }
-                        } else {
-                            ForEach(animes, id: \.self) { anime in
-                                Button { select(anime) } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(anime.title)
-                                        Text(animeDetails(anime)).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }.disabled(busy).accessibilityIdentifier("danmaku.anime." + anime.id)
-                            }
-                            if searched && animes.isEmpty && !busy && error == nil {
-                                Text(L10n.text("No danmaku found. Try another title or server.")).foregroundStyle(.secondary)
-                            }
-                        }
-                    } header: { Text(L10n.text("Find Danmaku")) }
-                      footer: { Text(L10n.text("Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments.")) }
-                    Section {
-                        TextField(L10n.text("Episode page address"), text: $link)
-                            .autocorrectionDisabled()
-                            #if !os(macOS)
-                            .textInputAutocapitalization(.never).keyboardType(.URL)
                             #endif
-                            .onSubmit { loadLink() }
-                            .accessibilityIdentifier("danmaku.link")
-                        Button(L10n.text("Load from Link")) { loadLink() }
-                            .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .accessibilityIdentifier("danmaku.link.load")
-                    } header: { Text(L10n.text("Episode Link")) }
-                      footer: { Text(L10n.text("Paste the episode's page from iQIYI, Tencent Video, Youku, Mango TV or Bilibili. The link is sent to the selected danmaku service to fetch its comments.")) }
-                    #if !os(tvOS)
-                    Section {
-                        Button(L10n.text("Import Danmaku File")) { showsImporter = true }.disabled(busy)
-                    } footer: { Text(L10n.text("Import Bilibili XML or Dandanplay JSON from Files. Imported comments do not require a network connection.")) }
-                    #endif
+                            if busy { ProgressView(L10n.text("Loading…")) }
+                            if let error { Text(error).foregroundStyle(.red).font(.callout) }
+                            if let anime = selectedAnime {
+                                Button(L10n.text("Back to search results")) { cancelWork(); selectedAnime = nil; episodes = []; error = nil }
+                                Text(anime.title).font(.headline)
+                                Text(animeDetails(anime)).font(.caption).foregroundStyle(.secondary)
+                                ForEach(episodes, id: \.self) { episode in
+                                    Button { load(episode, anime: anime) } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(episode.title)
+                                            if !episode.source.isEmpty { Text(episode.sourceTitle).font(.caption).foregroundStyle(.secondary) }
+                                        }
+                                    }
+                                    .disabled(busy).accessibilityIdentifier("danmaku.episode." + episode.id).id(episode.id)
+                                }
+                            } else {
+                                ForEach(animes, id: \.self) { anime in
+                                    Button { select(anime) } label: {
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(anime.title)
+                                            Text(animeDetails(anime)).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }.disabled(busy).accessibilityIdentifier("danmaku.anime." + anime.id)
+                                }
+                                if searched && animes.isEmpty && !busy && error == nil {
+                                    Text(L10n.text("No danmaku found. Try another title or server.")).foregroundStyle(.secondary)
+                                }
+                            }
+                        } header: { if panel == nil { Text(L10n.text("Find Danmaku")) } }
+                          footer: { Text(L10n.text("Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode.")) }
+                        Section {
+                            TextField(L10n.text("Episode page address"), text: $link)
+                                .autocorrectionDisabled()
+                                #if !os(macOS)
+                                .textInputAutocapitalization(.never).keyboardType(.URL)
+                                #endif
+                                .onSubmit { loadLink() }
+                                .accessibilityIdentifier("danmaku.link")
+                            Button(L10n.text("Load from Link")) { loadLink() }
+                                .disabled(busy || link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .accessibilityIdentifier("danmaku.link.load")
+                        } header: { Text(L10n.text("Episode Link")) }
+                          footer: { Text(L10n.text("Paste the episode's page from iQIYI, Tencent Video, Youku, Mango TV or Bilibili. The link is sent to the selected danmaku service to fetch its comments.")) }
+                        #if !os(tvOS)
+                        Section {
+                            Button(L10n.text("Import Danmaku File")) { showsImporter = true }.disabled(busy)
+                        } footer: { Text(L10n.text("Import Bilibili XML or Dandanplay JSON from Files. Imported comments do not require a network connection.")) }
+                        #endif
+                    }
                 }
                 // Grouped forms scroll on Mac, including a show with thousands of episodes.
                 .formStyle(.grouped)
@@ -551,7 +563,7 @@ struct CatalogDanmakuSettingsView: View {
                 // Keep the focused row's plate and label inside the margins in the full-width QA panel.
                 .safeAreaPadding(.horizontal, 60)
                 #endif
-                .navigationTitle(L10n.text("Danmaku"))
+                .navigationTitle(L10n.text(panel == .search ? "Find Danmaku" : panel == .settings ? "Danmaku Settings" : "Danmaku"))
                 #if !os(tvOS)
                 // The remote's Back closes it on Apple TV.
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Done")) { dismiss() } } }
@@ -576,6 +588,7 @@ struct CatalogDanmakuSettingsView: View {
         .onAppear { keyword = CatalogDanmakuMatcher.withoutReleaseNotes(channelName.components(separatedBy: " · ").first ?? channelName) }
         .onDisappear { cancelWork() }
         .onChange(of: server) { _, _ in resetSearch() }
+        .onChange(of: officialLookup) { _, _ in resetSearch() }
         .onChange(of: preferredSource) { _, _ in resetSearch() }
         .onChange(of: searchServer) { _, selected in
             // A server picked for this search becomes the first one asked for the shows that follow, including
@@ -613,7 +626,7 @@ struct CatalogDanmakuSettingsView: View {
     private func shift(by seconds: Double) { model.offset = min(300, max(-300, model.offset + seconds)) }
     private func cancelWork() { workGeneration = UUID(); work?.cancel(); work = nil; busy = false }
     private func resetSearch() {
-        cancelWork(); animes = []; episodes = []; selectedAnime = nil; searched = false; error = nil
+        cancelWork(); animes = []; officialPages = [:]; episodes = []; selectedAnime = nil; searched = false; error = nil
     }
     private func perform(onSuccess: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor () async throws -> Void) {
         cancelWork(); busy = true; error = nil
@@ -635,14 +648,22 @@ struct CatalogDanmakuSettingsView: View {
         guard !busy else { return }
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return }
-        selectedAnime = nil; episodes = []; animes = []; searched = true
+        selectedAnime = nil; episodes = []; animes = []; officialPages = [:]; searched = true
         let address = searchServer, source = source
         perform {
-            let results = try await CatalogDanmakuClient(address: address).search(query, source: source)
-            try Task.checkCancellation(); animes = results
+            let results = try await CatalogDanmakuClient(address: address)
+                .manualSearch(query, source: source, officialLookup: officialLookup)
+            try Task.checkCancellation()
+            officialPages = results.pages
+            animes = results.shows
         }
     }
     private func select(_ anime: CatalogDanmakuAnime) {
+        if let pages = officialPages[anime] {
+            episodes = pages
+            selectedAnime = anime
+            return
+        }
         let address = searchServer
         perform {
             let results = try await CatalogDanmakuClient(address: address).episodes(anime)
@@ -653,7 +674,11 @@ struct CatalogDanmakuSettingsView: View {
     private func load(_ episode: CatalogDanmakuEpisode, anime: CatalogDanmakuAnime) {
         let address = searchServer
         perform(onSuccess: { dismiss() }) {
-            try await model.load(episode, anime: anime, client: CatalogDanmakuClient(address: address), siblings: episodes)
+            if officialPages[anime] != nil, let page = episode.url {
+                try await model.load(page: page.absoluteString, server: address)
+            } else {
+                try await model.load(episode, anime: anime, client: CatalogDanmakuClient(address: address), siblings: episodes)
+            }
         }
     }
     private func loadLink() {

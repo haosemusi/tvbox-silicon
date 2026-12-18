@@ -72,6 +72,10 @@ for name in $names; do
     needed=$(minos "$binary")
     [ -n "$needed" ] && newer "$needed" "$appmin" && fail "$name.framework's binary needs $needed, newer than the app's $appmin"
     [ "$(platforms "$binary")" = "$appplatforms" ] || fail "$name.framework is built for $(platforms "$binary"), the app for $appplatforms"
+    if [ "$name" = YXAether ] && [[ "$appplatforms" == IOS* ]]; then
+      [ "$(plutil -extract YXAetherSupportsIOS17 raw "$plist" 2>/dev/null)" = true ] ||
+        fail "YXAether lacks the iOS 17.0 backport. Rebuild with Scripts/build-apple-aether.sh"
+    fi
   fi
   count=$((count + 1))
 done

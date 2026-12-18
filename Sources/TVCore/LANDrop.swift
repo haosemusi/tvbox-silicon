@@ -307,7 +307,7 @@ public enum LANDrop {
             <form method="post" action="/\(code)" autocomplete="off">
             <label>\(escape(L10n.text("Subscription or live playlist URL", language: l)))<textarea name="address" rows="3" required \(address)>\(value("address"))</textarea></label>
             <label>\(escape(L10n.text("Name (optional)", language: l)))<input name="name" value="\(value("name"))"></label>
-            <label>\(escape(L10n.text("Program guide (EPG) URL (optional)", language: l)))<input name="guide" value="\(value("guide"))" \(address)></label>
+            <label>\(escape(L10n.text("Program guide (EPG) URLs (optional, one per line)", language: l)))<textarea name="guide" rows="3" \(address)>\(value("guide"))</textarea></label>
             <button type="submit">\(escape(L10n.text("Send", language: l)))</button></form>
             """)
         }

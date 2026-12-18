@@ -1613,6 +1613,97 @@ private final class PlaylistOrigin: @unchecked Sendable {
     #expect(!choice.untried.contains { $0.provider == .gdstudio })
 }
 
+// MARK: - Reusing the last working route and limiting LX requests
+
+private let meteredLX = MusicProviderID.lxSource("metered")
+
+private func meteredResolver(_ provider: FakeProvider, before: FakeProvider? = nil) -> MusicResolver {
+    var routes: [MusicRoutes.Route] = [.init(.qq, meteredLX), .init(.netease, meteredLX), .init(.migu, meteredLX)]
+    if let before { routes.insert(.init(.qq, before.id), at: 0) }
+    return MusicResolver(routes: .init(order: routes, primaries: 0), providers: [before, provider].compactMap { $0 },
+                         prober: MusicProber(transport: audioTransport(), inspector: nil), health: MusicHealth(file: nil))
+}
+
+private func multiCatalogSong() -> MusicTrack {
+    var track = qqTrack("寻找", ["范玮琪"], duration: 257, id: "new-qq")
+    track.ids[.netease] = "new-wy"
+    track.ids[.migu] = "new-mg"
+    return track
+}
+
+@Test func meteredLXReusesThePlayingCatalogAndWaitsForItsReply() async throws {
+    let requests = SearchCount()
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        Issue.record("An earlier channel ran before the previous route finished")
+        throw MusicProviderError.noResource
+    }
+    let lx = FakeProvider(id: meteredLX, platforms: [.qq, .netease, .migu]) { id in
+        requests.add()
+        #expect(id == "new-mg")
+        try await Task.sleep(for: .seconds(MusicResolver.headStart + 0.2))
+        return stream("/flac/16/44100/257")
+    }
+    let choice = try await meteredResolver(lx, before: first).select(multiCatalogSong(), preference: .losslessPreferred,
+                                                                   hedgeSlowLX: true, preferring: .init(.migu, meteredLX))
+    #expect(choice.candidate.songID == "new-mg")
+    #expect(requests.count == 1)
+    #expect(choice.untried.map(\.songID) == ["new-qq", "new-qq", "new-wy"])
+}
+
+@Test func meteredLXDoesNotRaceTheChannelAboveIt() async throws {
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in
+        try await Task.sleep(for: .seconds(MusicResolver.headStart + 0.2))
+        return stream("/flac/16/44100/257")
+    }
+    let lx = FakeProvider(id: meteredLX, platforms: [.qq, .netease, .migu]) { _ in
+        Issue.record("An LX request was made before the first channel failed")
+        throw MusicProviderError.noResource
+    }
+    let choice = try await meteredResolver(lx, before: first).select(multiCatalogSong(), preference: .losslessPreferred, hedgeSlowLX: true)
+    #expect(choice.candidate.provider == .vkeys)
+}
+
+@Test func meteredLXFallsBackAfterAPreviewAndStopsOnACompleteSong() async throws {
+    let requests = SearchCount()
+    let lx = FakeProvider(id: meteredLX, platforms: [.qq, .netease, .migu]) { id in
+        requests.add()
+        return stream(id == "new-mg" ? "/mp3/30" : "/mp3/257")
+    }
+    let choice = try await meteredResolver(lx).select(multiCatalogSong(), preference: .losslessPreferred,
+                                                     preferring: .init(.migu, meteredLX))
+    #expect(requests.count == 2)
+    #expect(choice.attempts.map(\.candidate.songID) == ["new-mg", "new-qq"])
+    #expect(choice.candidate.songID == "new-qq" && choice.degraded)
+    #expect(choice.untried.map(\.songID) == ["new-wy"])
+}
+
+@Test func meteredLXFailureReturnsToTheConfiguredOrder() async throws {
+    let requests = SearchCount()
+    let first = FakeProvider(id: .vkeys, platforms: [.qq]) { _ in stream("/flac/16/44100/257") }
+    let lx = FakeProvider(id: meteredLX, platforms: [.qq, .netease, .migu]) { id in
+        requests.add()
+        #expect(id == "new-wy")
+        throw MusicProviderError.noResource
+    }
+    let choice = try await meteredResolver(lx, before: first).select(multiCatalogSong(), preference: .losslessPreferred,
+                                                                   hedgeSlowLX: true, preferring: .init(.netease, meteredLX))
+    #expect(requests.count == 1)
+    #expect(choice.attempts.map(\.candidate.provider) == [meteredLX, .vkeys])
+    #expect(choice.candidate.provider == .vkeys)
+}
+
+@Test func meteredLXStillHonorsLosslessOnlyAndExclusions() async throws {
+    let track = multiCatalogSong()
+    let lx = FakeProvider(id: meteredLX, platforms: [.qq, .netease, .migu]) { id in
+        stream(id == "new-wy" ? "/flac/16/44100/257" : "/mp3/257")
+    }
+    let skip = MusicCandidate(platform: .migu, songID: "new-mg", provider: meteredLX)
+    let choice = try await meteredResolver(lx).select(track, preference: .losslessOnly, excluding: [skip.id],
+                                                     preferring: .init(.migu, meteredLX))
+    #expect(choice.attempts.map(\.candidate.songID) == ["new-qq", "new-wy"])
+    #expect(choice.candidate.songID == "new-wy" && !choice.degraded)
+}
+
 // MARK: - Use Even If Lossy (owner 12-16)
 
 private func lossyFirstResolver(marked: Set<MusicProviderID>) -> MusicResolver {

@@ -87,7 +87,7 @@ Dolby Vision. The "AVC" badge is the AVPlayer SDR path's H.264 copy, not the sou
   RPUs and enhancement layer stripped by a remux that copied the record) is no Dolby Vision. It plays as the HDR10 it
   is, with no 8.1 and no DV tag (`remux-dv7-norpu.mkv`).
 - **Routing**: with Player Engine on Automatic and **Settings › Playback › Full Dolby Vision (FEL)** on (the
-  default), a profile 7 FEL file plays in AetherEngine, where AetherEngine runs (iOS / tvOS 17.4+, every Mac) and
+  default), a profile 7 FEL file plays in AetherEngine, where AetherEngine runs (iOS 17.0+, tvOS 17.4+, every Mac) and
   the device decodes HEVC in hardware (the switch is hidden elsewhere). AetherEngine is asked for the dual-layer route
   (`LoadOptions.preferDualLayerDolbyVision`, shaders pre-compiled with `prewarmDualLayerDolbyVision`); when it
   can't take it, it plays 8.1 with the curve fold. A failure falls back to mpv, then AVPlayer, as for any

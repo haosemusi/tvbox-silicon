@@ -7,7 +7,7 @@ import AppKit
 
 // The AetherEngine player engine (`Docs/aether-engine.md`) lives in its own framework, YXAether
 // (`Packages/AetherBridge`, built by `Scripts/build-apple-aether.sh`). The app never links it: AetherEngine needs
-// iOS and tvOS 17.4 (the app runs on 17.0), and it must call its own FFmpeg, not the app's static one. The app
+// tvOS 17.4 (the app runs on 17.0), and it must call its own FFmpeg, not the app's static one. The app
 // loads the framework at run time and talks to it through these two Objective-C protocols, so this one file is
 // compiled into both (the package links to it), and the runtime matches the protocols by their names.
 

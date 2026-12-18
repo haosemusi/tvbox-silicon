@@ -107,7 +107,6 @@ struct WatchNowTVPage<SourceControl: View, Recommendations: View>: View {
                 WatchNowTVSourceRail(site: site, config: config, size: posterSize)
             }
         }
-        WatchNowEditButton().pageContainer()
     }
 }
 

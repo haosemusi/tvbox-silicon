@@ -16,11 +16,11 @@ import Foundation
         self.trackID == trackID && (task != nil || prepared != nil)
     }
 
-    public func prepare(for trackID: String, now: Date = Date(),
+    public func prepare(for trackID: String, now: Date = Date(), retryOnFailure: Bool = true,
                         load: @escaping @Sendable () async throws -> MusicPreparedSelection,
                         ready: @escaping @MainActor (MusicPreparedSelection) -> Void = { _ in }) {
         if self.trackID != trackID || prepared.map({ !$0.usable(for: trackID, now: now) }) == true { cancel() }
-        guard task == nil, prepared == nil, attempts < 3, now >= retryAt else { return }
+        guard task == nil, prepared == nil, attempts < (retryOnFailure ? 3 : 1), now >= retryAt else { return }
         self.trackID = trackID
         attempts += 1
         let request = revision

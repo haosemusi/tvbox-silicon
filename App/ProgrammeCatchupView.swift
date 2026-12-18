@@ -27,7 +27,7 @@ import TVCore
     var calendar: Calendar { Self.calendar(for: guide) }
     static func calendar(for guide: LiveGuide) -> Calendar {
         var calendar = Calendar(identifier: .gregorian)
-        if case .perChannel = guide.address, let china = TimeZone(identifier: "Asia/Shanghai") { calendar.timeZone = china }
+        if guide.queriesByDay { calendar.timeZone = guide.context.timeZone }
         return calendar
     }
 
@@ -36,7 +36,7 @@ import TVCore
     /// Also the days the player's guide asks a DIYP address for (#4170).
     static func days(for channel: Channel, guide: LiveGuide) -> [Date] {
         let calendar = Self.calendar(for: guide), today = calendar.startOfDay(for: Date())
-        if case let .perChannel(template) = guide.address, !template.contains("{date}") { return [today] }
+        if guide.todayOnly { return [today] }
         let count = min(31, max(1, Int(ProgramCatchup.lookback(for: [channel]) / 86400)))
         return (0...count).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
     }

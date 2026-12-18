@@ -619,7 +619,7 @@
 "Back to search results" = "검색 결과로 돌아가기";
 "No danmaku found. Try another title or server." = "탄막을 찾을 수 없습니다. 다른 제목이나 서버를 사용해 보세요.";
 "Find Danmaku" = "탄막 찾기";
-"Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments." = "검색 시 선택한 탄막 서비스에 제목만 전송합니다. 올바른 시즌과 회차를 선택하세요. 일부 동영상에는 탄막이 없습니다.";
+"Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode." = "선택한 서비스로 제목을 전송합니다. 공식 에피소드 검색이 켜져 있고 내장 서비스에서 결과가 없으면 iQIYI에서도 제목을 검색합니다. 시즌과 회차를 선택하세요.";
 "Danmaku server URL" = "탄막 서버 URL";
 "Danmaku Service" = "탄막 서비스";
 "Uses a public Dandanplay-compatible service. You can enter your own danmu_api server. Availability depends on the service." = "Dandanplay 호환 공개 서비스를 사용합니다. 직접 운영하는 danmu_api 서버를 입력할 수도 있습니다. 사용 가능 여부는 서비스에 따라 다릅니다.";
@@ -862,7 +862,7 @@
 "Forward 15 Seconds" = "15초 앞으로";
 "Audio Source" = "음원";
 "Order of Use" = "사용 순서";
-"Tried from the top. Drag ≡ to change the order." = "위에서부터 차례로 시도합니다. ≡를 끌어 순서를 바꾸세요.";
+"The last working source is tried first. Drag ≡ to change the order and start from the top." = "마지막으로 재생에 성공한 음원을 먼저 시도합니다. ≡를 끌어 순서를 바꾸면 맨 위부터 시작합니다.";
 "Opens its page." = "페이지를 엽니다.";
 "Stays off until a key is entered." = "키를 입력해야 사용됩니다.";
 "Up to %lld requests every 5 minutes." = "5분마다 최대 %lld번 요청합니다.";
@@ -892,7 +892,7 @@
 "Choose another source below." = "아래에서 다른 음원을 선택하세요.";
 "None of the sources could play this song." = "어떤 음원으로도 이 곡을 재생할 수 없습니다.";
 "Search Order" = "검색 순서";
-"Sources are tried from the top. Changes apply from the next song." = "음원은 위에서부터 시도합니다. 변경 사항은 다음 곡부터 적용됩니다.";
+"The last source that played is tried first, then the others in order. Reordering resets this preference." = "마지막으로 재생에 성공한 음원을 먼저 시도한 뒤 나머지를 순서대로 시도합니다. 순서를 바꾸면 맨 위부터 시작합니다.";
 "Reset to Recommended Order" = "추천 순서로 재설정";
 "Press and hold a source to move it." = "음원을 길게 눌러 이동하세요.";
 "Open in Video Player" = "동영상 플레이어에서 열기";
@@ -1571,8 +1571,6 @@
 "Top Charts" = "인기 차트";
 "Recommended Playlists" = "추천 재생목록";
 "New Albums" = "최신 앨범";
-"Top Songs" = "인기곡";
-"No Albums" = "앨범 없음";
 "Recommended Artists" = "추천 아티스트";
 "More Charts" = "차트 더 보기";
 "Add from File…" = "파일에서 추가…";
@@ -2282,7 +2280,6 @@
 "Sunset" = "석양";
 "Songti" = "Songti";
 "Kaiti" = "Kaiti";
-"Custom Font" = "사용자 지정 글꼴";
 "Upload Font…" = "글꼴 업로드…";
 "Replace Font…" = "글꼴 교체…";
 "Remove Custom Font" = "사용자 지정 글꼴 제거";
@@ -2319,7 +2316,18 @@
 "Program Guide" = "편성표";
 "Now On" = "방송 중";
 "Coming Up" = "다음 방송";
-"An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide." = "XMLTV 파일(.xml 또는 .xml.gz) 또는 채널별로 {name}이 들어간 주소입니다. 비워 두면 재생목록 자체의 편성표를 사용합니다.";
+"Primary Address" = "기본 주소";
+"Backup Address %lld" = "예비 주소 %lld";
+"Add Backup Address" = "예비 주소 추가";
+"Enter a valid program guide URL." = "올바른 편성표 URL을 입력하세요.";
+"Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide." = "위에서부터 순서대로 시도합니다. XMLTV 또는 {name}이 포함된 URL을 입력하세요. 모두 비워 두면 재생목록의 편성표를 사용합니다.";
+"Channels" = "채널";
+"Programs" = "프로그램";
+"%lld/%lld Lines" = "%lld/%lld 회선";
+"Channels & Guide" = "채널 및 편성표";
+"No Channels" = "채널 없음";
+"Upcoming" = "방송 예정";
+"Replay" = "다시보기";
 
 /* Settings › App Icon */
 "App Icon" = "앱 아이콘";
@@ -2558,6 +2566,7 @@
 "You've already redeemed this code." = "이미 사용한 코드입니다.";
 "You've been signed out. Sign in again." = "로그아웃되었습니다. 다시 로그인하세요.";
 "Profiles" = "프로필";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "구독을 새로고침하고 있습니다. 완료되면 프로필을 전환할 수 있습니다.";
 "Main Profile" = "기본 프로필";
 "Profile" = "프로필";
 "Add Profile" = "프로필 추가";
@@ -2686,7 +2695,6 @@
 "All these songs are already in “%@”." = "이 곡들은 이미 ‘%@’에 있습니다.";
 "Imported %lld songs into “%@”." = "%lld곡을 ‘%@’에 가져왔습니다.";
 "Add to Playlist" = "플레이리스트에 추가";
-"Added to “%@”" = "‘%@’에 추가했습니다";
 "Already in “%@”" = "이미 ‘%@’에 있습니다";
 "Moved to “%@”" = "‘%@’ 플레이리스트로 이동했습니다";
 "New Playlist" = "새로운 플레이리스트";
@@ -3471,7 +3479,7 @@
 "That code isn't right." = "코드가 올바르지 않습니다.";
 "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "구독 또는 라이브 재생목록 주소를 붙여 넣으세요. 화면에서 확인하기 전에는 아무것도 추가되지 않습니다.";
 "Subscription or live playlist URL" = "구독 또는 라이브 재생목록 URL";
-"Program guide (EPG) URL (optional)" = "편성표(EPG) URL(선택 사항)";
+"Program guide (EPG) URLs (optional, one per line)" = "편성표(EPG) URL(선택 사항, 한 줄에 하나씩)";
 "Enter a subscription URL." = "구독 URL을 입력하세요.";
 "Sent. Confirm it on the screen to add it." = "보냈습니다. 화면에서 확인하면 추가됩니다.";
 "Added." = "추가했습니다.";
@@ -3606,8 +3614,6 @@
 "plex.tv didn't return a code. Try again." = "plex.tv가 코드를 보내지 않았습니다. 다시 시도하세요.";
 
 /* Music platform accounts */
-"Kugou Music" = "쿠거우 뮤직";
-"Qishui Music" = "치수이 뮤직";
 "Bodian Music" = "보디엔 뮤직";
 "Music Account" = "음악 계정";
 "Music Platform Accounts" = "음악 플랫폼 계정";
@@ -3745,6 +3751,7 @@
 /* Watch Now, playback and live browsing */
 "All Categories" = "모든 카테고리";
 "App First" = "앱 우선";
+"No share link was found for this title. Try another source." = "이 작품의 공유 링크를 찾지 못했습니다. 다른 소스를 사용해 보세요.";
 "Cloud Links" = "클라우드 링크";
 "Copy Link" = "링크 복사";
 "Copy Source Address" = "소스 주소 복사";

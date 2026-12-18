@@ -90,10 +90,12 @@ private func page(_ response: LANDrop.Response) -> String { String(decoding: res
     let code = "482913"
     var (response, event) = LANDrop.respond(to: get("/482913"), code: code, status: .idle)
     #expect(response.status == 200 && event == nil)
-    #expect(page(response).contains("action=\"/482913\"") && page(response).contains("name=\"address\"") && page(response).contains("name=\"guide\""))
+    #expect(page(response).contains("action=\"/482913\"") && page(response).contains("name=\"address\"") && page(response).contains("<textarea name=\"guide\""))
     (response, event) = LANDrop.respond(to: post("/482913", "address=https%3A%2F%2Fa.example%2Ftv.json&name=&guide=https%3A%2F%2Fe.example%2Fepg.xml"), code: code, status: .idle)
     #expect(response.status == 303 && response.headers.contains { $0 == ("Location", "/482913/status") })
     #expect(event == .submitted(.init(address: "https://a.example/tv.json", guide: "https://e.example/epg.xml")))
+    (_, event) = LANDrop.respond(to: post("/482913", "address=a.example&guide=a.example/epg.xml%0D%0Ab.example/epg.xml.gz"), code: code, status: .idle)
+    #expect(event == .submitted(.init(address: "a.example", guide: "a.example/epg.xml\r\nb.example/epg.xml.gz")))
     // Only a form: no JSON, no text bodies.
     (response, event) = LANDrop.respond(to: post("/482913", "{\"address\":\"x\"}", type: "application/json"), code: code, status: .idle)
     #expect(response.status == 415 && event == nil)

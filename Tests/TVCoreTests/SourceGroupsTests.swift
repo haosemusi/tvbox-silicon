@@ -300,3 +300,35 @@ private func document(_ origin: String, sites: [(key: String, api: String)]) thr
     #expect(!site([:]).hidesGlobalSearch)
     #expect(site(["hideGlobalSearch": .number(1)]).hidesGlobalSearch)
 }
+
+@Test func removingSubscriptionDoesNotHideAnotherCardAtSharedOrigin() throws {
+    let origin = "https://mirror.example/config"
+    let earlier = try document(origin, keys: ["earlier"])
+    let other = try document(origin, keys: ["other"])
+    let kept = entry("https://host.example/list?id=1", name: "Same", enabled: true)
+    let removed = entry("https://host.example/list?id=2", name: "Same", enabled: true)
+    let third = entry("https://host.example/list?id=3", name: "Third", enabled: true)
+    var filed = try #require(other.sites.first)
+    filed.provenance = SourceProvenance(origin: other.origin, spider: nil)
+    let folderKey = { (site: Site) in SourceFolders.key(site, origin: earlier.origin) }
+    let folder = SourceFolder(id: "mine", name: "Mine", keys: [folderKey(filed)])
+    // Until the second card is removed its duplicate wins the merge, so the
+    // third subscription's filed source only starts appearing after removal.
+    let duplicate = try document(removed.address, keys: ["other"])
+    func cards(_ entries: [SubscriptionEntry], _ copies: [Subscription]) throws -> [String] {
+        let documents = Dictionary(uniqueKeysWithValues: zip(entries.map(\.address), copies))
+        let merged = try #require(Subscription.merge(copies))
+        let groups = SourceGroups.make(entries: entries, documents: documents,
+                                       builtIns: [], builtInOrigin: earlier.origin, mergedSites: merged.sites,
+                                       pinOrder: [], userHidden: { $0.sourceKey == "earlier" }, includeHidden: false,
+                                       jarURL: nil, folders: [folder], folderKey: folderKey)
+        return entries.filter {
+            !SubscriptionFiling.away(entry: $0, groups: groups, document: documents[$0.address],
+                                     folders: [folder], folderKey: folderKey)
+        }.map(\.address)
+    }
+    let before = try cards([kept, removed, third], [earlier, duplicate, other])
+    let after = try cards([kept, third], [earlier, other])
+    #expect(before.contains(kept.address))
+    #expect(after == [kept.address])
+}

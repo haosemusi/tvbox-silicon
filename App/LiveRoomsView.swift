@@ -695,6 +695,7 @@ struct LiveRoomCard: View {
                 .onDisappear { menuGuard?.wrappedValue = MenuDismissGuard(dismissedAt: Date()) }
         }
         .task(id: previewRevision) {
+            previewFrame = nil
             guard previewRevision != nil else { return }
             let frame = await LiveRoomPreview.capture(channel)
             if !Task.isCancelled { previewFrame = frame }
@@ -712,34 +713,9 @@ struct LiveRoomCard: View {
             store.watch(room, as: channel, choices: choices)
         } label: {
             if compactPreview {
-                Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay { PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame) }
-                    .overlay {
-                        LinearGradient(colors: [.clear, .black.opacity(0.20), .black.opacity(0.9)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        HStack(spacing: 4) {
-                            Circle().fill(.red).frame(width: 6, height: 6)
-                            Text(room.platform.brandName).font(LiveBannerMetrics.detailFont.weight(.semibold)).lineLimit(1)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7).padding(.vertical, 3)
-                        .background(.black.opacity(0.56), in: Capsule())
-                        .padding(LiveBannerMetrics.padding * 0.8)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(title).font(LiveBannerMetrics.titleFont)
-                            if !detail.isEmpty {
-                                Text(detail).font(LiveBannerMetrics.detailFont).foregroundStyle(.white.opacity(0.85))
-                            }
-                        }
-                        .foregroundStyle(.white).lineLimit(1)
-                        .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
-                        .padding(LiveBannerMetrics.padding)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: LiveBannerMetrics.radius, style: .continuous))
+                LivePreviewCard(title: title, detail: detail, badge: room.platform.brandName, live: true) {
+                    PosterImage(url: room.cover, headers: [:], previewFrame: previewFrame)
+                }
             } else {
                 gridLabel(title: title, detail: detail)
             }

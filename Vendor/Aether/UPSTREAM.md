@@ -1,25 +1,28 @@
 # AetherEngine
 
 `Scripts/build-apple-aether.sh` builds the third player engine (`Docs/aether-engine.md`, issue #6588) from
-`Packages/AetherBridge`: the dynamic framework `YXAether`, which compiles in AetherEngine unmodified. `Frameworks/`
+`Packages/AetherBridge`: the dynamic framework `YXAether`, which includes AetherEngine with our iOS 17 patch. `Frameworks/`
 links to the script's output in `build/Aether/`: `YXAether.xcframework` and the FFmpeg frameworks AetherEngine calls.
 The app embeds them all and links none of them (`App/AetherEngineLoader.swift` loads `YXAether` at run time).
 
 | Component | Version | Commit | License | How it ships |
 |---|---|---|---|---|
-| [AetherEngine](https://github.com/superuser404notfound/AetherEngine) | 7.83.1 | `83ca75107dd41c6925bcefb479accccac3ded7d7` | LGPL-3.0 with an App Store / DRM exception (`LICENSE`) | Compiled into `YXAether.framework`, a dynamic framework, unmodified. Optional traits on: `DualLayerDolbyVision` (Dolby Vision 7 FEL composer) and `DolbyVisionFelCurves` (FEL curve fold); off: TrueHD objects, DTS:X objects, Dolby Vision stills. See the licence note below. |
+| [AetherEngine](https://github.com/superuser404notfound/AetherEngine) | 7.83.1 | `83ca75107dd41c6925bcefb479accccac3ded7d7` | LGPL-3.0 with an App Store / DRM exception (`LICENSE`) | Compiled into `YXAether.framework`, a dynamic framework, with `patches/ios-17.patch`. Optional traits on: `DualLayerDolbyVision` (Dolby Vision 7 FEL composer) and `DolbyVisionFelCurves` (FEL curve fold); off: TrueHD objects, DTS:X objects, Dolby Vision stills. See the licence note below. |
 | [FFmpegBuild](https://github.com/superuser404notfound/FFmpegBuild) (FFmpeg n9.1, dav1d, zimg, libzvbi) | 4.1.3 | `ed3acf56523c8f8559994484ca5207faee103b0c` | FFmpeg LGPL-2.1-or-later, dav1d BSD-2-Clause, zimg WTFPL, libzvbi LGPL-2.0-or-later (its `ure.c` MIT) (`LICENSES/`) | The published prebuilt `AetherLib*.xcframework`s, copied unchanged (minus the visionOS slices), embedded as dynamic frameworks. Their source and build record: the FFmpegBuild tag, `BUILD-INFO.txt`. |
 | [LibDovi](https://github.com/superuser404notfound/LibDovi) (quietvoid's `dolby_vision` crate from dovi_tool) | 2.2.0 | `caff700968700467c089a3f38c8b4180620518b5` | MIT (`LICENSES/libdovi.MIT.txt`) | Static library inside `YXAether.framework`. |
 | Anime4K (bloc97), the line-art scaler's weights | in AetherEngine | | MIT, notice in AetherEngine's `Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift` | Compiled into AetherEngine. |
 
-`Packages/AetherBridge/Package.resolved` pins all of them; SMBClient appears there only because AetherEngine's
+`Scripts/build-apple-aether.sh` pins AetherEngine by tag and commit. `Packages/AetherBridge/Package.resolved`
+pins the other packages. SMBClient appears there only because AetherEngine's
 package declares it (its `AetherEngineSMB` product is not linked).
 
 ## Licence notes
 
-- **AetherEngine** is LGPL-3.0 with an exception that allows App Store and TestFlight distribution. We ship it
-  unmodified, so there are no changes of ours to publish; the source is the tag above. It is also linked
-  dynamically (its own framework), so a user can replace it.
+- **AetherEngine** is LGPL-3.0 with an exception that allows App Store and TestFlight distribution.
+  Our changes (2026-12-17) are in [patches/ios-17.patch](patches/ios-17.patch). Provide this patch and the
+  corresponding upstream source with the release. The build script extracts the commit above into
+  `build/AetherEngine` and applies the patch with `patch -p1` before SwiftPM builds the local dependency.
+  The framework remains dynamically linked and replaceable.
 - **Dolby Vision FEL traits.** `DualLayerDolbyVision` and `DolbyVisionFelCurves` are AetherEngine's own code (same
   licence), but AetherEngine flags them as possibly patent-encumbered: "These components may be subject to
   third-party patent licensing; an integrator that enables one is responsible for its own licensing." Its

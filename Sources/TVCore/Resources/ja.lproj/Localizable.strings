@@ -306,6 +306,7 @@
 
 "Done" = "完了";
 "Link" = "リンク";
+"No share link was found for this title. Try another source." = "この作品の共有リンクが見つかりません。別のソースをお試しください。";
 "Cloud Links" = "クラウドストレージのリンク";
 "Scan to open the link." = "コードを読み取ってリンクを開きます。";
 "Xunlei Drive" = "迅雷クラウド";
@@ -625,7 +626,7 @@
 "Back to search results" = "検索結果に戻る";
 "No danmaku found. Try another title or server." = "弾幕がありません。別の作品名やサーバーをお試しください。";
 "Find Danmaku" = "弾幕を検索";
-"Search sends only the title to the selected danmaku service. Choose the correct season and episode; some videos have no comments." = "検索時は作品名のみを選択した弾幕サービスに送信します。正しいシーズンと話数を選んでください。弾幕がない作品もあります。";
+"Search sends the title to the selected service. With official lookup enabled, built-in search also checks the iQIYI catalog if no results are found. Choose the season and episode." = "検索時は選択したサービスに作品名を送信します。公式エピソード検索が有効で内蔵サービスに結果がない場合は、iQIYI でも作品名を検索します。シーズンと話数を選んでください。";
 "Danmaku server URL" = "弾幕サーバーURL";
 "Danmaku Service" = "弾幕サービス";
 "Uses a public Dandanplay-compatible service. You can enter your own danmu_api server. Availability depends on the service." = "公開のDandanplay互換サービスを使用します。独自のdanmu_apiサーバーも指定できます。利用可否はサービスに依存します。";
@@ -876,7 +877,7 @@
 "Forward 15 Seconds" = "15 秒進む";
 "Audio Source" = "音源";
 "Order of Use" = "使う順番";
-"Tried from the top. Drag ≡ to change the order." = "上から順に試します。≡ をドラッグして並べ替えできます。";
+"The last working source is tried first. Drag ≡ to change the order and start from the top." = "前回再生できた音源を優先します。≡ をドラッグして並べ替えると先頭から試します。";
 "Opens its page." = "ページを開きます。";
 "Stays off until a key is entered." = "キーを入力するまで使われません。";
 "Up to %lld requests every 5 minutes." = "5 分ごとに最大 %lld 回のリクエスト。";
@@ -906,7 +907,7 @@
 "Choose another source below." = "下からほかの音源を選んでください。";
 "None of the sources could play this song." = "どの音源でもこの曲を再生できませんでした。";
 "Search Order" = "検索の順番";
-"Sources are tried from the top. Changes apply from the next song." = "音源は上から順に試されます。変更は次の曲から反映されます。";
+"The last source that played is tried first, then the others in order. Reordering resets this preference." = "前回再生できた音源を優先し、見つからなければ上から順に試します。並べ替えると先頭から試します。";
 "Reset to Recommended Order" = "おすすめの順番に戻す";
 "Press and hold a source to move it." = "音源を長押しすると移動できます。";
 "Open in Video Player" = "ビデオプレーヤーで開く";
@@ -1594,8 +1595,6 @@
 "Top Charts" = "ランキング";
 "Recommended Playlists" = "おすすめプレイリスト";
 "New Albums" = "ニューアルバム";
-"Top Songs" = "人気曲";
-"No Albums" = "アルバムがありません";
 "Recommended Artists" = "おすすめアーティスト";
 "More Charts" = "その他のランキング";
 "Add from File…" = "ファイルから追加…";
@@ -2308,7 +2307,6 @@
 "Sunset" = "サンセット";
 "Songti" = "宋体";
 "Kaiti" = "楷書";
-"Custom Font" = "カスタムフォント";
 "Upload Font…" = "フォントをアップロード…";
 "Replace Font…" = "フォントを置き換える…";
 "Remove Custom Font" = "カスタムフォントを削除";
@@ -2345,7 +2343,18 @@
 "Program Guide" = "番組表";
 "Now On" = "放送中";
 "Coming Up" = "この後";
-"An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide." = "XMLTV ファイル（.xml または .xml.gz）、またはチャンネルごとの {name} を含むアドレス。空欄にするとプレイリストの番組表を使います。";
+"Primary Address" = "優先アドレス";
+"Backup Address %lld" = "予備アドレス %lld";
+"Add Backup Address" = "予備アドレスを追加";
+"Enter a valid program guide URL." = "有効な番組表のURLを入力してください。";
+"Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide." = "上から順に試します。XMLTV または {name} を含む URL を入力してください。すべて空欄にするとプレイリストの番組表を使います。";
+"Channels" = "チャンネル";
+"Programs" = "番組";
+"%lld/%lld Lines" = "%lld/%lld ライン";
+"Channels & Guide" = "チャンネルと番組表";
+"No Channels" = "チャンネルがありません";
+"Upcoming" = "放送予定";
+"Replay" = "見逃し";
 
 /* Settings › App Icon */
 "App Icon" = "アプリアイコン";
@@ -2584,6 +2593,7 @@
 "You've already redeemed this code." = "このコードはすでに引き換え済みです。";
 "You've been signed out. Sign in again." = "サインアウトされました。もう一度サインインしてください。";
 "Profiles" = "プロフィール";
+"Subscriptions are refreshing — profile switching will be available when it finishes." = "サブスクリプションを更新しています。完了後にプロフィールを切り替えられます。";
 "Main Profile" = "メインプロフィール";
 "Profile" = "プロフィール";
 "Add Profile" = "プロフィールを追加";
@@ -2712,7 +2722,6 @@
 "All these songs are already in “%@”." = "これらの曲はすべて「%@」に追加済みです。";
 "Imported %lld songs into “%@”." = "%lld 曲を「%@」に取り込みました。";
 "Add to Playlist" = "プレイリストに追加";
-"Added to “%@”" = "「%@」に追加しました";
 "Already in “%@”" = "「%@」に追加済みです";
 "Moved to “%@”" = "「%@」に移動しました";
 "New Playlist" = "新規プレイリスト";
@@ -3511,7 +3520,7 @@
 "That code isn't right." = "コードが正しくありません。";
 "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "配信設定またはライブ再生リストのアドレスを貼り付けてください。画面で確認するまで何も追加されません。";
 "Subscription or live playlist URL" = "配信設定またはライブ再生リストの URL";
-"Program guide (EPG) URL (optional)" = "番組表（EPG）の URL（省略可）";
+"Program guide (EPG) URLs (optional, one per line)" = "番組表（EPG）の URL（任意、1 行に 1 件）";
 "Enter a subscription URL." = "配信設定 URL を入力してください。";
 "Sent. Confirm it on the screen to add it." = "送信しました。画面で確認すると追加されます。";
 "Added." = "追加しました。";
@@ -3646,8 +3655,6 @@
 "plex.tv didn't return a code. Try again." = "plex.tv からコードが返ってきませんでした。もう一度お試しください。";
 
 /* Music platform accounts */
-"Kugou Music" = "Kugou Music";
-"Qishui Music" = "Qishui Music";
 "Bodian Music" = "Bodian Music";
 "Music Account" = "音楽アカウント";
 "Music Platform Accounts" = "音楽サービスのアカウント";

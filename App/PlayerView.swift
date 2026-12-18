@@ -123,7 +123,7 @@ struct PlaybackView: View {
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
     @AppStorage(DanmakuArea.key) private var danmakuArea = DanmakuArea.standard
     @State private var showsDanmakuList = false
-    @State private var showsDanmakuSettings = false
+    @State private var danmakuPanel: PlayerDanmakuPanel?
     @State private var showsSubtitleSettings = false
     @State private var showsEpisodes = false
     @State private var showsChannels = false
@@ -683,8 +683,8 @@ struct PlaybackView: View {
             DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
         }
-        .sheet(isPresented: $showsDanmakuSettings) {
-            CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name).playerSheet()
+        .sheet(item: $danmakuPanel) { panel in
+            CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name, panel: panel).playerSheet()
         }
         .sheet(isPresented: $showsSubtitleSettings) { SubtitleSettingsSheet() }
     }
@@ -772,15 +772,8 @@ struct PlaybackView: View {
             .accessibilityLabel(L10n.text("Subtitles"))
             // Settings stay reachable before comments load, including when automatic matching found none.
             Menu {
-                Toggle(isOn: $showsDanmaku) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
-                Picker(selection: $danmakuArea) {
-                    ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: { Label(L10n.text("Danmaku Area"), menuIcon: "rectangle.tophalf.inset.filled") }
-                .pickerStyle(.menu)
-                DanmakuStylePickers(model: session.catalogDanmaku)
-                Button(L10n.text("Danmaku Settings…")) { showsDanmakuSettings = true }
-                Button { showsDanmakuList = true } label: { Label(L10n.text("Danmaku List"), menuIcon: "list.bullet.rectangle") }
-                    .disabled(!session.hasDanmaku)
+                PlayerDanmakuMenuItems(enabled: $showsDanmaku, panel: $danmakuPanel, showsList: $showsDanmakuList,
+                                       session: session, canSearch: !session.isLive && !LiveCatalog.isRoomAddress(channel.url))
             } label: {
                 Image(systemName: DanmakuPreference.symbol).font(.headline).frame(width: 22, height: 22)
             }
@@ -2242,11 +2235,13 @@ private struct NativePlayerView: UIViewControllerRepresentable {
             UIAction(title: name, state: name == playingSource ? .on : .off) { _ in if name != playingSource { chooseSource(name) } }
         } : []
         var streamOptions: [UIMenuElement] = []
-        var current = qualities.first { $0.id == quality }?.label ?? L10n.text("Auto")
+        var current = qualities.first { $0.id == quality }?.label ?? L10n.text(live ? "Quality" : "Auto")
         if qualities.count > 1 {
             let choose = choose
-            streamOptions = [UIAction(title: L10n.text("Auto"), state: quality == nil ? .on : .off) { _ in choose(nil) }]
-                + qualities.map { option in UIAction(title: option.label, state: quality == option.id ? .on : .off) { _ in choose(option.id) } }
+            if !live {
+                streamOptions.append(UIAction(title: L10n.text("Auto"), state: quality == nil ? .on : .off) { _ in choose(nil) })
+            }
+            streamOptions += qualities.map { option in UIAction(title: option.label, state: quality == option.id ? .on : .off) { _ in choose(option.id) } }
         }
         if !sourceOptions.isEmpty || !streamOptions.isEmpty {
             var options = sourceOptions.isEmpty ? streamOptions : sourceOptions
@@ -3441,7 +3436,7 @@ private struct DesktopPlaybackView: View {
     @State private var frames = FrameSaver()
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
     @State private var showsDanmakuList = false
-    @State private var showsDanmakuSettings = false
+    @State private var danmakuPanel: PlayerDanmakuPanel?
     @State private var showsSubtitleSettings = false
     @State private var showsSkip = false
     /// The TV sign-in that plays this Quark or UC file's original instead of the drive's compressed copy.
@@ -3679,8 +3674,8 @@ private struct DesktopPlaybackView: View {
             DanmakuListView(player: session.player, comments: session.timedDanmaku, live: session.liveDanmaku) { showsDanmakuList = false }
                 .danmakuListPresentation()
         }
-        .sheet(isPresented: $showsDanmakuSettings) {
-            CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name).playerSheet()
+        .sheet(item: $danmakuPanel) { panel in
+            CatalogDanmakuSettingsView(model: session.catalogDanmaku, channelName: channel.name, panel: panel).playerSheet()
         }
         .sheet(isPresented: $showsSubtitleSettings) { SubtitleSettingsSheet() }
         .sheet(isPresented: $showsSkip) { EpisodeSkipSettingsView(session: session).environment(store) }
@@ -3767,7 +3762,7 @@ private struct DesktopPlaybackView: View {
                         .playerBarButton()
                 }
                 DesktopDanmakuMenu(session: session, hasDanmaku: session.hasDanmaku, showsDanmakuList: $showsDanmakuList,
-                                   showsDanmakuSettings: $showsDanmakuSettings)
+                                   danmakuPanel: $danmakuPanel, canSearch: !session.isLive && !LiveCatalog.isRoomAddress(channel.url))
                     .equatable()
                 optionsMenu
             }
@@ -4006,22 +4001,16 @@ private struct DesktopDanmakuMenu: View, Equatable {
     /// Whether there are comments at all, not the comments: those change with every message.
     let hasDanmaku: Bool
     @Binding var showsDanmakuList: Bool
-    @Binding var showsDanmakuSettings: Bool
+    @Binding var danmakuPanel: PlayerDanmakuPanel?
+    let canSearch: Bool
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
-    @AppStorage(DanmakuArea.key) private var danmakuArea = DanmakuArea.standard
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session && a.hasDanmaku == b.hasDanmaku }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.session === b.session && a.hasDanmaku == b.hasDanmaku && a.canSearch == b.canSearch }
 
     var body: some View {
         Menu {
-            Toggle(L10n.text("Show Danmaku"), isOn: $showsDanmaku)
-            Picker(L10n.text("Danmaku Area"), selection: $danmakuArea) {
-                ForEach(DanmakuArea.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            DanmakuStylePickers(model: session.catalogDanmaku)
-            Button(L10n.text("Danmaku Settings…")) { showsDanmakuSettings = true }
-                .accessibilityIdentifier("player.danmakuSettings")
-            Button(L10n.text("Danmaku List…")) { showsDanmakuList = true }.disabled(!hasDanmaku)
+            PlayerDanmakuMenuItems(enabled: $showsDanmaku, panel: $danmakuPanel, showsList: $showsDanmakuList,
+                                   session: session, canSearch: canSearch, frozenEmpty: !hasDanmaku)
         } label: {
             Image(systemName: DanmakuPreference.symbol).font(.system(size: 15, weight: .semibold))
                 .frame(width: 34, height: 34).contentShape(Circle())
@@ -4460,9 +4449,10 @@ struct PlayerModeLabel: View {
 struct QualityPicker: View {
     let session: PlaybackSession
     var body: some View {
-        Picker(L10n.text("Quality"), selection: Binding(get: { session.quality ?? 0 }, set: { session.choose(quality: $0 == 0 ? nil : $0) })) {
-            Text(L10n.text("Auto")).tag(0)
-            ForEach(session.qualities) { Text($0.label).tag($0.id) }
+        // The first live plugin line has id 0. Only nil represents automatic selection.
+        Picker(L10n.text("Quality"), selection: Binding(get: { session.quality }, set: { session.choose(quality: $0) })) {
+            if !session.isLive { Text(L10n.text("Auto")).tag(Int?.none) }
+            ForEach(session.qualities) { Text($0.label).tag(Optional($0.id)) }
         }
         .pickerStyle(.inline)
     }
@@ -5699,7 +5689,7 @@ struct PlayerChaptersView: View {
 
     /// The frame showing now, from an output added for this one ask and taken off again. A paused video decodes nothing
     /// new for it, so the same moment is asked for once more.
-    private static func frame(of item: AVPlayerItem, paused: Bool) async -> CVPixelBuffer? {
+    static func frame(of item: AVPlayerItem, paused: Bool) async -> CVPixelBuffer? {
         let output = AVPlayerItemVideoOutput(outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
             // The source's own colors and range (HDR too), not a conversion to HD video's.
@@ -5712,6 +5702,7 @@ struct PlayerChaptersView: View {
         // especially while playing. Map the current host time onto the item's timeline instead, the way the
         // enhancement renderer and the 27.x compatibility probe do, and only copy when a frame is ready.
         for attempt in 0..<30 {
+            guard !Task.isCancelled else { return nil }
             let mapped = output.itemTime(forHostTime: CACurrentMediaTime())
             if mapped.isValid, output.hasNewPixelBuffer(forItemTime: mapped),
                let buffer = output.copyPixelBuffer(forItemTime: mapped, itemTimeForDisplay: nil) { return buffer }

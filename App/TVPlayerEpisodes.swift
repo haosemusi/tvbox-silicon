@@ -284,13 +284,12 @@ struct TVPlayerChannelsPanel: View {
 
     private func content(_ lineup: LiveLineup) -> some View {
         let playing = playing
-        var seen = Set<String>()
-        let groups = lineup.channels.map(\.group).filter { seen.insert($0).inserted }
+        let groups = lineup.groups
         let hasFavorites = lineup.channels.contains { store.isFavorite($0) }
-        let group = selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? playing.group
+        let group = selectedGroup.flatMap { groups.contains($0) ? $0 : nil } ?? lineup.group(for: playing)
         let items = showsFavorites
             ? lineup.channels.filter { store.isFavorite($0) }
-            : groups.count > 1 ? lineup.channels.filter { $0.group == group } : lineup.channels
+            : lineup.channels(in: group)
         let showsGroupList = groups.count > 1 || hasFavorites
         return VStack(alignment: .leading, spacing: 14) {
             if let live = store.liveChannel(for: playing), let guide = store.guide(for: playing), ProgramCatchup.supports(live) || playing.replay != nil {
@@ -400,7 +399,7 @@ struct TVPlayerChannelsPanel: View {
         .padding(.vertical, 20)
         .onChange(of: playing.id) { _, _ in
             showsFavorites = false
-            selectedGroup = playing.group
+            selectedGroup = lineup.group(for: playing)
         }
         .onChange(of: hasFavorites) { _, has in if !has { showsFavorites = false } }
     }

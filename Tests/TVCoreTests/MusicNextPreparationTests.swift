@@ -61,6 +61,21 @@ import Testing
         #expect(!found.usable(for: "next", now: found.preparedAt.addingTimeInterval(901)))
     }
 
+    @Test func meteredLXPreparesOnlyNearTheHandoffAndDoesNotRetryInBackground() async {
+        #expect(!MusicPreparedSelection.isDue(position: 3, duration: 240, usesLX: true))
+        #expect(!MusicPreparedSelection.isDue(position: 230, duration: nil, usesLX: true))
+        #expect(MusicPreparedSelection.isDue(position: 225, duration: 240, usesLX: true))
+        #expect(MusicPreparedSelection.isDue(position: 200, duration: 240, usesLX: true, crossfade: 6))
+        let preparation = MusicNextPreparation()
+        preparation.prepare(for: "next", retryOnFailure: false) { throw MusicProviderError.noResource }
+        while preparation.contains("next") { await Task.yield() }
+        preparation.prepare(for: "next", now: Date().addingTimeInterval(30), retryOnFailure: false) {
+            Issue.record("Retried a metered lookup")
+            return Self.selection("next")
+        }
+        #expect(!preparation.contains("next"))
+    }
+
     @Test func speculativeFailuresRetryWithABoundedBudget() async {
         let preparation = MusicNextPreparation(), began = Date()
         for attempt in 0..<3 {

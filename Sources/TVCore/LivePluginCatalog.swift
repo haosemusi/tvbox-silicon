@@ -251,13 +251,21 @@ public enum LivePluginCatalog {
         }
     }
 
-    /// The room's stream (the quality its address asks for, else the first, which plugins list best first).
-    static func resolve(_ channel: Channel, platform: LivePlatform, room: String) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {
+    /// Select before opening an expensive FLV connection. An explicit line always wins.
+    static func selection(_ options: [Option], asked: Int?, preferredLabel: String?) -> Option? {
+        if let asked, let exact = options.first(where: { $0.id == asked && ($0.url != nil || $0.refreshes) }) { return exact }
+        if asked == nil, let preferredLabel, let match = options.first(where: { $0.label == preferredLabel && $0.url != nil && !$0.refreshes }) {
+            return match
+        }
+        return options.first { $0.url != nil }
+    }
+
+    static func resolve(_ channel: Channel, platform: LivePlatform, room: String, preferredLabel: String?) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {
         guard let plugin = platform.plugin else { return (channel, [], nil) }
         let (payload, user, asked) = playbackRequest(channel, room: room)
         let reply = try await LivePluginRuntime.shared.call(plugin, "getPlayback", payload, timeout: 40)
         let options = options(reply)
-        guard var chosen = options.first(where: { $0.id == asked && ($0.url != nil || $0.refreshes) }) ?? options.first(where: { $0.url != nil }) else {
+        guard var chosen = selection(options, asked: asked, preferredLabel: preferredLabel) else {
             throw TVError.unsupported(L10n.text("This live room has no stream this device can play."))
         }
         // A line or episode that has its address only once picked (`selectionBehavior: "refreshOnSelect"`).

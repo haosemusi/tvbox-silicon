@@ -39,7 +39,7 @@ differs in that it never encodes the picture again and does Dolby Vision Profile
   in **mpv**, and the log says `aether failed, playing with mpv: <why>`; only if mpv fails too does it play through
   AVPlayer (`mpv failed, playing with avplayer: <why>`). The order is `PlayerEngine.engine(after:)`. A framework
   that wouldn't load isn't offered again until the app restarts.
-- **Where it can't run** (below iOS / tvOS 17.4, an `AETHER=0` build, a framework that wouldn't load) the Player
+- **Where it can't run** (below tvOS 17.4, an `AETHER=0` build, a framework that wouldn't load) the Player
   Engine menu offers Automatic, AVPlayer and mpv, and a saved AetherEngine choice shows and plays as **mpv**, the
   engine that takes the same files (`PlayerEngine.applying(aetherRuns:mpvStandsIn:)`, `PlayerEngine.chosen`).
   **Except on Apple TVs below tvOS 17.4**: there it counts as **Automatic**, as before
@@ -50,17 +50,26 @@ differs in that it never encodes the picture again and does Dolby Vision Profile
 
 ## Packaging and licence
 
-- AetherEngine needs iOS / tvOS 17.4; the app runs on 17.0. It must also call its own FFmpeg, never the app's static
+- AetherEngine runs on iOS 17.0 and tvOS 17.4. It must call its own FFmpeg, never the app's static
   one (`Vendor/FFmpeg`), which the engine's docs name as the classic source of strange failures.
 - So it lives in its own dynamic framework, **YXAether** (`Packages/AetherBridge`), built by
   `Scripts/build-apple-aether.sh` into `build/Aether/` (cached per recipe; run by verify.sh, package-mac-release.sh
   and testflight-upload.sh). Next to it go FFmpegBuild's nine `AetherLib*` frameworks, unchanged except that their
   iOS / tvOS `MinimumOSVersion` says 17.0 (FFmpegBuild ships 26.0; App Store processing refuses ITMS-90208). The app embeds
-  all ten and links none: `AetherEngineLoader` loads YXAether at run time on iOS / tvOS 17.4 or later and every Mac,
-  and talks to it only through the Objective-C protocols in `App/AetherBridging.swift`. Below 17.4 the menu doesn't
-  offer AetherEngine (a saved choice plays in mpv there; on Apple TV it counts as Automatic).
+  all ten and links none: `AetherEngineLoader` loads YXAether at run time on iOS 17.0+, tvOS 17.4+ and every supported Mac,
+  and talks to it only through the Objective-C protocols in `App/AetherBridging.swift`. Below tvOS 17.4 the menu
+  omits AetherEngine and a saved choice counts as Automatic.
+- **iOS 17.0–17.3.** The patch in `Vendor/Aether/patches/` uses the first enqueued frame as the software
+  playback readiness signal. A rebuild can retain the last enqueued frame. The renderer orders frames locally
+  and skips performance metrics. AirPlay hardware transcoding is unavailable. Below 17.2, audio route logs
+  omit rendering mode changes. From 17.4 the original paths apply. Only iOS slices built for 17.0 receive
+  `YXAetherSupportsIOS17`. Without that marker, older iOS devices fall back to mpv even if a stale framework
+  declares 17.0 for embedding.
+- **Regression check.** On iOS 17.0 and 17.3, explicitly select AetherEngine and check engine diagnostics,
+  picture and sound for H.264 and software-decoded VP9. Seek backward, pause and resume, switch files and
+  check the first frame each time. Repeat on 17.4 and verify that a failed load still falls back to mpv.
 - **Back-deployed `Date` comparisons.** YXAether weak-imports Foundation's back-deployed `Date <=` / `>=`
-  (`$s10Foundation4DateV2leoiySbAC_ACtFZ`, `...geoiy...`) from upstream AetherEngine code, which we don't patch. Built
+  (`$s10Foundation4DateV2leoiySbAC_ACtFZ`, `...geoiy...`) from upstream AetherEngine code. Built
   with Xcode 27.2's SDK, those calls go to the system's copy on 27.2 or later, and early 27.2 betas lack it, so the
   import is NULL there (the crash `Scripts/check-weak-imports.sh` exists for, TestFlight 51/52). For YXAether that
   can only matter when a video plays in AetherEngine on such a beta (the framework is loaded then, not at launch), not
@@ -68,7 +77,7 @@ differs in that it never encodes the picture again and does Dolby Vision Profile
   `check-weak-imports.sh` on every framework binary the app embeds with exactly that exemption
   (`ALLOW_BACKDEPLOYED_DATE=1` for YXAether only; its other checks still apply).
 - Licences: `Vendor/Aether/UPSTREAM.md` (exact tags and commits) and `Vendor/Aether/LICENSE`, `LICENSES/`, as mpv's
-  are kept in `Vendor/MPV`. AetherEngine is unmodified and dynamically linked.
+  are kept in `Vendor/MPV`. AetherEngine includes the iOS compatibility patch and stays dynamically linked.
 - **Optional traits.** Two of its optional, possibly patent-encumbered traits are on (`Packages/AetherBridge/
   Package.swift`), for Dolby Vision profile 7 FEL (`Docs/dolby-vision-fel.md`): `DualLayerDolbyVision` (both layers
   decoded and composed on the GPU) and `DolbyVisionFelCurves` (the enhancement layer folded into the 8.1 RPU's

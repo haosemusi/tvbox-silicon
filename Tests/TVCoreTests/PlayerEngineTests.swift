@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import TVCore
 
-/// Where AetherEngine can't run (below iOS / tvOS 17.4, an `AETHER=0` build, a framework that won't load) the app
+/// Where AetherEngine can't run (below tvOS 17.4, an `AETHER=0` build, a framework that won't load) the app
 /// offers Automatic, AVPlayer and mpv, and plays a saved AetherEngine choice in mpv (`Docs/aether-engine.md`).
 struct PlayerEngineTests {
     @Test func theMenuOffersAetherEngineOnlyWhereItRuns() {

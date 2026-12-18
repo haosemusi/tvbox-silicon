@@ -283,9 +283,9 @@ public enum LiveCatalog {
 
     /// The playable channel for a room channel (at the quality its address asks for, else the best),
     /// with the room's qualities and the one served; any other channel is returned unchanged.
-    public static func resolve(_ channel: Channel) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {
+    public static func resolve(_ channel: Channel, preferredLabel: String? = nil) async throws -> (channel: Channel, qualities: [StreamQuality], current: Int?) {
         guard let (platform, id) = room(channel.url) else { return (channel, [], nil) }
-        if platform.plugin != nil { return try await LivePluginCatalog.resolve(channel, platform: platform, room: id) }
+        if platform.plugin != nil { return try await LivePluginCatalog.resolve(channel, platform: platform, room: id, preferredLabel: preferredLabel) }
         let asked = URLComponents(url: channel.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value.flatMap(Int.init)
         let reply = try await platform.call(["play": id, "flag": asked.map(String.init) ?? ""])
         guard var url = reply["url"]?.string.flatMap({ try? WebAddress.resolve($0) }) else {

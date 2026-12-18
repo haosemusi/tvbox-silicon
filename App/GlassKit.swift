@@ -1664,8 +1664,8 @@ enum PosterPalette {
     }
 
     /// The cover if it is already decoded in memory, read at once, so a view made again can draw it in its first frame.
-    static func cachedImage(_ url: URL, headers: [String: String] = [:]) -> CGImage? {
-        PosterLoader.shared.cached(PosterResource(url: url, headers: headers))?.image
+    static func cachedImage(_ url: URL, headers: [String: String] = [:], pixels: Int = PosterLoader.standardPixels) -> CGImage? {
+        PosterLoader.shared.cached(PosterResource(url: url, headers: headers), pixels: pixels)?.image
     }
 }
 
@@ -1686,7 +1686,7 @@ private actor PosterLoader {
     private var pending: [String: Task<PosterBitmap, Error>] = [:]
     private var revision = MediaCache.shared.revision
     init() {
-        cache.countLimit = 96; cache.totalCostLimit = 48 * 1024 * 1024
+        cache.countLimit = 128; cache.totalCostLimit = 64 * 1024 * 1024
         #if DEBUG
         // `-qaPosterCacheLimit <n>`: a small memory cache, so covers leave it while their cards are still on screen (#6213).
         let limit = UserDefaults.standard.integer(forKey: "qaPosterCacheLimit")
@@ -1701,6 +1701,18 @@ private actor PosterLoader {
     /// The User-Agent poster fetches send: some image hosts' firewalls answer 403 to the app's short desktop one
     /// (`HTTPClient.userAgent`), and their covers stayed black placeholders.
     static let mobileUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+
+    /// Cover downloads keep their own pool: a grid asks for a dozen posters from one host at once, and the shared
+    /// session's six-per-host default left the rest queued behind each other and behind the app's own requests.
+    private static let imageSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.httpMaximumConnectionsPerHost = 12
+        configuration.timeoutIntervalForRequest = 20
+        configuration.timeoutIntervalForResource = 60
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
 
     /// A cover already decoded in memory, read at once: a view made again for a cover it showed before draws it in its
     /// first frame, instead of the placeholder until `load` answers.
@@ -1753,53 +1765,10 @@ private actor PosterLoader {
         let id = Self.key(resource, pixels, frame: frame), key = id as NSString
         if let image = cache.object(forKey: key) { return image }
         if let task = pending[id] { return try await task.value }
-        let task = Task {
-            let disk = MediaCache.shared
-            let ticket = disk.ticket()
-            // An inline cover (`data:`) is its own data: it stays out of the disk cache, whose index would keep all of it
-            // as the entry's scope (#4449).
-            let inline = PosterResource.isInline(resource.url)
-            let scope = inline ? "" : PosterResource.artworkScope(resource.url)
-            let cached = inline ? nil : disk.data(for: resource.cacheKey, kind: .artwork, scope: scope)
-            let data: Data
-            if let cached { data = cached }
-            else if inline { data = try await HTTPClient().get(resource.url).0 }
-            // Saved songs keep their covers, for listening with no connection.
-            else if let saved = try? Data(contentsOf: MusicDownloadLibrary.artworkFile(for: resource.url)) { data = saved }
-            // A cover from the listener's own server (signed in here, never in the address) or from a local file.
-            else if MusicOwnArtwork.handles(resource.url) {
-                guard let own = await MusicOwnArtwork.data(for: resource.url, side: Int(pixels)) else { throw URLError(.fileDoesNotExist) }
-                data = own
-            }
-            // A JavaScript source's own proxy address (`getProxy()`): its script fetches the picture, and decrypts an
-            // encrypted site's, only now that it is shown; cached on disk like any other cover after (SpiderProxy).
-            else if let answered = try await SpiderProxy.data(for: resource.url) { data = answered }
-            else {
-                // An Emby, Jellyfin or Plex poster gets its server's token here, as a header: never in the address.
-                let token = await MediaServerArtwork.headers(for: resource.url)
-                var headers = resource.headers.merging(token) { own, _ in own }
-                // A mobile Safari one (`mobileUserAgent`), unless the resource names its own.
-                if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
-                    headers["User-Agent"] = Self.mobileUserAgent
-                }
-                // TMDB and Douban covers through Yingxia's Worker (MetadataProxy), from their own host when it fails.
-                let routed = MetadataProxy.route(resource.url)
-                if routed != resource.url, let proxied = try? await HTTPClient().get(routed, headers: headers).0 { data = proxied }
-                else { data = try await HTTPClient().get(resource.url, headers: headers).0 }
-            }
-            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: Self.side(source, pixels: pixels, frame: frame),
-                    kCGImageSourceShouldCacheImmediately: true
-                  ] as CFDictionary) else {
-                throw NSError(domain: "PosterLoader", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid poster image"])
-            }
-            if cached == nil, !inline {
-                disk.store(data, for: resource.cacheKey, kind: .artwork, scope: scope, ttl: 30 * 86400, ticket: ticket)
-            }
-            return PosterBitmap(image)
+        // Decode and cache off the actor: a page's covers arrive together, and decoding them one after another on the
+        // actor made every poster after the first wait for the ones before it.
+        let task = Task.detached(priority: .userInitiated) {
+            try await Self.fetch(resource, pixels: pixels, frame: frame)
         }
         pending[id] = task
         do {
@@ -1808,6 +1777,56 @@ private actor PosterLoader {
             if current == MediaCache.shared.revision { cache.setObject(bitmap, forKey: key, cost: bitmap.image.bytesPerRow * bitmap.image.height) }
             return bitmap
         } catch { pending[id] = nil; throw error }
+    }
+
+    private nonisolated static func fetch(_ resource: PosterResource, pixels: Int, frame: CGSize?) async throws -> PosterBitmap {
+        let disk = MediaCache.shared
+        let ticket = disk.ticket()
+        // An inline cover (`data:`) is its own data: it stays out of the disk cache, whose index would keep all of it
+        // as the entry's scope (#4449).
+        let inline = PosterResource.isInline(resource.url)
+        let scope = inline ? "" : PosterResource.artworkScope(resource.url)
+        let cached = inline ? nil : disk.data(for: resource.cacheKey, kind: .artwork, scope: scope)
+        let http = HTTPClient(session: imageSession)
+        let data: Data
+        if let cached { data = cached }
+        else if inline { data = try await http.get(resource.url).0 }
+        // Saved songs keep their covers, for listening with no connection.
+        else if let saved = try? Data(contentsOf: MusicDownloadLibrary.artworkFile(for: resource.url)) { data = saved }
+        // A cover from the listener's own server (signed in here, never in the address) or from a local file.
+        else if MusicOwnArtwork.handles(resource.url) {
+            guard let own = await MusicOwnArtwork.data(for: resource.url, side: Int(pixels)) else { throw URLError(.fileDoesNotExist) }
+            data = own
+        }
+        // A JavaScript source's own proxy address (`getProxy()`): its script fetches the picture, and decrypts an
+        // encrypted site's, only now that it is shown; cached on disk like any other cover after (SpiderProxy).
+        else if let answered = try await SpiderProxy.data(for: resource.url) { data = answered }
+        else {
+            // An Emby, Jellyfin or Plex poster gets its server's token here, as a header: never in the address.
+            let token = await MediaServerArtwork.headers(for: resource.url)
+            var headers = resource.headers.merging(token) { own, _ in own }
+            // A mobile Safari one (`mobileUserAgent`), unless the resource names its own.
+            if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+                headers["User-Agent"] = mobileUserAgent
+            }
+            // TMDB and Douban covers through Yingxia's Worker (MetadataProxy), from their own host when it fails.
+            let routed = MetadataProxy.route(resource.url)
+            if routed != resource.url, let proxied = try? await http.get(routed, headers: headers).0 { data = proxied }
+            else { data = try await http.get(resource.url, headers: headers).0 }
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: side(source, pixels: pixels, frame: frame),
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary) else {
+            throw NSError(domain: "PosterLoader", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid poster image"])
+        }
+        if cached == nil, !inline {
+            disk.store(data, for: resource.cacheKey, kind: .artwork, scope: scope, ttl: 30 * 86400, ticket: ticket)
+        }
+        return PosterBitmap(image)
     }
 }
 

@@ -3092,7 +3092,7 @@ extension SubscriptionExtra {
 /// Keeps a scroll view where it was scrolled to while its content reloads (#3638). `ScrollPosition` is iOS 18, tvOS 18
 /// and macOS 15; on iOS and tvOS 17 the page rebuilds at the top, as before.
 #if os(iOS)
-private extension View {
+extension View {
     func tabBarClearance() -> some View { modifier(TabBarClearance()) }
 }
 

@@ -1,3 +1,4 @@
+import AVKit
 import XCTest
 
 final class LibraryUITests: XCTestCase {
@@ -89,6 +90,30 @@ final class LibraryUITests: XCTestCase {
         XCTAssertFalse(preparing.exists)
     }
 
+    @MainActor func testWatchPageSwipeCancelsThenReturnsAndReopens() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("sites", page: "open-detail:qa-standard:qa-share-roots", extra: [
+            "-watchPage.autoPlay", "0", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        let detail = app.buttons["detail.searchOtherSources"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.002, dy: 0.55))
+        edge.press(forDuration: 0.1, thenDragTo: edge.withOffset(CGVector(dx: 44, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(detail.isHittable)
+        edge.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55)))
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        XCTAssertTrue(detail.isHittable)
+    }
+
     @MainActor func testWatchPageCopiesDriveRootsAfterChangeSource() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
         continueAfterFailure = false
@@ -112,6 +137,23 @@ final class LibraryUITests: XCTestCase {
             item.tap()
             XCTAssertNotEqual(UIPasteboard.general.changeCount, before)
         }
+    }
+
+    @MainActor func testWatchPageKeepsLinkButtonWhenSourceHasNoShare() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        let app = launch("sites", page: "open-detail:qa-standard:qa-line-fallback", extra: [
+            "-watchPage.autoPlay", "0", "-qaResetHistory", "1", "-qaNoCloudSources", "1"
+        ])
+        let open = app.buttons["qa.open-detail"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        open.tap()
+        XCTAssertTrue(app.buttons["Primary Line"].waitForExistence(timeout: 10))
+        let copy = app.buttons["detail.cloudLinks"]
+        XCTAssertTrue(copy.isHittable)
+        XCTAssertGreaterThan(copy.frame.minX, app.buttons["detail.searchOtherSources"].frame.maxX)
+        copy.tap()
+        XCTAssertTrue(app.alerts["网盘链接"].waitForExistence(timeout: 5))
     }
 
     @MainActor func testWatchPageFollowsAutomaticLineSwitch() throws {
@@ -244,9 +286,10 @@ final class LibraryUITests: XCTestCase {
     }
     #endif
 
-    @MainActor private func launch(_ section: String = "history", page: String? = "play-source:qa-standard", extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ section: String = "history", page: String? = "play-source:qa-standard",
+                                   subscription: String = "config.json", extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-qaSection", section, "-qaSubscription", "http://127.0.0.1:8776/config.json", "-qaIsolatedData", "1",
+        app.launchArguments = ["-qaSection", section, "-qaSubscription", "http://127.0.0.1:8776/\(subscription)", "-qaIsolatedData", "1",
             "-qaPlaybackProbe", "1", "-qaPlayerControls", "1", "-autoPlayNextEpisode", "0", "-danmakuOfficialLookup", "0",
             "-danmakuServer", "http://127.0.0.1:8776", "-danmakuDmkuServer", "http://127.0.0.1:8776/failure/",
             "-danmakuEnabled", "1", "-danmakuAutoMatch", "1", "-AppleLanguages", "(zh-Hans)"]
@@ -272,6 +315,24 @@ final class LibraryUITests: XCTestCase {
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["player.close"])
         waitForExpectations(timeout: 10)
     }
+    @MainActor func testDanmakuMenuOpensSearchWithoutACommentTrack() {
+        continueAfterFailure = false
+        let app = launch(extra: ["-qaResetCache", "1", "-qaEpisodeName", "第 3 集", "-player.button.danmaku", "1"])
+        wait(app.staticTexts["player.qa.danmaku"], "label == %@", "unmatched")
+        let menu = app.buttons["player.danmakuMenu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let find = app.buttons["player.danmakuSearch"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["player.danmakuSettings"].exists)
+        XCTAssertFalse(app.buttons["player.danmakuList"].exists)
+        XCTAssertFalse(app.buttons["danmaku.fontSize"].exists)
+        find.tap()
+        XCTAssertTrue(app.textFields["danmaku.keyword"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["danmaku.search"].isHittable)
+        XCTAssertFalse(app.switches["danmaku.automatic"].exists)
+    }
+
     @MainActor func testAutomaticDanmakuAndSilentAbsenceOrFailure() {
         continueAfterFailure = false
         var app = launch(extra: ["-qaResetCache", "1"])
@@ -462,6 +523,30 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(channel.waitForExistence(timeout: 15))
     }
 
+    @MainActor func testLongChannelListFavoritesAndScrolling() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = launch("live", page: "channels:0", subscription: "long-live.json")
+        let all = app.buttons["live.channels.all"]
+        let favorites = app.buttons["live.channels.favorites"]
+        let add = app.buttons["收藏 测试频道 01"]
+        let remove = app.buttons["取消收藏 测试频道 01"]
+        XCTAssertTrue(all.waitForExistence(timeout: 20))
+        if !remove.exists { add.tap() }
+        XCTAssertTrue(favorites.waitForExistence(timeout: 5))
+        favorites.tap()
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["收藏 测试频道 02"].exists)
+        remove.tap()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        app.swipeUp(velocity: .fast)
+        XCTAssertFalse(add.isHittable)
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.isHittable)
+    }
+
     @MainActor func testLivePlaybackShowsTitleAndChannelsWithoutVODControls() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -474,21 +559,41 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(playPause.waitForExistence(timeout: 10))
         XCTAssertTrue(back.isHittable)
         XCTAssertTrue(title.exists)
-        XCTAssertFalse(app.buttons["player.livePip"].exists)
-        XCTAssertTrue(app.descendants(matching: .any)["player.liveChannelList"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["player.channels"].firstMatch.waitForExistence(timeout: 5))
-        let groups = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveGroup."))
-        XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(groups.count, 3)
-        XCTAssertFalse(app.buttons["player.previousChannel"].exists)
-        XCTAssertFalse(app.buttons["player.nextChannel"].exists)
+        XCTAssertEqual(app.buttons["player.livePip"].exists, AVPictureInPictureController.isPictureInPictureSupported())
+        // One live panel below the picture carries the groups, channels, programs and lines as four tabs.
+        let panel = app.descendants(matching: .any)["player.livePanel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["player.liveChannelList"].exists)
+        XCTAssertFalse(app.buttons["player.channels"].exists)
+        let groupsTab = app.buttons["player.livePanel.tab.groups"]
+        let channelsTab = app.buttons["player.livePanel.tab.channels"]
+        let programsTab = app.buttons["player.livePanel.tab.programs"]
+        let linesTab = app.buttons["player.livePanel.tab.lines"]
+        XCTAssertTrue(groupsTab.waitForExistence(timeout: 5))
+        XCTAssertTrue(channelsTab.exists)
+        XCTAssertTrue(programsTab.exists)
+        XCTAssertTrue(linesTab.exists)
+        // No guide in this playlist: the panel opens on the playing channel's group.
         let channels = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveChannel."))
         XCTAssertTrue(channels.firstMatch.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(channels.count, 2)
-        if channels.count >= 2 {
-            XCTAssertEqual(channels.element(boundBy: 0).frame.midY, channels.element(boundBy: 1).frame.midY, accuracy: 2)
-            XCTAssertGreaterThan(channels.element(boundBy: 1).frame.minX, channels.element(boundBy: 0).frame.minX)
-        }
+        XCTAssertFalse(app.buttons["player.previousChannel"].exists)
+        XCTAssertFalse(app.buttons["player.nextChannel"].exists)
+        // Groups: the first tab lists the playlist's groups.
+        groupsTab.tap()
+        let groups = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "player.liveGroup."))
+        XCTAssertTrue(groups.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(groups.count, 3)
+        groups.element(boundBy: 1).tap()
+        XCTAssertTrue(channels.firstMatch.waitForExistence(timeout: 5))
+        // Lines: the fourth tab lists the channel's lines.
+        linesTab.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player.livePanel.lines"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["player.livePanel.line.0"].waitForExistence(timeout: 5))
+        // Programs: without a guide the third tab says there is nothing to show.
+        programsTab.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player.livePanel.channels"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["没有节目"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["player.danmakuMenu"].exists)
         XCTAssertFalse(app.buttons["player.subtitlesMenu"].exists)
         XCTAssertFalse(app.buttons["player.liveMore"].exists)
@@ -498,6 +603,29 @@ final class LibraryUITests: XCTestCase {
         XCTAssertLessThan(playPause.frame.midX, app.buttons["player.liveRefresh"].frame.midX)
         XCTAssertGreaterThan(app.buttons["player.fullScreen"].frame.midX, app.frame.midX)
         XCTAssertGreaterThan(title.frame.minY, videoTop + app.frame.width * 9 / 16)
+
+        // Full screen: channel switching and the program guide are one button opening the same four-tab panel.
+        app.buttons["player.fullScreen"].tap()
+        let merged = app.buttons["player.livePanelButton"]
+        XCTAssertTrue(merged.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["player.channels"].exists)
+        XCTAssertFalse(app.buttons["player.guide"].exists)
+        merged.tap()
+        XCTAssertTrue(app.buttons["player.livePanel.tab.groups"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["player.livePanel.tab.channels"].exists)
+        XCTAssertTrue(app.buttons["player.livePanel.tab.programs"].exists)
+        let sheetLines = app.buttons["player.livePanel.tab.lines"]
+        XCTAssertTrue(sheetLines.exists)
+        sheetLines.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player.livePanel.lines"].waitForExistence(timeout: 5))
+        // Leave the sheet and full screen, so the app is back in portrait for the next test.
+        app.buttons["完成"].tap()
+        XCTAssertTrue(app.buttons["player.livePanel.tab.lines"].waitForNonExistence(timeout: 5))
+        let exit = app.buttons["player.fullScreen"]
+        XCTAssertTrue(exit.waitForExistence(timeout: 5))
+        exit.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["player.livePanel"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.orientation = .portrait
     }
 
     @MainActor func testLiveChatIsBoundedAndIndependentOfOverlay() {

@@ -6,7 +6,7 @@ import UIKit
 
 /// AetherEngine, the third player engine (`Docs/aether-engine.md`, issue #6588): the YXAether framework, loaded the
 /// first time a video plays in it. The app ships the framework but never links it (`AetherBridging`), so a device
-/// below iOS / tvOS 17.4, a build without it (`AETHER=0`, which compiles this with `NO_AETHER`), or a framework that
+/// below tvOS 17.4, a build without it (`AETHER=0`, which compiles this with `NO_AETHER`), or a framework that
 /// wouldn't load simply doesn't offer the engine, and mpv plays its files (`PlayerEngine.applying(aetherRuns:)`),
 /// except below tvOS 17.4, where a saved choice counts as Automatic (`mpvStandsInForAether`).
 @MainActor enum AetherEngineLoader {
@@ -15,8 +15,14 @@ import UIKit
         #if NO_AETHER
         return false
         #else
-        guard #available(iOS 17.4, tvOS 17.4, macOS 15, *) else { return false }
-        return !loadFailed && frameworkURL != nil
+        guard #available(iOS 17.0, tvOS 17.4, macOS 15, *), !loadFailed, let url = frameworkURL else { return false }
+        #if os(iOS)
+        // Earlier frameworks declared 17.0 for embedding but called 17.4 APIs unconditionally.
+        if #unavailable(iOS 17.4) {
+            return Bundle(url: url)?.object(forInfoDictionaryKey: "YXAetherSupportsIOS17") as? Bool == true
+        }
+        #endif
+        return true
         #endif
     }
 

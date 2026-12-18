@@ -76,3 +76,11 @@ import Testing
     ])
     #expect(CloudShareLink.resourceLinks(in: [detail]).isEmpty)
 }
+
+@Test func cloudResourceLinksAcceptSingleMovieShareAndDropPlaybackTokens() {
+    let share = "https://pan.quark.cn/s/movie?pwd=1234"
+    let movie = Video(id: "movie", name: "Movie", episodes: [
+        Episode(id: "1", name: "Movie", address: share + "&token=private", flag: "Quark")
+    ])
+    #expect(CloudShareLink.resourceLinks(in: [movie]).map(\.url.absoluteString) == [share])
+}

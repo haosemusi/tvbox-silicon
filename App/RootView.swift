@@ -1298,131 +1298,28 @@ extension View {
 
 #if os(iOS)
 extension View {
-    func pageSwipeFade() -> some View { modifier(PageSwipeFade()) }
+    func pageSwipeFade() -> some View { background { PageSwipeFade() } }
 }
 
-/// Fades a pushed page while a left-edge swipe drags it away, so the page beneath shows through during the turn.
-private struct PageSwipeFade: ViewModifier {
-    @State private var progress: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(1 - progress)
-            .background {
-                PageSwipeFadeObserver { value in progress = value }
-            }
-    }
-}
-
-private struct PageSwipeFadeObserver: UIViewControllerRepresentable {
-    var changed: (CGFloat) -> Void
-
+/// Let UIKit scrub and finish the fade with the pop. A separate SwiftUI animation can outlive
+/// the navigation transition, especially after a short, fast swipe.
+private struct PageSwipeFade: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.changed = changed
-    }
+    func updateUIViewController(_ controller: Controller, context: Context) {}
 
     final class Controller: UIViewController {
-        var changed: (CGFloat) -> Void = { _ in }
-        private weak var interactivePop: UIGestureRecognizer?
-        private weak var contentPop: UIGestureRecognizer?
-        private var generation = 0
-        private var settled = true
-        private var observingTransition = false
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            observeNavigationGestures()
-            generation += 1
-            settled = true
-            observingTransition = false
-            changed(0)
-        }
-
-        override func viewDidDisappear(_ animated: Bool) {
-            super.viewDidDisappear(animated)
-            interactivePop?.removeTarget(self, action: #selector(popSwiped(_:)))
-            contentPop?.removeTarget(self, action: #selector(popSwiped(_:)))
-            interactivePop = nil
-            contentPop = nil
-            generation += 1
-            observingTransition = false
-        }
-
-        private func observeNavigationGestures() {
-            guard let stack = navigationController else { return }
-            let pop = stack.interactivePopGestureRecognizer
-            if interactivePop !== pop {
-                interactivePop?.removeTarget(self, action: #selector(popSwiped(_:)))
-                pop?.addTarget(self, action: #selector(popSwiped(_:)))
-                interactivePop = pop
-            }
-            if #available(iOS 26.0, *) {
-                let content = stack.interactiveContentPopGestureRecognizer
-                if contentPop !== content {
-                    contentPop?.removeTarget(self, action: #selector(popSwiped(_:)))
-                    content?.addTarget(self, action: #selector(popSwiped(_:)))
-                    contentPop = content
-                }
-            }
-        }
-
-        @objc private func popSwiped(_ recognizer: UIGestureRecognizer) {
-            guard view.window != nil, let stack = navigationController,
-                  let screenWidth = stack.view?.bounds.width, screenWidth > 0 else { return }
-            switch recognizer.state {
-            case .began:
-                generation += 1
-                settled = false
-                observingTransition = false
-                update(progress(for: recognizer, in: stack.view) / screenWidth)
-                watchTransition(on: stack)
-            case .changed:
-                guard !settled else { return }
-                update(progress(for: recognizer, in: stack.view) / screenWidth)
-            case .ended:
-                guard !settled else { return }
-                watchTransition(on: stack)
-                if !observingTransition {
-                    let progress = progress(for: recognizer, in: stack.view) / screenWidth
-                    let velocity = (recognizer as? UIPanGestureRecognizer)?.velocity(in: stack.view).x ?? 0
-                    settle(cancelled: !(velocity > 500 || (progress > 0.35 && velocity > -300)), duration: 0.25)
-                }
-            case .cancelled, .failed:
-                settle(cancelled: true, duration: 0.25)
-            default:
-                break
-            }
-        }
-
-        private func progress(for recognizer: UIGestureRecognizer, in view: UIView?) -> CGFloat {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view else { return 0 }
-            return min(max(pan.translation(in: view).x, 0), max(view.bounds.width, 1))
-        }
-
-        private func update(_ progress: CGFloat) {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { changed(progress) }
-        }
-
-        private func watchTransition(on stack: UINavigationController) {
-            guard !observingTransition, let coordinator = stack.transitionCoordinator else { return }
-            observingTransition = true
-            let attempt = generation
-            coordinator.notifyWhenInteractionChanges { [weak self] context in
-                guard let self, self.generation == attempt else { return }
-                self.observingTransition = false
-                self.settle(cancelled: context.isCancelled, duration: max(0.2, context.transitionDuration))
-            }
-        }
-
-        private func settle(cancelled: Bool, duration: TimeInterval) {
-            settled = true
-            observingTransition = false
-            withAnimation(.easeOut(duration: duration)) {
-                changed(cancelled ? 0 : 1)
-            }
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            guard let stack = navigationController, let coordinator = stack.transitionCoordinator,
+                  coordinator.initiallyInteractive,
+                  let from = coordinator.viewController(forKey: .from), !stack.viewControllers.contains(from),
+                  let page = from.viewIfLoaded, view.isDescendant(of: page) else { return }
+            let original = page.alpha
+            coordinator.animate(alongsideTransition: { _ in
+                page.alpha = 0
+            }, completion: { context in
+                if context.isCancelled { page.alpha = original }
+            })
         }
     }
 }

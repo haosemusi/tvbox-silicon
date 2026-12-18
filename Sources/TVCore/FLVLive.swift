@@ -97,7 +97,9 @@ struct FLVSegmenter {
         var tsStart: Int64? = nil
     }
 
-    var minimum: Double = 2
+    // Accept one-second GOPs, including a frame of timestamp jitter. Waiting for two seconds
+    // can otherwise turn a 1.99 s keyframe interval into a four-second hole between updates.
+    var minimum: Double = 0.95
     /// A run is cut without a keyframe after this long (a stream with very rare keyframes).
     var maximum: Double = 10
 
@@ -286,7 +288,8 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     private var discontinuities = 0
     private var initializations: [Int: [Int: Data]] = [:]
     private var tracks = [0]
-    private var target = 2
+    private var target: Int
+    private var lastListed: [Int: Int] = [:]
     private var ended: Error?
     private var finished = false
     private var closed = false
@@ -305,6 +308,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         self.url = url; self.headers = headers; self.device = device
         self.cutter = cutter; kind = cutter.name; self.trusting = trusting; self.renew = renew
         self.usesLargerStartupBuffer = usesLargerStartupBuffer
+        target = cutter.name == "flv" ? 1 : 2
     }
 
     /// Connects, then waits for the first run's repackaging, which describes the master playlist.
@@ -343,6 +347,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
             }
         }
         let first = try await firstSegment()
+        // Keep the initial media playlist immediately available on iOS (#6984).
         await waitForOpening()
         try Task.checkCancellation()
         let output = first.output
@@ -381,8 +386,8 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     }
 
     private var openingShort: Bool {
-        let minimumSegments = usesLargerStartupBuffer ? 3 : 2
-        let minimumDuration: Double = usesLargerStartupBuffer ? 10 : 4
+        let minimumSegments = usesLargerStartupBuffer || isFLV ? 3 : 2
+        let minimumDuration: Double = usesLargerStartupBuffer ? 10 : (isFLV ? 3 : 4)
         return segments.count < minimumSegments && segments.reduce(0, { $0 + $1.duration }) < minimumDuration && (!finished || processing != nil) && !closed
     }
 
@@ -394,7 +399,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
     }
 
     /// Checks the wait condition under the same lock that registers the waiter, so a newly added segment can't be missed.
-    private func wait(while waiting: () -> Bool) async {
+    private func wait(timeout: Duration = .seconds(1), while waiting: () -> Bool) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let registered = lock.withLock {
                 guard waiting() else { return false }
@@ -403,7 +408,7 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
             }
             guard registered else { continuation.resume(); return }
             Task { [weak self] in
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: timeout)
                 self?.wake()
             }
         }
@@ -641,8 +646,12 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
             let runStart = discontinuity ? index : (segments.last?.run ?? index)
             if runStart == index { initializations[runStart] = output.initializations }
             segments.append(Segment(index: index, duration: run.duration, discontinuity: discontinuity, run: runStart, output: output))
-            target = max(target, Int(run.duration.rounded(.up)))
-            while segments.count > Self.kept {
+            // HLS compares EXTINF rounded to the nearest integer. A few ms of FLV jitter
+            // must not permanently slow the player's playlist reloads by a full second.
+            target = max(target, Int(run.duration.rounded(isFLV ? .toNearestOrAwayFromZero : .up)))
+            // Preserve the time window when the feed supplies one-second keyframes.
+            let kept = isFLV && target == 1 ? Self.kept * 2 : Self.kept
+            while segments.count > kept {
                 let gone = segments.removeFirst()
                 if gone.discontinuity { discontinuities += 1 }
             }
@@ -690,15 +699,23 @@ final class FLVLiveSession: NSObject, SegmentedStream, URLSessionDataDelegate, @
         }
     }
 
-    /// FLV starts with two segments, so the first has a successor while AVPlayer opens it. A single
-    /// long segment is enough. Continuous IPTV transport streams keep their larger startup buffer.
+    /// FLV starts with three short segments or three seconds. Keep the larger IPTV buffer.
     func playlist(_ track: Int) async -> String? {
         lock.withLock { asked = Date() }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(usesLargerStartupBuffer ? 12 : 4))
-        while lock.withLock({ openingShort }), ContinuousClock.now < deadline, !Task.isCancelled { await wait(while: { openingShort }) }
+        if !isFLV {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(usesLargerStartupBuffer ? 12 : 4))
+            while lock.withLock({ openingShort }), ContinuousClock.now < deadline, !Task.isCancelled { await wait(while: { openingShort }) }
+        } else {
+            // A reload just ahead of a keyframe would return an unchanged playlist and cost another
+            // half target interval. Wake on publication, independently for the audio and video lists.
+            await wait(timeout: .milliseconds(400)) {
+                lastListed[track] == next && !closed && !finished
+            }
+        }
         return lock.withLock { () -> String? in
             guard tracks.contains(track), !segments.isEmpty else { return nil }
-            let shown = Array(segments.suffix(Self.listed))
+            lastListed[track] = next
+            let shown = Array(segments.suffix(isFLV && target == 1 ? Self.listed * 2 : Self.listed))
             let hidden = segments.count - shown.count
             let dropped = discontinuities + segments.prefix(hidden).filter(\.discontinuity).count
             var lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:\(target)", "#EXT-X-MEDIA-SEQUENCE:\(shown[0].index)",

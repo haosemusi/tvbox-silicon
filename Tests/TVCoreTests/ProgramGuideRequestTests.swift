@@ -177,3 +177,22 @@ private func guides() -> ProgramGuides {
     #expect(GuideAddress(typed: "") == nil)
     #expect(GuideAddress(typed: "ftp://epg.example.com/e.xml") == nil)
 }
+
+@Test func guideBackupsRespectChannelAndAddressOrder() async throws {
+    let guides = guides(), now = Date()
+    let url = try #require(URL(string: "https://fallback-file.guide.test/guide.xml"))
+    let news = Channel(name: "News", url: url), music = Channel(name: "Music", url: url)
+    let failed = try #require(GuideAddress("https://fallback-down.guide.test/fail?ch={name}"))
+    let backup = try #require(GuideAddress("https://fallback-next.guide.test/?ch={name}"))
+    let unused = try #require(GuideAddress("https://fallback-unused.guide.test/?ch={name}"))
+    let lookup = GuideDayLookup(addresses: [failed, .xmltv(url), backup, unused], channels: [news, music],
+                                context: .init(), guides: guides)
+    let first = await lookup.schedule(for: news, on: now)
+    #expect(first.now(at: now) != nil)
+    #expect(GuideProtocol.count("fallback-next.guide.test") == 0)
+    let second = await lookup.schedule(for: music, on: now)
+    #expect(second.count == 1)
+    #expect(GuideProtocol.count("fallback-file.guide.test") == 1)
+    #expect(GuideProtocol.count("fallback-next.guide.test") == 1)
+    #expect(GuideProtocol.count("fallback-unused.guide.test") == 0)
+}

@@ -50,3 +50,14 @@ import Testing
     // A name that is only a size keeps it rather than matching every other such name.
     #expect(ProgramGuide.key("1080P") == "1080p")
 }
+
+@Test func guideEditorPreservesPriorityAndQueryCommas() throws {
+    let rows = [" https://a.example/e.xml?ids=1,2 ", "b.example/list.xml.gz，https://c.example/?ch={name}", "", "http://b.example/list.xml.gz"]
+    let saved = try #require(GuideAddress.edited(rows))
+    #expect(saved == "https://a.example/e.xml?ids=1,2\nb.example/list.xml.gz\nhttps://c.example/?ch={name}")
+    #expect(GuideAddress.pieces(saved).count == 3)
+    #expect(GuideAddress.list(typed: saved) == rows.prefix(2).flatMap { GuideAddress.list(typed: $0) })
+    #expect(GuideAddress.edited([" \n", ""]) == "")
+    #expect(GuideAddress.edited(["a.example/xml", "invalid"]) == nil)
+    #expect(GuideAddress.edited(["https://?ch={name}"]) == nil)
+}

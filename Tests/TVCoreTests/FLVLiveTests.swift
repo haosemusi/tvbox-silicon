@@ -60,6 +60,19 @@ struct FLVLiveTests {
         #expect(LivePluginCatalog.options(reply).map(\.flv) == [false, true])
     }
 
+    @Test func liveLineZeroAndRememberedQualityAreDistinct() throws {
+        let reply = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
+        [{"qualitys":[
+          {"title":"HD","url":"https://example.test/hd.flv"},
+          {"title":"SD","url":"https://example.test/sd.flv"}
+        ]}]
+        """#.utf8))
+        let lines = LivePluginCatalog.options(reply)
+        #expect(LivePluginCatalog.selection(lines, asked: nil, preferredLabel: "SD")?.id == 1)
+        #expect(LivePluginCatalog.selection(lines, asked: 0, preferredLabel: "SD")?.id == 0)
+        #expect(LivePluginCatalog.selection(lines, asked: nil, preferredLabel: "4K")?.id == 0)
+    }
+
     @Test func pluginLiveHLSHintsKeepOnDemandPlaylistsOffTheFastPath() throws {
         let reply = try JSONDecoder().decode(JSONValue.self, from: Data(#"""
         [{"qualitys":[
@@ -74,6 +87,7 @@ struct FLVLiveTests {
 
     @Test func runsBeginAtKeyframesAfterTheMinimum() throws {
         var segmenter = FLVSegmenter()
+        segmenter.minimum = 2
         var runs: [FLVSegmenter.Run] = []
         let tags: [Tag] = [Self.video(0, key: false), // before any configuration or keyframe: dropped
                            Tag(type: 9, time: 0, body: Self.avcConfig), Tag(type: 8, time: 0, body: Self.aacConfig),
@@ -125,11 +139,11 @@ struct FLVLiveTests {
 // MARK: Going on from a fresh address
 
 extension FLVLiveTests {
-    @Test func anFLVPlaylistStartsBeforeTheThirdSegment() async throws {
+    @Test func anFLVPlaylistStartsWithThreeOneSecondSegments() async throws {
         let fixture = try #require(Bundle.module.url(forResource: "live-h264-aac", withExtension: "flv", subdirectory: "Fixtures"))
         var reader = FLVTagReader()
-        // Four seconds plus the next keyframe completes two segments, with the connection still open.
-        let partial = Self.file(try reader.append(Data(contentsOf: fixture)).filter { $0.time <= 4050 })
+        // Three seconds plus the next keyframe completes three segments, with the connection still open.
+        let partial = Self.file(try reader.append(Data(contentsOf: fixture)).filter { $0.time <= 3050 })
         let server = try await LiveServer.start(["/live.flv": partial], holdsOpen: true)
         defer { server.stop() }
         let session = FLVLiveSession(url: URL(string: "http://127.0.0.1:\(server.port)/live.flv")!, headers: [:], device: RemuxSession.device())
@@ -138,7 +152,10 @@ extension FLVLiveTests {
         let start = ContinuousClock.now
         let playlist = try #require(await session.playlist(0))
         #expect(start.duration(to: .now) < .seconds(2))
-        #expect(playlist.components(separatedBy: "#EXTINF:").count == 3)
+        #expect(playlist.components(separatedBy: "#EXTINF:").count == 4)
+        #expect(playlist.contains("#EXT-X-TARGETDURATION:1"))
+        let audio = try #require(await session.playlist(1))
+        #expect(audio.contains("1-2.m4s"))
         #expect(!playlist.contains("#EXT-X-ENDLIST"))
         #expect(try await !session.segment(track: 0, index: 0).isEmpty)
     }

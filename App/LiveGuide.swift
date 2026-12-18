@@ -5,17 +5,23 @@ import TVCore
 /// The program guide of a live playlist (#802): what's on each channel now and next. An XMLTV file loads once for the
 /// whole playlist; a per-channel address (DIYP) is asked for each channel as it shows on screen.
 @MainActor @Observable final class LiveGuide {
-    /// The guides the playlist names, in order; the first says which kind this is (#3810).
+    /// A list containing DIYP needs to resolve priority for each channel and day.
     let addresses: [GuideAddress]
-    var address: GuideAddress { addresses[0] }
+    var queriesByDay: Bool {
+        addresses.contains { if case .perChannel = $0 { return true }; return false }
+    }
+    var todayOnly: Bool {
+        addresses.allSatisfy { if case let .perChannel(template) = $0 { return !template.contains("{date}") }; return false }
+    }
     let context: GuideRequestContext
-    private(set) var guide: ProgramGuide?
-    private(set) var perChannel: [String: [Programme]] = [:]
+    private var guides: [ProgramGuide] = []
+    private var perChannel: [RowRequestID: [Programme]] = [:]
+    @ObservationIgnored private var lookup: GuideDayLookup?
     private(set) var loadingXMLTV = false
     /// Why the guide shows nothing, when it doesn't (#3810): it didn't load, or it has nothing for these channels.
     /// Saving an address used to give no sign either way.
     private(set) var problem: String?
-    @ObservationIgnored private var asked: [String: Date] = [:]
+    @ObservationIgnored private var asked: [RowRequestID: Date] = [:]
     @ObservationIgnored private var answered = false
     @ObservationIgnored private var xmltvLoad: Task<Void, Never>?
     private let rowOwner = UUID()
@@ -23,10 +29,11 @@ import TVCore
     struct RowRequestID: Hashable {
         let owner: UUID
         let name: String
+        let guideID: String?
     }
 
     func rowRequestID(for channel: Channel) -> RowRequestID {
-        RowRequestID(owner: rowOwner, name: channel.name)
+        RowRequestID(owner: rowOwner, name: channel.name, guideID: channel.guideID)
     }
 
     init(address: GuideAddress, context: GuideRequestContext = .init()) { self.addresses = [address]; self.context = context }
@@ -60,16 +67,20 @@ import TVCore
     private static var nothing: String { L10n.text("The program guide has nothing for these channels right now.") }
 
     func schedule(for channel: Channel) -> [Programme]? {
-        switch address {
-        case .xmltv: guide?.schedule(for: channel)
-        case .perChannel: perChannel[channel.name]
+        if queriesByDay { return perChannel[rowRequestID(for: channel)] }
+        for guide in guides {
+            if let programmes = guide.schedule(for: channel), !programmes.isEmpty { return programmes }
         }
+        return nil
     }
 
-    /// Loads an XMLTV guide for the playlist's channels: the first of its XMLTV addresses that loads and has programmes
-    /// for them (#3810). When none does, the first one's reason shows.
+    /// Load whole files once. A DIYP address, even a backup, is only queried for visible channels.
     func load(_ channels: [Channel]) {
-        guard case .xmltv = address, !channels.isEmpty else { return }
+        guard !channels.isEmpty else { return }
+        if queriesByDay {
+            lookup = GuideDayLookup(addresses: addresses, channels: channels, context: context)
+            return
+        }
         xmltvLoad?.cancel()
         loadingXMLTV = true
         xmltvLoad = Task {
@@ -83,53 +94,56 @@ import TVCore
 
     private func loadXMLTV(_ channels: [Channel]) async {
         var reason: String?
+        var missing = channels, matches: [ProgramGuide] = []
         for case let .xmltv(url) in addresses {
             do {
-                let loaded = try await ProgramGuides.shared.guide(url, for: channels, context: context)
+                let loaded = try await ProgramGuides.shared.guide(url, for: missing, context: context)
                 guard !Task.isCancelled else { return }
-                // A guide that loads but names none of the channels (or only past days) looks like no guide at all.
-                if channels.contains(where: { loaded.schedule(for: $0)?.isEmpty == false }) {
-                    guide = loaded; problem = nil
-                    return
+                // Normalizing thousands of names can take longer than fetching a cached file.
+                let remaining = await Task.detached(priority: .utility) { [missing] in
+                    missing.filter { loaded.schedule(for: $0)?.isEmpty != false }
+                }.value
+                guard !Task.isCancelled else { return }
+                if remaining.count < missing.count {
+                    missing = remaining
+                    matches.append(loaded)
+                    guides = matches
+                    problem = nil
+                    if missing.isEmpty { return }
+                } else {
+                    reason = reason ?? Self.nothing
                 }
-                if guide == nil { guide = loaded }
-                reason = reason ?? Self.nothing
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
                 Diagnostics.shared.record(.warning, "live", "guide not loaded host=\(url.host() ?? "-"): \(error.localizedDescription)")
                 reason = reason ?? L10n.text("Couldn't load the program guide: %@", error.localizedDescription)
             }
         }
-        problem = reason
+        if matches.isEmpty { problem = reason }
     }
 
     /// Asks for today's programmes when the channel reappears, with a short UI retry interval.
     func fetch(_ channel: Channel) async {
-        guard case .perChannel = address else { return }
-        // DIYP templates ask for the display name; tvg-id may be an opaque XMLTV identifier.
-        let name = channel.name, now = Date()
-        if let last = asked[name], now.timeIntervalSince(last) < 30 { return }
-        asked[name] = now
-        if let programmes = await ProgramGuides.shared.schedule(address, name: name, context: context) {
-            if !programmes.isEmpty { perChannel[name] = programmes; answered = true; problem = nil }
-            else if !answered { problem = Self.nothing }
-        } else {
-            asked[name] = nil
-        }
+        guard let lookup else { return }
+        // A fast scroll can pass dozens of rows before a single guide request completes.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        let key = rowRequestID(for: channel), now = Date()
+        if let last = asked[key], now.timeIntervalSince(last) < 30 { return }
+        asked[key] = now
+        let programmes = await lookup.schedule(for: channel, on: now)
+        guard !Task.isCancelled else { asked[key] = nil; return }
+        if !programmes.isEmpty { perChannel[key] = programmes; answered = true; problem = nil }
+        else if !answered { problem = Self.nothing }
     }
 
-    /// A day's programs for replay. An XMLTV guide is the one the playlist loaded, which keeps the history its
-    /// replayable channels declare; a DIYP address is asked for that (China) date.
+    /// Replay follows the same address order as the channel list.
     func programmes(for channel: Channel, on date: Date) async -> [Programme] {
-        switch address {
-        case .xmltv:
-            while schedule(for: channel) == nil, let load = xmltvLoad, !Task.isCancelled {
-                await load.value
-            }
-            return Task.isCancelled ? [] : schedule(for: channel) ?? []
-        case .perChannel:
-            return await ProgramGuides.shared.schedule(address, name: channel.name, context: context, on: date) ?? []
+        if let lookup { return await lookup.schedule(for: channel, on: date) }
+        while schedule(for: channel) == nil, let load = xmltvLoad, !Task.isCancelled {
+            await load.value
         }
+        return Task.isCancelled ? [] : schedule(for: channel) ?? []
     }
 }
 
@@ -194,35 +208,132 @@ struct NowAndNext: View {
     }
 }
 
-/// Asks for the address of a playlist's guide, or for none to use the playlist's own.
-struct GuideAddressAlert: ViewModifier {
-    @Binding var isPresented: Bool
-    let source: LiveSource
-    /// The address the playlist gives itself, shown as the field's placeholder.
-    let automatic: String?
-    let saved: () -> Void
-    @Environment(Store.self) private var store
-    @State private var text = ""
+/// Edits a local draft. Back or Cancel leaves the playlist and its running guide alone.
+struct GuideAddressEditor: View {
+    private struct Row: Identifiable {
+        let id = UUID()
+        var text: String
+    }
 
-    func body(content: Content) -> some View {
-        content
-            .alert(L10n.text("Program Guide"), isPresented: $isPresented) {
-                TextField(automatic ?? "https://…/epg.xml.gz", text: $text)
-                    .autocorrectionDisabled()
-                    #if !os(macOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                Button(L10n.text("Save")) {
-                    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    store.guideAddresses[source.url.absoluteString] = value.isEmpty ? nil : value
-                    saved()
-                }
-                Button(L10n.text("Cancel"), role: .cancel) {}
-            } message: {
-                Text(L10n.text("An XMLTV file (.xml or .xml.gz), or an address with {name} for each channel. Leave it empty to use the playlist's own guide."))
+    @Environment(\.dismiss) private var dismiss
+    @State private var rows: [Row]
+    @FocusState private var focusedRow: UUID?
+    private let automatic: String?
+    private let save: (String) -> Void
+
+    init(text: String?, automatic: String?, save: @escaping (String) -> Void) {
+        let pieces = GuideAddress.pieces(text ?? "")
+        _rows = State(initialValue: (pieces.isEmpty ? [""] : pieces).map { Row(text: $0) })
+        self.automatic = GuideAddress.pieces(automatic ?? "").first
+        self.save = save
+    }
+
+    var body: some View {
+        #if os(tvOS)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 36) {
+                HStack {
+                    Text(L10n.text("Program Guide")).font(.title2.bold())
+                    Spacer()
+                    cancel
+                    confirm
+                }.tvFocusSection()
+                instructions
+                fields
+            }.pageContainer()
+        }.screenBackdrop()
+        #else
+        NavigationStack {
+            Form {
+                Section { fields } footer: { instructions }
             }
-            .onChange(of: isPresented) { _, shown in if shown { text = store.guideAddresses[source.url.absoluteString] ?? "" } }
+            .formStyle(.grouped)
+            .navigationTitle(L10n.text("Program Guide"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { cancel }
+                ToolbarItem(placement: .confirmationAction) { confirm }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, idealWidth: 560, minHeight: 360, idealHeight: 460)
+        #endif
+        #endif
+    }
+
+    private var cancel: some View {
+        Button(L10n.text("Cancel")) { dismiss() }
+    }
+
+    private var confirm: some View {
+        let value = GuideAddress.edited(rows.map(\.text))
+        return Button(L10n.text("Save")) {
+            guard let value else { return }
+            save(value)
+            dismiss()
+        }.disabled(value == nil)
+    }
+
+    private var instructions: some View {
+        Text(L10n.text("Addresses are tried in order. Use XMLTV or a URL with {name}. Leave all fields blank to use the playlist’s guide."))
+            .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var fields: some View {
+        ForEach($rows) { $row in
+            if let index = rows.firstIndex(where: { $0.id == row.id }) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(index == 0 ? L10n.text("Primary Address") : L10n.text("Backup Address %lld", index))
+                            .font(.headline)
+                        Spacer()
+                        if rows.count > 1 {
+                            Button { rows.swapAt(index, index - 1) } label: {
+                                Label(L10n.text("Move Up"), systemImage: "arrow.up")
+                            }.disabled(index == 0)
+                            Button { rows.swapAt(index, index + 1) } label: {
+                                Label(L10n.text("Move Down"), systemImage: "arrow.down")
+                            }.disabled(index == rows.count - 1)
+                        }
+                        Button(role: .destructive) {
+                            if rows.count == 1 { row.text = "" } else { rows.remove(at: index) }
+                        } label: {
+                            Label(L10n.text("Remove"), systemImage: "trash")
+                        }.disabled(rows.count == 1 && row.text.isEmpty)
+                    }
+                    .labelStyle(.iconOnly)
+                    #if !os(tvOS)
+                    .buttonStyle(.borderless)
+                    #endif
+                    let placeholder = index == 0 ? automatic ?? "https://…/epg.xml.gz" : "https://…/epg.xml.gz"
+                    #if os(tvOS)
+                    TextField(placeholder, text: $row.text)
+                        .focused($focusedRow, equals: row.id)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never).keyboardType(.URL)
+                    #else
+                    TextField(placeholder, text: $row.text, axis: .vertical)
+                        .focused($focusedRow, equals: row.id)
+                        .lineLimit(1...4)
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never).keyboardType(.URL)
+                        #endif
+                    #endif
+                    if GuideAddress.edited([row.text]) == nil {
+                        Text(L10n.text("Enter a valid program guide URL.")).foregroundStyle(.red).font(.caption)
+                    }
+                }.tvFocusSection()
+            }
+        }
+        Button {
+            let row = Row(text: "")
+            rows.append(row)
+            focusedRow = row.id
+        } label: {
+            Label(L10n.text("Add Backup Address"), systemImage: "plus.circle")
+        }
     }
 }
 

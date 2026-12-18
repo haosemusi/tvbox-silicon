@@ -255,22 +255,3 @@ struct WatchNowRowButton: View {
         .accessibilityIdentifier("source.watchNow." + site.key)
     }
 }
-
-/// The foot of Watch Now: opens the page's editor, as Edit Layout does on Discover.
-struct WatchNowEditButton: View {
-    var body: some View {
-        RouteLink { WatchNowEditor() } label: {
-            Label(L10n.text("Edit Watch Now"), systemImage: "slider.horizontal.3")
-                #if !os(tvOS)
-                .font(.subheadline).padding(18).glassSurface(.regular, in: Capsule())
-                #endif
-        }
-        #if os(tvOS)
-        .controlButton()
-        #else
-        .buttonStyle(.plain)
-        #endif
-        .frame(maxWidth: .infinity).padding(.top, 10)
-        .accessibilityIdentifier("home.edit")
-    }
-}

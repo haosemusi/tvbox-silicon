@@ -316,7 +316,6 @@ private struct TVDanmakuSettingsPage: View {
     @AppStorage(DanmakuPreference.key) private var showsDanmaku = true
     @AppStorage(DanmakuService.automaticKey) private var automatic = true
     @AppStorage(DanmakuService.preferredSourceKey) private var preferredSource = ""
-    @AppStorage(DanmakuService.serverKey) private var server = CatalogDanmakuClient.defaultServer
     @AppStorage(DanmakuService.officialLookupKey) private var officialLookup = true
     @State private var failure: String?
     @State private var servers = DanmakuService.servers()
@@ -399,13 +398,9 @@ private struct TVDanmakuSettingsPage: View {
     }
 
     private var source: DanmakuProvider { DanmakuProvider(rawValue: preferredSource) ?? .automatic }
-    private func save(server: String? = nil, source: DanmakuProvider? = nil, automatic: Bool? = nil) {
-        do {
-            try DanmakuService.save(server: server ?? self.server, preferredSource: source ?? self.source, automatic: automatic ?? self.automatic)
-            failure = nil
-        } catch {
-            failure = error.localizedDescription
-        }
+    private func save(source: DanmakuProvider? = nil, automatic: Bool? = nil) {
+        DanmakuService.saveMatching(preferredSource: source ?? self.source, automatic: automatic ?? self.automatic)
+        failure = nil
     }
 }
 

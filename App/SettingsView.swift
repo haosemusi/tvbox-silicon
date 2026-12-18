@@ -1079,7 +1079,7 @@ struct FormLabel: View {
     var body: some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.medium))
+                Text(title)
                 if let subtitle, !subtitle.isEmpty {
                     HStack(spacing: 6) {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
@@ -3760,7 +3760,7 @@ struct SubscriptionDetailView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let entry: SubscriptionEntry
-    @State private var confirmsRemoval = false
+    @State private var removing: SubscriptionEntry?
     /// The address this page shows: it follows a change made here (#982).
     @State private var address: String
     @State private var draft: String
@@ -3894,7 +3894,7 @@ struct SubscriptionDetailView: View {
                     Task { await store.refreshSubscription(current) }
                 }
                 .disabled(store.importing || !current.enabled)
-                SettingsActionRow(symbol: "trash", title: L10n.text("Remove"), destructive: true) { confirmsRemoval = true }
+                SettingsActionRow(symbol: "trash", title: L10n.text("Remove"), destructive: true) { removing = current }
             }
         }.settingsRows() }
         .settingsForm(current.title)
@@ -3906,8 +3906,14 @@ struct SubscriptionDetailView: View {
         }
         // An alert rather than a dialog: a dialog attached to the page root lands as a floating bubble far from
         // the Remove button on iOS 26 (#2753), as the subscriptions list already found for its own removals.
-        .alert(L10n.text("Remove “%@”", current.title), isPresented: $confirmsRemoval) {
-            Button(L10n.text("Remove"), role: .destructive) { store.removeSubscription(current); dismiss() }
+        .alert(L10n.text("Remove “%@”", removing?.title ?? ""),
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { target in
+            Button(L10n.text("Remove"), role: .destructive) {
+                guard target.address == address else { return }
+                store.removeSubscription(target)
+                dismiss()
+            }
             Button(L10n.text("Cancel"), role: .cancel) {}
         }
         #if DEBUG
@@ -3944,12 +3950,12 @@ struct SubscriptionDetailView: View {
         let edited = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !edited.isEmpty, edited != current.address else { draft = current.address; return }
         changing = true; changeError = nil; changeNotice = nil
-        // The entry keeps its place, so its new address is found there.
-        let index = store.subscriptions.firstIndex { $0.address == address }, typed = draft
+        let typed = draft
         Task {
-            if let error = await store.changeSubscriptionAddress(current, to: typed) { changeError = error }
-            else if let index, store.subscriptions.indices.contains(index) {
-                address = store.subscriptions[index].address; draft = address
+            // A sync or removal can reorder the list while the address is loading.
+            changeError = await store.changeSubscriptionAddress(current, to: typed) { moved in
+                address = moved
+                draft = moved
                 changeNotice = L10n.text("Subscription address updated.")
             }
             changing = false
@@ -5206,7 +5212,7 @@ struct TVSubscriptionPage: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     let entry: SubscriptionEntry
-    @State private var confirmsRemoval = false
+    @State private var removing: SubscriptionEntry?
     /// The address this page shows: it follows a change made here (#982).
     @State private var address: String
     @State private var changeError: String?
@@ -5241,8 +5247,7 @@ struct TVSubscriptionPage: View {
                     TVSettingsField(title: L10n.text("Subscription URL"), text: Binding(get: { current.address }, set: { typed in
                         changeError = nil
                         Task {
-                            if let error = await store.changeSubscriptionAddress(current, to: typed) { changeError = error }
-                            else if store.subscriptions.indices.contains(index) { address = store.subscriptions[index].address }
+                            changeError = await store.changeSubscriptionAddress(current, to: typed) { address = $0 }
                         }
                     }))
                     .disabled(store.importing)
@@ -5269,11 +5274,17 @@ struct TVSubscriptionPage: View {
                 }
             }
             TVSettingsSection(title: L10n.text("Remove")) {
-                TVSettingsAction(title: L10n.text("Remove"), destructive: true) { confirmsRemoval = true }
+                TVSettingsAction(title: L10n.text("Remove"), destructive: true) { removing = current }
             }
         }
-        .confirmationDialog(L10n.text("Remove"), isPresented: $confirmsRemoval) {
-            Button(L10n.text("Remove"), role: .destructive) { store.removeSubscription(current); dismiss() }
+        .confirmationDialog(L10n.text("Remove “%@”", removing?.title ?? ""),
+               isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { target in
+            Button(L10n.text("Remove"), role: .destructive) {
+                guard target.address == address else { return }
+                store.removeSubscription(target)
+                dismiss()
+            }
         }
     }
 }

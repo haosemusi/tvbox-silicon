@@ -33,17 +33,34 @@ import Observation
     public private(set) var moreError: String?
     public private(set) var request: Request = .home
     private var generation = 0
+    /// Orders loads that read a kept answer before reaching the main request path.
+    private var loadSequence = 0
     /// Shown from another page (`seed`) until the first home load answers; that load then refreshes it in place.
     private var seeded = false
     private var pending: Task<CatalogPage, Error>?
     private var pendingCategories: Task<CatalogPage, Error>?
     private var pendingMore: Task<CatalogPage, Error>?
     private var pendingPosters: Task<Void, Never>?
-    public init() {}
+    private let answers: AnswerCache
+    public init(answers: AnswerCache = .shared) { self.answers = answers }
+
+    /// A category page kept for at most this long is shown without asking the source again. Older kept pages still
+    /// draw at once, then refresh in the background.
+    static let categoryFreshFor: TimeInterval = 60
+    /// The key a category's first page is kept under, so going back to it draws its covers at once. Searches, later
+    /// pages and account-bound Bilibili, Telegram and cloud-drive listings always ask for their own answer.
+    nonisolated static func answerKey(for request: Request, client: CatalogClient) -> String? {
+        guard case let .list(category, query, page, filters) = request,
+              page == 1, query.isEmpty, let category, !category.isEmpty,
+              !client.site.isBilibili, !client.site.isTelegram, !client.site.isCloudFiles else { return nil }
+        let choices = filters.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "&")
+        return AnswerCache.key("catalog.list", client.site.key, client.origin.absoluteString, client.site.api, category, choices)
+    }
 
     /// Release this page's work without discarding already displayed content.
     public func cancel() {
         generation += 1
+        loadSequence += 1
         pending?.cancel(); pending = nil
         pendingCategories?.cancel(); pendingCategories = nil
         pendingMore?.cancel(); pendingMore = nil
@@ -57,7 +74,23 @@ import Observation
         let fill: @Sendable (CatalogPage) async -> CatalogPage = { page in
             await client.fillingPosters(in: page)
         }
+        loadSequence += 1
+        let sequence = loadSequence
+        let answers = answers
+        var cached: AnswerCache.Kept<CatalogPage>?
+        if let key = Self.answerKey(for: request, client: client) {
+            cached = await Task.detached(priority: .userInitiated) {
+                answers.kept(CatalogPage.self, for: key)
+            }.value
+        }
+        guard !Task.isCancelled, sequence == loadSequence else { return }
+        let fresh = cached.map { Date().timeIntervalSince($0.fetched) < Self.categoryFreshFor } ?? false
+        let persist: @Sendable (Request, CatalogPage) -> Void = { request, page in
+            guard !page.videos.isEmpty, let key = Self.answerKey(for: request, client: client) else { return }
+            Task.detached(priority: .utility) { _ = answers.store(page, for: key) }
+        }
         await load(request, context: client.reportContext, paginatesHome: client.site.isTelegram,
+                   cached: cached?.value, revalidate: !fresh, persist: persist,
                    posters: client.site.type == 1 ? fill : nil) { request in
             switch request {
             case .home: return try await client.home(waitForPosters: false)
@@ -114,6 +147,8 @@ import Observation
     }
 
     public func load(_ request: Request, context: String = "-", paginatesHome: Bool = false,
+                     cached: CatalogPage? = nil, revalidate: Bool = true,
+                     persist: (@Sendable (Request, CatalogPage) -> Void)? = nil,
                      posters: (@Sendable (CatalogPage) async -> CatalogPage)? = nil,
                      fetch: @escaping @Sendable (Request) async throws -> CatalogPage) async {
         guard !Task.isCancelled else { return }
@@ -123,18 +158,37 @@ import Observation
         pendingMore?.cancel(); pendingMore = nil
         generation += 1
         let current = generation
-        let refreshing = seeded && request == .home && !videos.isEmpty
+        let refreshing = (seeded && request == .home && !videos.isEmpty) || cached != nil
         seeded = false
         self.request = request
-        busy = !refreshing; loaded = false; error = nil
+        busy = !refreshing; loaded = cached != nil; error = nil
         loadingMore = false; moreError = nil
         switch request {
         case .home: category = ""; query = ""; page = 1; filters = [:]
         case let .list(category, query, page, filters):
             self.category = category ?? ""; self.query = query; self.page = page; self.filters = filters
         }
-        if !refreshing { videos = []; pageCount = 1; coverRatio = nil }
+        if let cached {
+            var seen = Set<String>()
+            videos = cached.videos.filter { seen.insert($0.id).inserted }
+            pageCount = cached.pageCount
+            coverRatio = cached.coverRatio
+        } else if !refreshing { videos = []; pageCount = 1; coverRatio = nil }
         defer { if generation == current { pending = nil; busy = false; if !Task.isCancelled { loaded = true } } }
+        func fillPosters(_ page: CatalogPage) {
+            guard let posters, page.videos.contains(where: { $0.poster == nil }) else { return }
+            let current = generation
+            pendingPosters = Task { @MainActor [weak self] in
+                let updated = await posters(page)
+                guard !Task.isCancelled, let self, self.generation == current else { return }
+                self.mergePosters(from: updated.videos, persist: persist)
+                self.pendingPosters = nil
+            }
+        }
+        if let cached, !revalidate {
+            fillPosters(cached)
+            return
+        }
         func perform(_ request: Request) async throws -> CatalogPage {
             let task = Task { try await fetch(request) }
             pending = task
@@ -169,16 +223,8 @@ import Observation
             if !refreshing || displayed != videos { videos = displayed }
             pageCount = result.pageCount
             coverRatio = result.coverRatio
-            if let posters, displayed.contains(where: { $0.poster == nil }) {
-                let current = generation
-                let shown = result.keepingVideos(displayed)
-                pendingPosters = Task { @MainActor [weak self] in
-                    let updated = await posters(shown)
-                    guard !Task.isCancelled, let self, self.generation == current else { return }
-                    self.mergePosters(from: updated.videos)
-                    self.pendingPosters = nil
-                }
-            }
+            persist?(self.request, CatalogPage(categories: [], videos: videos, pageCount: pageCount, coverRatio: coverRatio))
+            fillPosters(result.keepingVideos(displayed))
         } catch {
             guard generation == current, !Task.isCancelled else { return }
             Diagnostics.shared.failure("catalog", "\(request == .home ? "home" : "list") \(context)", error)
@@ -187,13 +233,16 @@ import Observation
     }
 
     /// Merge late covers into whatever the list currently holds, keeping an appended page or a concurrent update.
-    private func mergePosters(from updated: [Video]) {
+    private func mergePosters(from updated: [Video], persist: (@Sendable (Request, CatalogPage) -> Void)?) {
         let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let merged = videos.map { video in
             guard video.poster == nil, let poster = byID[video.id]?.poster else { return video }
             return video.keepingPoster(poster, headers: byID[video.id]?.posterHeaders)
         }
-        if merged != videos { videos = merged }
+        if merged != videos {
+            videos = merged
+            persist?(request, CatalogPage(categories: [], videos: merged, pageCount: pageCount, coverRatio: coverRatio))
+        }
     }
 
     /// Appends the next page without emptying what the list shows. The footer offers Retry from `moreError`;

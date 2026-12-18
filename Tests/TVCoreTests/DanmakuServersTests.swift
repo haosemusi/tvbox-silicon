@@ -292,3 +292,45 @@ func aRealDanmuAPIServerFindsCommentsByTitleAndByPage() async throws {
     // The saved list doesn't consult the server; a slow host would fail a check but is still addable.
     #expect(DanmakuService.servers(defaults: suite) == [normalized])
 }
+
+@Test func danmakuFreshDeviceAndPlatformChangeKeepCustomServers() throws {
+    let name = "DanmakuNewDevice-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    DanmakuService.saveMatching(preferredSource: .tencent, automatic: true, defaults: defaults)
+    let fresh = DanmakuService.syncValues(defaults: defaults)
+    #expect(fresh[DanmakuService.serversKey] == nil)
+    let list = ["https://custom.example", CatalogDanmakuClient.defaultServer]
+    try DanmakuService.save(servers: list, defaults: defaults)
+    DanmakuService.adoptSyncValues(fresh, defaults: defaults)
+    DanmakuService.saveMatching(preferredSource: .automatic, automatic: false, defaults: defaults)
+    #expect(DanmakuService.servers(defaults: defaults) == list)
+    try DanmakuService.remove(list[0], defaults: defaults)
+    #expect(DanmakuService.syncValues(defaults: defaults)[DanmakuService.serversKey] != nil)
+}
+
+@Test func manualDanmakuFindsTencentVarietyPartsWhenCatalogIsEmpty() async throws {
+    let transport = DanmakuHTTP { request in
+        if request.url?.host() == "mesh.if.iqiyi.com" {
+            return Data(#"""
+            {"data":{"templates":[{"albumInfo":{"title":"喜人奇妙夜","year":{"value":"2024"},"videos":[
+              {"number":"1","title":"第1期下","pageUrl":"https://v.qq.com/x/cover/abc/two.html"},
+              {"number":"2","title":"第1期上","pageUrl":"https://www.iqiyi.com/common/redirect.html?url=https%3A%2F%2Fv.qq.com%2Fx%2Fcover%2Fabc%2Fone.html%3Fptag%3Diqiyi"},
+              {"number":"3","title":"无效","pageUrl":"https://invalid.example/file"}
+            ]}}]}}
+            """#.utf8)
+        }
+        return Data(#"{"animes":[]}"#.utf8)
+    }
+    let client = try CatalogDanmakuClient(transport: transport, credentials: nil)
+    let result = try await client.manualSearch("喜人奇妙夜", source: .tencent, officialLookup: true)
+    let show = try #require(result.shows.first)
+    #expect(show.year == "2024" && show.provider == .tencent)
+    let parts = try #require(result.pages[show])
+    #expect(parts.map(\.title) == ["第1期下", "第1期上"])
+    #expect(parts.last?.url?.absoluteString == "https://v.qq.com/x/cover/abc/one.html")
+    #expect(try await client.manualSearch("喜人奇妙夜", source: .iqiyi, officialLookup: true).shows.isEmpty)
+    #expect(try await client.manualSearch("喜人奇妙夜", source: .automatic, officialLookup: false).shows.isEmpty)
+    let custom = try CatalogDanmakuClient(address: "https://custom.example", transport: transport)
+    #expect(try await custom.manualSearch("喜人奇妙夜", source: .automatic, officialLookup: true).shows.isEmpty)
+}

@@ -5,14 +5,41 @@ import Foundation
 public struct LiveLineup: Sendable {
     public let title: String
     public let channels: [Channel]
+    public let groups: [String]
     private let positions: [String: Int]
-    public init(title: String, channels: [Channel]) {
+    private let roomGroups: [URL: String]
+
+    public init(title: String, channels: [Channel],
+                roomGroup: (URL) -> String? = { LiveCatalog.room($0)?.platform.name }) {
         self.title = title
         self.channels = channels
         var positions: [String: Int] = [:]
-        for (index, channel) in channels.enumerated() where positions[channel.id] == nil { positions[channel.id] = index }
+        var roomGroups: [URL: String] = [:], groups: [String] = []
+        var seen = Set<String>()
+        for (index, channel) in channels.enumerated() {
+            let id = channel.id
+            if positions[id] == nil { positions[id] = index }
+            var group = channel.group
+            if group.isEmpty, LiveCatalog.isRoomAddress(channel.url), let name = roomGroup(channel.url) {
+                roomGroups[channel.url] = name
+                group = name
+            }
+            if seen.insert(group).inserted { groups.append(group) }
+        }
         self.positions = positions
+        self.groups = groups
+        self.roomGroups = roomGroups
     }
+
+    /// An uncategorized room belongs under its platform. The saved group is part of the channel's ID.
+    public func group(for channel: Channel) -> String {
+        channel.group.isEmpty ? roomGroups[channel.url] ?? "" : channel.group
+    }
+
+    public func channels(in group: String) -> [Channel] {
+        groups.count > 1 ? channels.filter { self.group(for: $0) == group } : channels
+    }
+
     public func position(of channel: Channel) -> Int? { positions[channel.id] }
     /// The first of `lists` (a title and its channels) that holds the channel: the playlist a channel found by search
     /// came from, to switch through in the player (#1172).

@@ -5,12 +5,7 @@ struct LiveView: View {
     @Environment(Store.self) private var store
     @State private var query = ""
     @State private var searching = false
-    @State private var liveFavorites: [String: LiveRoom] = [:]
-    @State private var favoriteFailures: Set<String> = []
-    @State private var checkingFavorites = false
-    @State private var favoriteCheck = UUID()
-    @State private var previewRevision = UUID()
-    @State private var refreshing = false
+    @State private var liveNow = LiveNow()
     #if os(tvOS)
     @FocusState private var focusedSearchControl: PageSearchFocus?
     #else
@@ -57,12 +52,12 @@ struct LiveView: View {
                                 favoriteRooms
                                 let saved = store.favorites.liveAreas.filter { favorite in platforms.contains { $0.id == favorite.platformID } }
                                 if !saved.isEmpty {
-                                    FavoriteLiveAreasSection(areas: saved, platforms: platforms)
+                                    FavoriteLiveAreasSection(areas: saved, platforms: platforms, rooms: previewRooms)
                                 }
                                 if sources.isEmpty {
                                     emptySources
                                 } else {
-                                    LiveSourceGrid(sources: sources, grouped: true)
+                                    LiveSourceGrid(sources: sources, grouped: true, rooms: previewRooms)
                                 }
                             }
                             // The page's full width, at its leading edge: with every playlist section folded and no
@@ -77,7 +72,7 @@ struct LiveView: View {
                 #if os(iOS)
                 .scrollBounceBehavior(.always, axes: .vertical)
                 #endif
-                .refreshable { await refresh() }
+                .refreshable { await liveNow.refresh(favoriteChannels) }
                 #if os(tvOS)
                 .tvCatalogSearchable(text: $query, prompt: L10n.text("Search live rooms and channels"),
                                      isPresented: $searching, buttonID: "live.search", focus: searchFocus,
@@ -111,7 +106,7 @@ struct LiveView: View {
                 emptySources
             }
         }
-        .task(id: FavoritesInput(channels: favoriteChannels, sources: store.allLiveSources)) { await checkFavorites() }
+        .task(id: FavoritesInput(channels: favoriteChannels, sources: store.allLiveSources)) { await liveNow.refresh(favoriteChannels) }
         .screenBackdrop()
         .tabTitle(L10n.text("Live TV"))
         // Each time Live TV is opened: the first time its page shows, and on coming back to its tab later.
@@ -148,13 +143,17 @@ struct LiveView: View {
         let sources: [LiveSource]
     }
 
+    private var previewRooms: [LiveRoom] {
+        favoriteChannels.compactMap { liveNow.entries[$0.id]?.room }
+    }
+
     @ViewBuilder private var favoriteRooms: some View {
         let channels = favoriteChannels
-        let liveRoomCount = channels.filter { liveFavorites[$0.id] != nil }.count
+        let liveRoomCount = channels.filter { liveNow.entries[$0.id] != nil }.count
         // One unreachable room among several is request noise, not a section-wide failure: the
         // other rooms still show, and the next refresh asks again. Only say so when nothing could
         // be checked at all.
-        let allFailed = !channels.isEmpty && favoriteFailures.count == channels.count
+        let allFailed = !channels.isEmpty && liveNow.failures.count == channels.count
         if !channels.isEmpty {
             VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
                 HStack(spacing: 10) {
@@ -163,17 +162,17 @@ struct LiveView: View {
                         Text(liveRoomCount, format: .number)
                             .font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    if checkingFavorites { ProgressView().appControlSize(.small) }
+                    if liveNow.checking { ProgressView().appControlSize(.small) }
                     Spacer(minLength: 0)
                     if liveRoomCount > 4 {
                         LiveSeeAllLink(id: "live.rooms.seeAll") {
-                            FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision)
+                            FavoriteLiveRooms(liveNow: liveNow)
                         }
                     }
                 }
                 if liveRoomCount > 0 {
-                    FavoriteLiveRooms(rooms: $liveFavorites, previewRevision: $previewRevision, preview: true)
-                } else if !checkingFavorites, !allFailed {
+                    FavoriteLiveRooms(liveNow: liveNow, preview: true)
+                } else if !liveNow.checking, !allFailed {
                     Text(L10n.text("No Favorite Rooms Are Live"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -187,10 +186,10 @@ struct LiveView: View {
     }
 
     private var refreshButton: some View {
-        Button { Task { await refresh() } } label: {
+        Button { Task { await liveNow.refresh(favoriteChannels) } } label: {
             Label(L10n.text("Refresh"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
         }
-            .controlButton().disabled(checkingFavorites || refreshing)
+            .controlButton().disabled(liveNow.checking)
             .accessibilityIdentifier("live.refresh")
     }
 
@@ -213,50 +212,6 @@ struct LiveView: View {
                       action: AppSection.settings.title, actionSymbol: AppSection.settings.icon, perform: { store.section = .settings })
         }
     }
-
-    private func refresh() async {
-        guard !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
-        await checkFavorites()
-    }
-
-    private func checkFavorites() async {
-        let channels = favoriteChannels
-        let check = UUID()
-        favoriteCheck = check
-        checkingFavorites = !channels.isEmpty
-        defer { if favoriteCheck == check { checkingFavorites = false } }
-
-        var rooms: [String: LiveRoom] = [:]
-        var failures: Set<String> = []
-        let lookup: @Sendable (Channel) async -> (String, Result<LiveRoom?, Error>) = { channel in
-            await (channel.id, Result { try await LiveCatalog.liveFavorite(channel) })
-        }
-        await withTaskGroup(of: (String, Result<LiveRoom?, Error>).self) { group in
-            var pending = channels.makeIterator()
-            // Three at a time, like the On-Air badge probe: a platform script often shares one
-            // runtime, and asking every favorite room at once made transient failures more likely.
-            for _ in 0..<3 {
-                guard let channel = pending.next() else { break }
-                group.addTask { await lookup(channel) }
-            }
-            for await (id, result) in group {
-                guard !Task.isCancelled, favoriteCheck == check else { group.cancelAll(); break }
-                switch result {
-                case .success(let room): rooms[id] = room
-                case .failure(let error):
-                    failures.insert(id)
-                    Diagnostics.shared.failure("live", "favorite room status \(channels.first { $0.id == id }?.name ?? id)", error)
-                }
-                if let channel = pending.next() { group.addTask { await lookup(channel) } }
-            }
-        }
-        guard !Task.isCancelled, favoriteCheck == check else { return }
-        liveFavorites = rooms
-        favoriteFailures = failures
-        previewRevision = check
-    }
 }
 
 private extension Store {
@@ -269,14 +224,13 @@ private extension Store {
 private struct FavoriteLiveRooms: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @Binding var rooms: [String: LiveRoom]
-    @Binding var previewRevision: UUID
+    let liveNow: LiveNow
     var preview = false
 
     var body: some View {
-        let channels = store.favoriteRoomChannels.filter { rooms[$0.id] != nil }
+        let channels = store.favoriteRoomChannels.filter { liveNow.entries[$0.id] != nil }
         if preview {
-            LiveRoomPreviewGrid(count: channels.count) { cards(channels) }
+            LivePreviewGrid(count: channels.count) { cards(channels) }
         } else {
             ScrollView {
                 Group {
@@ -291,6 +245,10 @@ private struct FavoriteLiveRooms: View {
                     }
                 }.pageContainer()
             }
+            #if os(iOS)
+            .scrollBounceBehavior(.always, axes: .vertical)
+            #endif
+            .refreshable { await liveNow.refresh(store.favoriteRoomChannels) }
             .screenBackdrop()
             .screenTitle(L10n.text("Live Now"))
             #if os(iOS)
@@ -300,11 +258,12 @@ private struct FavoriteLiveRooms: View {
     }
 
     private func cards(_ channels: [Channel]) -> some View {
-        let revision = store.playing == nil ? previewRevision : nil
+        let entries = liveNow.entries
+        let previews = store.playing == nil
         return ForEach(channels) { channel in
-            if let room = rooms[channel.id] {
-                LiveRoomCard(room: room, savedChannel: channel, previewRevision: revision, compactPreview: preview) {
-                    channels.compactMap { item in rooms[item.id].map { (item, $0) } }
+            if let entry = entries[channel.id] {
+                LiveRoomCard(room: entry.room, savedChannel: channel, previewRevision: previews ? entry.revision : nil, compactPreview: preview) {
+                    channels.compactMap { item in entries[item.id].map { (item, $0.room) } }
                 }
             }
         }
@@ -380,6 +339,7 @@ struct LiveSourceGrid: View {
     var titled = true
     /// The playlists in one section per subscription (#815), as the Live tab shows them.
     var grouped = false
+    var rooms: [LiveRoom] = []
     @State private var removing: (source: LiveSource, entry: SubscriptionEntry)?
     var body: some View {
         let platforms = sources.compactMap(\.platform)
@@ -396,9 +356,9 @@ struct LiveSourceGrid: View {
                         }
                     }
                     if titled {
-                        LivePreviewRow {
+                        LivePreviewGrid(count: platforms.count, singleRow: true) {
                             ForEach(platforms.prefix(LivePreviewMetrics.limit)) { platform in
-                                LivePlatformLink(platform: platform, tileWidth: LivePreviewMetrics.platformTileWidth)
+                                LivePlatformLink(platform: platform, preview: true, rooms: rooms)
                             }
                         }
                     } else {
@@ -436,9 +396,8 @@ struct LiveSourceGrid: View {
                 Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
             }
             if titled {
-                LazyVGrid(columns: LivePreviewMetrics.playlistColumns,
-                          spacing: LivePreviewMetrics.playlistSpacing) {
-                    playlistCards(playlists, groupTitle: title)
+                LivePreviewGrid(count: playlists.count) {
+                    playlistCards(playlists)
                 }
             } else {
                 LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
@@ -448,16 +407,12 @@ struct LiveSourceGrid: View {
         }
     }
 
-    @ViewBuilder private func playlistCards(_ playlists: [LiveSource], groupTitle: String? = nil) -> some View {
+    @ViewBuilder private func playlistCards(_ playlists: [LiveSource]) -> some View {
         ForEach(playlists) { source in
             RouteLink { ChannelListView(source: source) } label: {
-                if titled {
-                    LivePlaylistRow(source: source, groupTitle: groupTitle)
-                } else {
-                    LiveSourceCard(source: source)
-                }
+                LiveSourceCard(source: source)
             }
-            .tileButton()
+            .panelCardButton(cornerRadius: LiveBannerMetrics.radius)
                 .contextMenu {
                     hideButton(source)
                     if let entry = store.playlistSubscription(source) {
@@ -481,41 +436,17 @@ private enum LivePreviewMetrics {
     static let limit = 6
     static let sectionSpacing: CGFloat = 28, headerSpacing: CGFloat = 10, gap: CGFloat = 22
     static let roomMin: CGFloat = 242, inset: CGFloat = 10
-    static let mark: CGFloat = 40, padding: CGFloat = 12, radius: CGFloat = 18
-    static let titleFont = Font.system(size: 25, weight: .semibold), detailFont = Font.system(size: 19)
-    static let categoryTileWidth: CGFloat = 214, platformTileWidth: CGFloat = 208
-    static let playlistSpacing: CGFloat = 14
-    static let playlistColumns = [GridItem(.adaptive(minimum: 620), spacing: playlistSpacing)]
     #else
     static let limit = 5
     static let sectionSpacing: CGFloat = 26, headerSpacing: CGFloat = 10, gap: CGFloat = 10
     static let roomMin: CGFloat = 158, inset: CGFloat = 0
-    static let mark: CGFloat = 24, padding: CGFloat = 9, radius: CGFloat = 14
-    static let titleFont = Font.subheadline.weight(.semibold), detailFont = Font.caption
-    #if os(macOS)
-    static let categoryTileWidth: CGFloat = 168, platformTileWidth: CGFloat = 156
-    #else
-    static var categoryTileWidth: CGFloat { Layout.isPad ? 190 : 156 }
-    static var platformTileWidth: CGFloat { Layout.isPad ? 176 : 140 }
-    #endif
-    static let playlistSpacing: CGFloat = 10
-    #if os(macOS) || os(iOS)
-    static var playlistColumns: [GridItem] {
-        #if os(macOS)
-        [GridItem(.flexible(), spacing: playlistSpacing), GridItem(.flexible(), spacing: playlistSpacing)]
-        #else
-        Layout.isPad
-            ? [GridItem(.flexible(), spacing: playlistSpacing), GridItem(.flexible(), spacing: playlistSpacing)]
-            : [GridItem(.flexible())]
-        #endif
-    }
-    #endif
     #endif
 }
 
 /// Keep a single line when all rooms fit. A second line adds capacity without taking over the page.
-private struct LiveRoomPreviewGrid<Content: View>: View {
+private struct LivePreviewGrid<Content: View>: View {
     let count: Int
+    var singleRow = false
     @ViewBuilder let content: Content
     @State private var width: CGFloat = 0
 
@@ -525,7 +456,7 @@ private struct LiveRoomPreviewGrid<Content: View>: View {
         let available = max(0, width - 2 * inset)
         let columns = max(2, Int((available + gap) / (LivePreviewMetrics.roomMin + gap)))
         let cardWidth = max(0, (available + gap) / CGFloat(columns) - gap)
-        let rows = Array(repeating: GridItem(.fixed(cardWidth * 9 / 16), spacing: gap), count: count > columns ? 2 : 1)
+        let rows = Array(repeating: GridItem(.fixed(cardWidth * 9 / 16), spacing: gap), count: !singleRow && count > columns ? 2 : 1)
         ScrollView(.horizontal) {
             if cardWidth > 0 {
                 LazyHGrid(rows: rows, spacing: gap) {
@@ -541,63 +472,73 @@ private struct LiveRoomPreviewGrid<Content: View>: View {
     }
 }
 
-private struct LivePreviewRow<Content: View>: View {
-    @ViewBuilder let content: Content
+/// Shared by every section on the Live tab. Only a broadcasting room gets the red live indicator.
+struct LivePreviewCard<Artwork: View>: View {
+    let title: String
+    var detail = ""
+    var badge = ""
+    var live = false
+    @ViewBuilder let artwork: Artwork
 
     var body: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: LivePreviewMetrics.gap) { content }
-                .padding(LivePreviewMetrics.inset)
-        }
-        #if !os(macOS)
-        .scrollIndicators(.hidden)
-        #endif
+        let shape = RoundedRectangle(cornerRadius: LiveBannerMetrics.radius, style: .continuous)
+        Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .overlay { artwork }
+            .overlay {
+                LinearGradient(colors: [.clear, .black.opacity(0.20), .black.opacity(0.9)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .topLeading) {
+                if !badge.isEmpty {
+                    HStack(spacing: 4) {
+                        if live { Circle().fill(.red).frame(width: 6, height: 6) }
+                        Text(badge).font(LiveBannerMetrics.detailFont.weight(.semibold)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .background(.black.opacity(0.56), in: Capsule())
+                    .padding(LiveBannerMetrics.padding * 0.8)
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(LiveBannerMetrics.titleFont)
+                    if !detail.isEmpty {
+                        Text(detail).font(LiveBannerMetrics.detailFont).foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+                .foregroundStyle(.white).lineLimit(1)
+                .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
+                .padding(LiveBannerMetrics.padding)
+            }
+            .clipShape(shape)
+            .contentShape(shape)
+            .accessibilityElement(children: .combine)
     }
 }
 
-/// Secondary destinations use just a mark and text. Only live rooms need a full-size picture.
-private struct LiveShortcut<Mark: View>: View {
-    let title: String
-    var subtitle = ""
-    var playlist = false
-    let tint: Color
-    @ViewBuilder let mark: Mark
-    @Environment(\.isFocused) private var focused
+/// Use covers already returned by Live Now. Browsing categories should never open more streams.
+private struct LiveDestinationArtwork: View {
+    let platform: LivePlatform
+    let cover: URL?
+    let symbol: String
 
     var body: some View {
-        let padding = LivePreviewMetrics.padding
-        let shape = RoundedRectangle(cornerRadius: LivePreviewMetrics.radius, style: .continuous)
-        HStack(spacing: padding * 0.8) {
-            mark
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(LivePreviewMetrics.titleFont).foregroundStyle(.primary)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(LivePreviewMetrics.detailFont).foregroundStyle(.secondary)
-                }
+        ZStack(alignment: .topTrailing) {
+            platform.color
+            if let cover {
+                PosterImage(url: cover, headers: [:])
+            } else {
+                Color.clear.overlay { Image("LivePlatformBackdrop").resizable().scaledToFill().opacity(0.55) }
+                Image(systemName: symbol)
+                    .resizable().scaledToFit().foregroundStyle(.white.opacity(0.32))
+                    .rotationEffect(.degrees(-12)).padding(.trailing, LiveBannerMetrics.mark)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.84)
-            .multilineTextAlignment(.leading)
+            LiveBrandMark(platform: platform, height: LiveBannerMetrics.mark)
+                .padding(4).background(.white.opacity(0.92), in: RoundedRectangle(cornerRadius: 10))
+                .padding(LiveBannerMetrics.padding * 0.8)
         }
-        .padding(.horizontal, padding)
-        .padding(.vertical, padding * 0.8)
-        .frame(maxWidth: .infinity, minHeight: max(44, LivePreviewMetrics.mark + 2 * padding), alignment: .leading)
-        .containerRelativeFrame(.horizontal) { width, _ in
-            let available = width - 2 * LivePreviewMetrics.inset
-            let gap = LivePreviewMetrics.gap
-            #if os(tvOS)
-            let minimum = LivePreviewMetrics.roomMin
-            #else
-            let minimum: CGFloat = playlist ? 154 : 103
-            #endif
-            let columns = max(1, Int((available + gap) / (minimum + gap)))
-            return max(0, (available + gap) / CGFloat(columns) - gap)
-        }
-        .background(Color.primary.opacity(0.035), in: shape)
-        .background(tint.opacity(0.09), in: shape)
-        .overlay { shape.strokeBorder(focused ? Color.primary : tint.opacity(0.14), lineWidth: focused ? 4 : 1) }
-        .contentShape(shape)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -619,122 +560,47 @@ enum LiveBannerMetrics {
     #endif
 }
 
-/// Channel counts and logos for playlist cards.
+/// Each playlist observes its own result. Finishing a download must not redraw every visible row.
 @MainActor @Observable private final class LiveBannerArtwork {
-    static let shared = LiveBannerArtwork()
+    private static var entries: [String: LiveBannerArtwork] = [:]
 
-    struct Playlist {
+    static func entry(for source: LiveSource) -> LiveBannerArtwork {
+        let id = source.id
+        if let entry = entries[id] { return entry }
+        let entry = LiveBannerArtwork()
+        entries[id] = entry
+        return entry
+    }
+
+    struct Playlist: Sendable {
         let channelCount: Int
         let logos: [URL]
     }
 
-    private(set) var playlists: [String: Playlist] = [:]
-    @ObservationIgnored private var playlistTasks: [String: Task<Void, Never>] = [:]
+    private(set) var playlist: Playlist?
+    @ObservationIgnored private var loading = false
 
-    func loadPlaylist(_ source: LiveSource) {
-        guard playlists[source.id] == nil, playlistTasks[source.id] == nil else { return }
-        playlistTasks[source.id] = Task {
-            defer { playlistTasks[source.id] = nil }
-            guard let channels = try? await HTTPClient().channels(source) else { return }
-            var seen = Set<URL>()
-            playlists[source.id] = Playlist(
-                channelCount: channels.count,
-                logos: Array(channels.compactMap(\.logo).filter { seen.insert($0).inserted }.prefix(4))
-            )
-        }
-    }
-}
-
-private enum LiveBannerArtStyle {
-    case category
-    case logos
-}
-
-/// A 16:9 live card with artwork and the same caption treatment as `LivePlatformCard`.
-private struct LiveBannerCard<Mark: View>: View {
-    let title: String
-    let subtitle: String
-    let covers: [URL]
-    var headers: [String: String] = [:]
-    let tint: Color
-    let symbol: String
-    let style: LiveBannerArtStyle
-    @ViewBuilder let mark: Mark
-    @Environment(\.isFocused) private var isFocused
-
-    #if os(tvOS)
-    private var focused: Bool { isFocused }
-    #else
-    private let focused = false
-    #endif
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: LiveBannerMetrics.radius, style: .continuous)
-        Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
-            .background { backdrop.allowsHitTesting(false) }
-            .overlay {
-                LinearGradient(stops: [.init(color: .black.opacity(0.05), location: 0),
-                                       .init(color: .clear, location: 0.42),
-                                       .init(color: .black.opacity(0.82), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .overlay(alignment: .bottomLeading) { caption.padding(LiveBannerMetrics.padding) }
-            .clipShape(shape)
-            .contentShape(shape)
-            .overlay { shape.strokeBorder(.white.opacity(focused ? 0.95 : 0.1), lineWidth: focused ? 4 : 1) }
-            .animation(.easeOut(duration: 0.25), value: covers)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(subtitle.isEmpty ? title : "\(title), \(subtitle)")
-    }
-
-    private var backdrop: some View {
-        ZStack {
-            tint
-            LinearGradient(colors: [.white.opacity(0.18), .black.opacity(0.35)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            if covers.isEmpty {
-                Image(systemName: symbol)
-                    .font(.system(size: 90, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.16))
-                    .rotationEffect(.degrees(-8))
-            } else {
-                GeometryReader { proxy in
-                    let shown = Array(covers.prefix(4))
-                    let columns = shown.count == 1 ? 1 : 2
-                    let rows = shown.count <= 2 ? 1 : 2
-                    let gap: CGFloat = 2
-                    let width = max(0, (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
-                    let height = max(0, (proxy.size.height - gap * CGFloat(rows - 1)) / CGFloat(rows))
-                    ZStack(alignment: .topLeading) {
-                        ForEach(Array(shown.enumerated()), id: \.offset) { index, cover in
-                            PosterImage(url: cover, headers: headers, symbol: symbol,
-                                        shape: height > 0 ? width / height : 16.0 / 9.0)
-                                .frame(width: width, height: height)
-                                .offset(x: CGFloat(index % columns) * (width + gap),
-                                        y: CGFloat(index / columns) * (height + gap))
-                                .opacity(style == .logos ? 0.88 : 1)
-                        }
-                    }
-                }
-            }
-            if style == .logos { Color.black.opacity(0.22) }
+    func load(_ source: LiveSource) async {
+        guard playlist == nil, !loading else { return }
+        // Skip rows passed during a fling. Once started the shared request can finish off screen.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled, playlist == nil, !loading else { return }
+        loading = true
+        Task {
+            playlist = await Self.summary(source)
+            loading = false
         }
     }
 
-    private var caption: some View {
-        HStack(spacing: LiveBannerMetrics.padding * 0.7) {
-            mark
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(LiveBannerMetrics.titleFont).lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle).font(LiveBannerMetrics.detailFont)
-                        .foregroundStyle(.white.opacity(0.82)).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
+    private nonisolated static func summary(_ source: LiveSource) async -> Playlist? {
+        guard let channels = try? await HTTPClient().channels(source) else { return nil }
+        var logos: [URL] = []
+        for channel in channels {
+            guard let logo = channel.logo, !logos.contains(logo) else { continue }
+            logos.append(logo)
+            if logos.count == 2 { break }
         }
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 5, y: 2)
+        return Playlist(channelCount: channels.count, logos: logos)
     }
 }
 
@@ -742,66 +608,27 @@ private struct LiveBannerCard<Mark: View>: View {
 private struct LivePlatformLink: View {
     @Environment(Store.self) private var store
     let platform: LivePlatform
-    var compact = false
-    var tileWidth: CGFloat? = nil
+    var preview = false
+    var rooms: [LiveRoom] = []
 
     var body: some View {
         RouteLink { LivePlatformView(platform: platform) } label: {
-            if compact {
-                LiveShortcut(title: platform.brandName, tint: platform.color) {
-                    LiveBrandMark(platform: platform, height: LivePreviewMetrics.mark)
+            if preview {
+                let cover = rooms.first { $0.platform.id == platform.id && $0.cover != nil }?.cover
+                LivePreviewCard(title: platform.brandName) {
+                    LiveDestinationArtwork(platform: platform, cover: cover, symbol: "dot.radiowaves.left.and.right")
                 }
                 .accessibilityLabel(platform.name)
             } else {
-                LivePlatformCard(platform: platform).frame(width: tileWidth)
+                LivePlatformCard(platform: platform)
             }
         }
-        .tileButton()
+        .panelCardButton(cornerRadius: LiveBannerMetrics.radius)
         .contextMenu {
             Button { withAnimation(.smooth) { store.hiddenLiveSources.setHidden([platform.source], hidden: true) } } label: {
                 Label(L10n.text("Hide"), menuIcon: "eye.slash")
             }
         }
-    }
-}
-
-/// A playlist on the Live tab: a compact list row that can sit beside another row, unlike a banner tile.
-private struct LivePlaylistRow: View {
-    let source: LiveSource
-    var groupTitle: String? = nil
-    @Environment(\.isFocused) private var focused
-    private var artwork: LiveBannerArtwork.Playlist? { LiveBannerArtwork.shared.playlists[source.id] }
-
-    var body: some View {
-        let split = LiveSourceCard.split(source.name)
-        let label = SourceLabel(split.title)
-        let note = (label.parts.dropFirst() + [split.note].compactMap { $0 }).joined(separator: " · ")
-        let detail = [groupTitle, artwork.map { L10n.text("Channels: %lld", $0.channelCount) },
-                      note.isEmpty ? nil : note].compactMap { $0 }.joined(separator: " · ")
-        let shape = RoundedRectangle(cornerRadius: LivePreviewMetrics.radius, style: .continuous)
-        HStack(spacing: LivePreviewMetrics.padding * 0.8) {
-            MonogramIcon(seed: source.name, label: label, size: LivePreviewMetrics.mark)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label.parts[0]).font(LivePreviewMetrics.titleFont).lineLimit(1)
-                if !detail.isEmpty {
-                    Text(detail).font(LivePreviewMetrics.detailFont).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, LivePreviewMetrics.padding)
-        .padding(.vertical, LivePreviewMetrics.padding * 0.75)
-        .frame(maxWidth: .infinity, minHeight: max(52, LivePreviewMetrics.mark + 2 * LivePreviewMetrics.padding * 0.75),
-               alignment: .leading)
-        .background(Color.primary.opacity(0.035), in: shape)
-        .overlay { shape.strokeBorder(focused ? Color.primary : Color.primary.opacity(0.1),
-                                      lineWidth: focused ? 4 : 1) }
-        .contentShape(shape)
-        .onAppear { LiveBannerArtwork.shared.loadPlaylist(source) }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -831,32 +658,36 @@ private struct LivePlatformsPage: View {
     }
 }
 
-/// A live playlist as a launcher tile, like a source card: a monogram icon, its name, and the note
-/// its name carries in brackets ("需开启V6网络") as a quiet second line. Use with `tileButton()`.
+/// A playlist keeps its note visible and shows the channel count once the list has loaded.
 struct LiveSourceCard: View {
     let source: LiveSource
-    var compact = false
-    private var artwork: LiveBannerArtwork.Playlist? { LiveBannerArtwork.shared.playlists[source.id] }
 
     var body: some View {
+        let entry = LiveBannerArtwork.entry(for: source)
+        let artwork = entry.playlist
         let name = Self.split(source.name)
         let label = SourceLabel(name.title)
         let note = (label.parts.dropFirst() + [name.note].compactMap { $0 }).joined(separator: " · ")
-        let detail = note.isEmpty ? artwork.map { L10n.text("Channels: %lld", $0.channelCount) } ?? "" : note
-        Group {
-            if compact {
-                LiveShortcut(title: label.parts[0], subtitle: detail, playlist: true, tint: MonogramIcon.tint(for: source.name)) {
-                    MonogramIcon(seed: source.name, label: label, size: LivePreviewMetrics.mark)
-                }
-            } else {
-                LiveBannerCard(title: label.parts[0], subtitle: detail, covers: artwork?.logos ?? [],
-                               headers: source.headers, tint: MonogramIcon.tint(for: source.name),
-                               symbol: "play.rectangle.on.rectangle", style: .logos) {
-                    MonogramIcon(seed: source.name, label: label, size: LiveBannerMetrics.mark)
+        let count = artwork.map { L10n.text("Channels: %lld", $0.channelCount) } ?? ""
+        LivePreviewCard(title: label.parts[0], detail: note, badge: count) {
+            ZStack {
+                Rectangle().fill(MonogramIcon.tint(for: source.name).gradient)
+                if let logos = artwork?.logos, !logos.isEmpty {
+                    HStack(spacing: 2) {
+                        ForEach(logos.prefix(2), id: \.self) { url in
+                            Color.clear.overlay {
+                                PosterImage(url: url, headers: source.headers, symbol: "tv")
+                            }.clipped()
+                        }
+                    }
+                } else {
+                    Image(systemName: "play.rectangle.on.rectangle")
+                        .resizable().scaledToFit().foregroundStyle(.white.opacity(0.28))
+                        .padding(8).frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
-        .onAppear { LiveBannerArtwork.shared.loadPlaylist(source) }
+        .task(id: source.id) { await entry.load(source) }
     }
 
     /// "范明明（需开启V6网络）" → ("范明明", "需开启V6网络").
@@ -883,12 +714,12 @@ struct ChannelListView: View {
     /// The guide the playlist's header names, and the guide in use (#802).
     @State private var playlistGuide: String?
     @State private var guide: LiveGuide?
+    #if !os(tvOS)
     @State private var editingGuide = false
-    /// The channel the list opens on, when the channel playing now is in it (#6197).
-    @State private var scrollTarget: String?
+    #endif
+    @State private var groups: [String] = []
+    @State private var openedOnPlaying = false
     private var waiting: Bool { channels.isEmpty && error == nil && (loading || !loaded) }
-    private var groups: [String] { Array(Set(channels.map(\.group))).sorted() }
-    private var hasFavorites: Bool { channels.contains { store.isFavorite($0) } }
     /// The groups the viewer hid from this playlist's row, to get unused ones out of the way (#5562).
     private var hiddenGroups: [String] { groups.filter { store.tabLayout.isHidden(scope: groupPinScope, id: $0) } }
     private var shownGroups: [String] { groups.filter { !store.tabLayout.isHidden(scope: groupPinScope, id: $0) } }
@@ -896,11 +727,13 @@ struct ChannelListView: View {
         // All leaves out the channels of hidden groups, unless every group is hidden.
         let hidden = Set(hiddenGroups)
         let skipHidden = hidden.count < groups.count
-        let matches = channels.filter {
+        let group = group, query = query, favoritesOnly = showsFavorites
+        if group == nil, !skipHidden || hidden.isEmpty, query.isEmpty, !favoritesOnly { return channels }
+        return channels.filter {
             (group == nil ? !(skipHidden && hidden.contains($0.group)) : $0.group == group)
                 && (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query))
+                && (!favoritesOnly || store.isFavorite($0))
         }
-        return showsFavorites ? matches.filter { store.isFavorite($0) } : matches
     }
     private func hideGroup(_ value: String) {
         store.tabLayout.setHidden(scope: groupPinScope, id: value, true, current: groups)
@@ -908,65 +741,68 @@ struct ChannelListView: View {
     }
     /// Why the program guide shows nothing, once it's known (#3810).
     private var guideNote: String? { LiveGuide.unusableAddress(for: source, in: store) ?? guide?.problem }
+    private func guideEditor() -> GuideAddressEditor {
+        let key = source.url.absoluteString
+        return GuideAddressEditor(text: store.guideAddresses[key], automatic: source.guide ?? playlistGuide) { value in
+            store.guideAddresses[key] = value.isEmpty ? nil : value
+            applyGuide()
+        }
+    }
+
     var body: some View {
-        #if os(tvOS)
         let visible = filtered
+        let hasFavorites = store.favorites.containsAnyChannel(in: channels)
+        #if os(tvOS)
         let channelsByID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         TVChannelGuide(source: source, channels: channels, filtered: visible, channelsByID: channelsByID,
                        groups: groups, hasFavorites: hasFavorites, query: $query, group: $group,
                        showsFavorites: $showsFavorites,
                        loading: waiting, refreshing: loading, error: error, guideNote: guideNote,
-                       reload: { Task { await load() } }, editGuide: { editingGuide = true })
+                       reload: { Task { await load() } }, guideEditor: guideEditor)
             .environment(guide)
-            .modifier(GuideAddressAlert(isPresented: $editingGuide, source: source, automatic: source.guide ?? playlistGuide, saved: applyGuide))
             .task(id: source.id) { if !loaded { await load() } }
             .onChange(of: hasFavorites) { _, has in if !has { showsFavorites = false } }
         #else
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                #if os(tvOS)
-                HStack {
-                    Spacer()
-                    Button { Task { await load() } } label: { Label(L10n.text("Refresh"), systemImage: "arrow.clockwise") }
-                        .controlButton().disabled(loading)
-                }
-                #endif
-                if !channels.isEmpty { filterBar } else if waiting { ChipSkeletonRow() }
-                if waiting {
-                    LoadingCard { .server(source.url.host(), title: L10n.text("Loading channels…")) }
-                    ChannelSkeletonGrid()
-                }
-                if let error {
-                    let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Try again, or choose another source to keep watching."))
-                    ErrorState(
-                        title: L10n.text("Unable to Load Channels"),
-                        message: shown.message,
-                        details: shown.details,
-                        retry: { Task { await load() } },
-                        // A dead playlist can be removed right here (#3120), but only when it was added as its
-                        // own subscription: built-in platforms and subscription-member playlists can only be
-                        // hidden, not deleted, so the button is hidden (not a Hide action) otherwise.
-                        alternate: store.playlistSubscription(source).map { entry in
-                            (L10n.text("Remove Playlist"), "trash", { store.removeSubscription(entry); dismiss() })
-                        },
-                        goBack: { dismiss() },
-                        busy: loading
-                    ).padding(.vertical, 24).tvFocusSection()
-                }
-                if !waiting && error == nil && filtered.isEmpty {
-                    EmptyResults(symbol: "magnifyingglass", title: L10n.text("No Matching Channels"))
-                }
-                if !filtered.isEmpty {
-                    LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
-                        ForEach(filtered) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch).id($0.id) }
+        // Jump once on entry (#6197). Tracking the centered channel throughout a scroll is unnecessary.
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if !channels.isEmpty { filterBar(count: visible.count, hasFavorites: hasFavorites) } else if waiting { ChipSkeletonRow() }
+                    if waiting {
+                        LoadingCard { .server(source.url.host(), title: L10n.text("Loading channels…")) }
+                        ChannelSkeletonGrid()
                     }
-                    .scrollTargetLayout()
-                }
-            }.pageContainer()
+                    if let error {
+                        let shown = ErrorPresentation.summarize(error, fallback: L10n.text("Try again, or choose another source to keep watching."))
+                        ErrorState(
+                            title: L10n.text("Unable to Load Channels"),
+                            message: shown.message,
+                            details: shown.details,
+                            retry: { Task { await load() } },
+                            // A dead playlist can be removed right here (#3120), but only when it was added as its
+                            // own subscription: built-in platforms and subscription-member playlists can only be
+                            // hidden, not deleted, so the button is hidden (not a Hide action) otherwise.
+                            alternate: store.playlistSubscription(source).map { entry in
+                                (L10n.text("Remove Playlist"), "trash", { store.removeSubscription(entry); dismiss() })
+                            },
+                            goBack: { dismiss() },
+                            busy: loading
+                        ).padding(.vertical, 24).tvFocusSection()
+                    }
+                    if !waiting && error == nil && visible.isEmpty {
+                        EmptyResults(symbol: "magnifyingglass", title: L10n.text("No Matching Channels"))
+                    }
+                    if !visible.isEmpty {
+                        LazyVGrid(columns: Layout.channelColumns, spacing: 12) {
+                            ForEach(visible) { ChannelCard(channel: $0, compact: Layout.usesCompactChannelCards, play: watch) }
+                        }
+                    }
+                }.pageContainer()
+            }
+            .onChange(of: channels.count, initial: true) { _, _ in
+                openOnPlaying(in: visible, using: proxy)
+            }
         }
-        // A long list opens on the channel playing now (#6197): coming back to it, the channel being watched was a
-        // long scroll away, and the list is the only place to pick another.
-        .scrollPosition(id: $scrollTarget, anchor: .center)
         .screenBackdrop()
         .catalogSearchable(text: $query, prompt: L10n.text("Search channels")).screenTitle(source.name)
         #if os(iOS)
@@ -978,10 +814,8 @@ struct ChannelListView: View {
             Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }.disabled(loading).accessibilityLabel(L10n.text("Refresh"))
         }
         .environment(guide)
-        .modifier(GuideAddressAlert(isPresented: $editingGuide, source: source, automatic: source.guide ?? playlistGuide, saved: applyGuide))
+        .sheet(isPresented: $editingGuide) { guideEditor() }
         .task(id: source.id) { if !loaded { await load() } }
-        // `initial`: a list whose channels are already there when it opens takes the playing one as well.
-        .onChange(of: channels.count, initial: true) { _, _ in openOnPlaying() }
         .onChange(of: hasFavorites) { _, has in if !has { showsFavorites = false } }
         #endif
     }
@@ -989,15 +823,15 @@ struct ChannelListView: View {
     /// one last watched from this playlist (kept by `Store.rememberLiveChannel`, not in incognito): the report's
     /// case is coming back to the list after watching. Nothing when the channel is from another playlist, or a filter
     /// leaves it out: a list that scrolled somewhere it had nothing to show would jump nowhere.
-    private func openOnPlaying() {
-        guard scrollTarget == nil else { return }
-        let shown = filtered
+    private func openOnPlaying(in shown: [Channel], using proxy: ScrollViewProxy) {
+        guard !openedOnPlaying, !shown.isEmpty else { return }
+        openedOnPlaying = true
         let target = store.playing.flatMap { playing in shown.first { $0.id == playing.id } }
             ?? LastLiveChannel.load(from: Profiles.shared.currentDefaults).flatMap { $0.source == source.id ? $0.match(in: shown) : nil }
-        if let target { scrollTarget = target.id }
+        if let target { proxy.scrollTo(target.id, anchor: .center) }
     }
     private var groupPinScope: String { PinnedTabs.scope(kind: "live", owner: source.id) }
-    private var filterBar: some View {
+    private func filterBar(count: Int, hasFavorites: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             ChipRow(scrollTo: group) {
                 GlassGroup(spacing: 8) {
@@ -1036,7 +870,7 @@ struct ChannelListView: View {
                     }
                 }.padding(.vertical, 4)
             }
-            Text(L10n.text("Channels: %lld", filtered.count)).font(.caption).foregroundStyle(.secondary)
+            Text(L10n.text("Channels: %lld", count)).font(.caption).foregroundStyle(.secondary)
             if let guideNote { Text(guideNote).font(.caption).foregroundStyle(Brand.amber) }
             LineCheckNote().font(.caption).foregroundStyle(.secondary)
         }
@@ -1059,6 +893,7 @@ struct ChannelListView: View {
         do {
             let playlist = try await HTTPClient().playlist(source)
             channels = playlist.channels; playlistGuide = playlist.guide
+            groups = Array(Set(channels.lazy.map(\.group))).sorted()
             if let group, !groups.contains(group) { self.group = nil }
             // With groups pinned the page opens the first pin, not All.
             if group == nil { group = store.pinnedTabs.firstPinned(shownGroups, scope: groupPinScope, id: \.self) }
@@ -1115,7 +950,7 @@ private struct TVChannelGuide: View {
     let error: String?
     let guideNote: String?
     let reload: () -> Void
-    let editGuide: () -> Void
+    let guideEditor: () -> GuideAddressEditor
     @Environment(Store.self) private var store
     @Environment(LiveGuide.self) private var guide: LiveGuide?
     @Environment(\.dismiss) private var dismiss
@@ -1143,7 +978,7 @@ private struct TVChannelGuide: View {
                         .controlButton().accessibilityLabel(L10n.text("Clear search"))
                 }
                 ChannelResponseTimesButton().controlButton()
-                Button(action: editGuide) { Image(systemName: "calendar") }
+                RouteLink { guideEditor() } label: { Image(systemName: "calendar") }
                     .controlButton().accessibilityLabel(L10n.text("Program Guide"))
                 Button(action: reload) { Image(systemName: "arrow.clockwise") }
                     .controlButton().disabled(refreshing).accessibilityLabel(L10n.text("Refresh"))
@@ -1842,6 +1677,7 @@ struct FavoritesView: View {
 private struct FavoriteLiveAreasSection: View {
     let areas: [FavoriteLiveArea]
     let platforms: [LivePlatform]
+    let rooms: [LiveRoom]
 
     var body: some View {
         VStack(alignment: .leading, spacing: LivePreviewMetrics.headerSpacing) {
@@ -1852,11 +1688,11 @@ private struct FavoriteLiveAreasSection: View {
                     LiveSeeAllLink(id: "live.favoriteCategories.seeAll") { FavoriteLiveAreasPage() }
                 }
             }
-            LivePreviewRow {
+            LivePreviewGrid(count: areas.count, singleRow: true) {
                 ForEach(areas.prefix(LivePreviewMetrics.limit)) { favorite in
                     FavoriteLiveAreaCard(favorite: favorite,
-                                         platform: platforms.first { $0.id == favorite.platformID })
-                        .frame(width: LivePreviewMetrics.categoryTileWidth)
+                                         platform: platforms.first { $0.id == favorite.platformID },
+                                         preview: true, rooms: rooms)
                 }
             }
         }
@@ -1916,7 +1752,8 @@ private struct FavoriteLiveAreaCard: View {
     @Environment(Store.self) private var store
     let favorite: FavoriteLiveArea
     let platform: LivePlatform?
-    var compact = false
+    var preview = false
+    var rooms: [LiveRoom] = []
 
     var body: some View {
         Group {
@@ -1926,7 +1763,7 @@ private struct FavoriteLiveAreaCard: View {
                 Button { store.error = L10n.text("This live platform is unavailable.") } label: { label }
             }
         }
-        .tileButton()
+        .panelCardButton(cornerRadius: LiveBannerMetrics.radius)
         .contextMenu {
             Button(L10n.text("Remove from Favorites"), systemImage: "heart.slash") { store.favorites.toggle(favorite) }
         }
@@ -1934,9 +1771,10 @@ private struct FavoriteLiveAreaCard: View {
     }
 
     @ViewBuilder private var label: some View {
-        if compact, let platform {
-            LiveShortcut(title: favorite.area.name, subtitle: platform.name, tint: platform.color) {
-                LiveBrandMark(platform: platform, height: LivePreviewMetrics.mark)
+        if preview, let platform {
+            let cover = rooms.first { $0.platform.id == platform.id && $0.area == favorite.area.name && $0.cover != nil }?.cover
+            LivePreviewCard(title: favorite.area.name, badge: platform.brandName) {
+                LiveDestinationArtwork(platform: platform, cover: cover, symbol: "heart.fill")
             }
         } else {
             LiveCategoryCard(platform: platform, title: favorite.area.name,
@@ -2143,6 +1981,9 @@ struct ChannelLogo: View {
         .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
         .task(id: channel.logo) {
             guard let url = channel.logo, art == nil else { return }
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled else { return }
+            if let cached = ChannelLogoArt.cached(url) { loaded = cached; return }
             loaded = await ChannelLogoArt.load(url)
         }
     }
@@ -2156,17 +1997,19 @@ struct ChannelLogoArt {
     let light: Bool
     var plate: Color { light ? Color(white: 0.24) : Color(white: 0.85) }
 
+    // Even the preview is at most 64 pt on a phone. Use the same thumbnail key for reads and loads.
+    private static let pixels = 192
     /// NSCache is safe from any thread; the tone is worked out once per logo.
     private nonisolated(unsafe) static let tones = NSCache<NSURL, NSNumber>()
 
     static func cached(_ url: URL) -> ChannelLogoArt? {
-        guard let image = PosterPalette.cachedImage(url), let light = tones.object(forKey: url as NSURL) else { return nil }
+        guard let image = PosterPalette.cachedImage(url, pixels: pixels), let light = tones.object(forKey: url as NSURL) else { return nil }
         return ChannelLogoArt(url: url, image: image, light: light.boolValue)
     }
 
     /// Through the poster loader, which keeps logos on disk too: a long channel list no longer fetches them every visit.
     static func load(_ url: URL) async -> ChannelLogoArt? {
-        guard let image = await PosterPalette.image(url) else { return nil }
+        guard let image = await PosterPalette.image(url, pixels: pixels) else { return nil }
         let light = tones.object(forKey: url as NSURL)?.boolValue ?? LogoTone.isLight(image)
         tones.setObject(NSNumber(value: light), forKey: url as NSURL)
         return ChannelLogoArt(url: url, image: image, light: light)
@@ -2241,6 +2084,7 @@ struct ChannelCard: View {
 
     private var compactCard: some View {
         let favorite = store.isFavorite(channel)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return HStack(spacing: 4) {
             Button {
                 guard drag?.active != true else { return }
@@ -2277,7 +2121,9 @@ struct ChannelCard: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentPanel()
+        // A phone shows dozens of these at once. Match the playlist rows without a glass effect per card.
+        .background(Color.primary.opacity(0.035), in: shape)
+        .overlay { shape.strokeBorder(Color.primary.opacity(0.1)).allowsHitTesting(false) }
     }
 }
 

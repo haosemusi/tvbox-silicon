@@ -68,6 +68,69 @@ struct MobilePiPStateTests {
     }
 }
 
+@Suite("Automatic live Picture in Picture")
+struct LivePiPStandbyTests {
+    @Test func replacingTheItemFallsBackUntilTheNewQualityHasAFrame() {
+        let low = NSObject(), high = NSObject()
+        let first = ObjectIdentifier(low), second = ObjectIdentifier(high)
+        var state = LivePiPStandby.ready(first)
+        #expect(!state.usesPlayerLayer)
+        state = state.updated(enabled: true, item: second, playing: false)
+        #expect(state == .waiting)
+        #expect(state.usesPlayerLayer)
+        state = state.updated(enabled: true, item: second, playing: true)
+        #expect(state == .capturing(second))
+        #expect(state.usesPlayerLayer)
+        // Another switch before the first grab finishes must supersede it, even without a pause.
+        #expect(state.updated(enabled: true, item: first, playing: true) == .capturing(first))
+        #expect(state.updated(enabled: true, item: nil, playing: false) == .waiting)
+    }
+
+    @Test func oneFramePerItemAndRearmAfterTheWindowCloses() {
+        let item = NSObject()
+        let id = ObjectIdentifier(item)
+        let ready = LivePiPStandby.ready(id)
+        #expect(ready.updated(enabled: true, item: id, playing: false) == ready)
+        #expect(ready.updated(enabled: true, item: id, playing: true) == ready)
+        let idle = ready.updated(enabled: false, item: id, playing: true)
+        #expect(idle == .off)
+        #expect(!idle.usesPlayerLayer)
+        #expect(idle.updated(enabled: true, item: id, playing: true) == .capturing(id))
+        #expect(LivePiPStandby.capturing(id).updated(enabled: false, item: id, playing: true) == .off)
+    }
+}
+
+@Suite("Live Picture in Picture recovery")
+struct LivePiPRecoveryTests {
+    @Test func aStashedWindowRedrawsOnReturnWithoutReconnectingHealthyVideo() {
+        var recovery = LivePiPRecovery()
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: true, now: 0) == nil)
+        #expect(recovery.sample(suspended: true, playing: true, newFrame: false, now: 1) == nil)
+        #expect(recovery.sample(suspended: true, playing: true, newFrame: false, now: 120) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 121) == .redraw)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: true, now: 122) == nil)
+    }
+
+    @Test func staleVideoReattachesOnceUntilNewFramesArrive() {
+        var recovery = LivePiPRecovery()
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 0) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 2) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 3) == .reattach)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 60) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: true, now: 61) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 62) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 65) == .reattach)
+    }
+
+    @Test func pausesDoNotCountAsLostFrames() {
+        var recovery = LivePiPRecovery()
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 0) == nil)
+        #expect(recovery.sample(suspended: false, playing: false, newFrame: false, now: 20) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: false, now: 60) == nil)
+        #expect(recovery.sample(suspended: false, playing: true, newFrame: true, now: 61) == nil)
+    }
+}
+
 @Suite("Floating window return")
 struct FloatingReturnTests {
     private func episode(_ number: Int) -> Channel {

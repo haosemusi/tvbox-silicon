@@ -349,3 +349,113 @@ private actor FetchCancellationProbe {
     }
     #expect(fromSearchWithHome.hasRecommendations)
 }
+
+private let catalogAnswerOrigin = URL(string: "https://example.com")!
+
+private func catalogListPage(_ entries: [(id: String, poster: String?)] = [], pageCount: Int = 1) -> CatalogPage {
+    CatalogPage(json: [
+        "pagecount": .number(Double(pageCount)),
+        "list": .array(entries.map { entry in
+            var fields: [String: JSONValue] = ["vod_id": .string(entry.id), "vod_name": .string(entry.id)]
+            if let poster = entry.poster { fields["vod_pic"] = .string(poster) }
+            return .object(fields)
+        }),
+    ], origin: catalogAnswerOrigin)
+}
+
+/// A kept category draws at once and refreshes behind it; the refreshed page is what the next visit opens on.
+@MainActor @Test func keptCategoryDrawsAtOnceThenRefreshes() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let answers = AnswerCache(media: MediaCache(root: root))
+    let cached = catalogListPage([("a", "https://img.example/a.jpg"), ("b", "https://img.example/b.jpg")])
+    let refreshed = catalogListPage([("a", nil), ("c", "https://img.example/c.jpg")])
+    let gate = PosterFillGate()
+    let model = CatalogBrowser()
+    let loading = Task {
+        await model.load(.list(category: "movies", query: "", page: 1), cached: cached, revalidate: true,
+                         persist: { _, page in _ = answers.store(page, for: "category") }) { _ in
+            await gate.wait()
+            return refreshed
+        }
+    }
+    for _ in 0..<100 {
+        if model.loaded && model.videos.count == 2 { break }
+        await Task.yield()
+    }
+    #expect(model.loaded && !model.busy && model.error == nil)
+    #expect(model.videos.map(\.id) == ["a", "b"])
+    for _ in 0..<100 {
+        if await gate.started { break }
+        await Task.yield()
+    }
+    #expect(await gate.started)
+    await gate.release()
+    await loading.value
+    #expect(model.videos.map(\.id) == ["a", "c"])
+    // The refreshed entry has no cover of its own: the one already shown stays instead of going blank.
+    #expect(model.videos.first?.poster?.absoluteString == "https://img.example/a.jpg")
+    let kept = try #require(answers.kept(CatalogPage.self, for: "category"))
+    #expect(kept.value.videos.map(\.id) == ["a", "c"])
+}
+
+/// A fresh kept category asks the source for nothing; an older one still draws at once, then asks once and keeps the
+/// new answer. Searches, later pages and account-bound listings are never kept.
+@MainActor @Test func freshKeptCategorySkipsTheSourceAndExpiredOneReplacesIt() async throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let answers = AnswerCache(media: MediaCache(root: root))
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [CatalogCategoryProbe.self]
+    let site = Site(key: "catalog-test", name: "Catalog", type: 1, api: "https://catalog.test/api", raw: [:])
+    let client = CatalogClient(site: site, origin: URL(string: "https://catalog.test/sub")!,
+                               http: HTTPClient(session: URLSession(configuration: config)))
+    let request = CatalogBrowser.Request.list(category: "movies", query: "", page: 1)
+    let key = try #require(CatalogBrowser.answerKey(for: request, client: client))
+
+    #expect(CatalogBrowser.answerKey(for: .list(category: "movies", query: "q", page: 1), client: client) == nil)
+    #expect(CatalogBrowser.answerKey(for: .list(category: "movies", query: "", page: 2), client: client) == nil)
+    let bilibili = Site(key: Bilibili.siteKey, name: "Bilibili", type: 1, api: "https://catalog.test/api", raw: [:])
+    #expect(CatalogBrowser.answerKey(for: request, client: CatalogClient(site: bilibili, origin: client.origin)) == nil)
+
+    let cached = catalogListPage([("cached", "https://img.example/cached.jpg")])
+    #expect(answers.store(cached, for: key, fetched: Date()))
+    CatalogCategoryProbe.serve(Data(#"{"list":[{"vod_id":"fresh","vod_name":"Fresh","vod_pic":"https://img.example/fresh.jpg"}]}"#.utf8))
+    let first = CatalogBrowser(answers: answers)
+    await first.load(request, client: client)
+    #expect(first.videos.map(\.id) == ["cached"])
+    #expect(first.loaded && !first.busy && first.error == nil)
+    #expect(CatalogCategoryProbe.requests == 0)
+
+    #expect(answers.store(cached, for: key, fetched: Date(timeIntervalSinceNow: -120)))
+    CatalogCategoryProbe.serve(Data(#"{"list":[{"vod_id":"fresh","vod_name":"Fresh","vod_pic":"https://img.example/fresh.jpg"}]}"#.utf8))
+    let second = CatalogBrowser(answers: answers)
+    await second.load(request, client: client)
+    #expect(second.videos.map(\.id) == ["fresh"])
+    #expect(CatalogCategoryProbe.requests == 1)
+    for _ in 0..<200 {
+        if answers.kept(CatalogPage.self, for: key)?.value.videos.map(\.id) == ["fresh"] { break }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(answers.kept(CatalogPage.self, for: key)?.value.videos.map(\.id) == ["fresh"])
+}
+
+private final class CatalogCategoryProbe: URLProtocol, @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var answer = Data()
+    nonisolated(unsafe) private static var count = 0
+    static func serve(_ data: Data) { lock.withLock { answer = data; count = 0 } }
+    static var requests: Int { lock.withLock { count } }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let url = request.url!
+        let body = Self.lock.withLock { () -> Data in Self.count += 1; return Self.answer }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}

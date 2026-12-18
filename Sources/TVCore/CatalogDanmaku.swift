@@ -523,6 +523,25 @@ public struct CatalogDanmakuClient: Sendable {
         !DandanplayCredentials.isOfficial(server) || credentials != nil
     }
 
+    /// Only manual selection can resolve ambiguous seasons or variety-show parts.
+    /// A custom server always handles its own searches, including empty results.
+    public func manualSearch(_ keyword: String, source: DanmakuProvider, officialLookup: Bool) async throws
+        -> (shows: [CatalogDanmakuAnime], pages: [CatalogDanmakuAnime: [CatalogDanmakuEpisode]]) {
+        let fallback = officialLookup && server.absoluteString == Self.defaultServer && source != .dandan && source != .migu
+        var failure: Error?
+        do {
+            let shows = try await search(keyword, source: source)
+            if !fallback || !shows.isEmpty { return (shows, [:]) }
+        } catch {
+            guard fallback, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { throw error }
+            failure = error
+        }
+        try Task.checkCancellation()
+        let pages = try await OfficialDanmakuCatalog(http: transport ?? .init()).manualAlbums(keyword, source: source)
+        if pages.isEmpty, let failure { throw failure }
+        return (pages.keys.sorted { ($0.title, $0.id) < ($1.title, $1.id) }, pages)
+    }
+
     public func search(_ keyword: String, source: DanmakuProvider = .automatic) async throws -> [CatalogDanmakuAnime] {
         let data = try await request("search/anime", query: [.init(name: "keyword", value: keyword)], timeout: 45)
         let root = try object(data)

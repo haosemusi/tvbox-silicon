@@ -496,29 +496,33 @@ struct DanmakuDisplaySettings: View {
     }
 }
 
-#if !os(tvOS)
-/// Display controls beside the area in the player's menu, for whatever comments are playing.
-struct DanmakuStylePickers: View {
-    @Bindable var model: CatalogDanmakuModel
+/// The same actions in the toolbar and overflow menus, even before matching succeeds.
+struct PlayerDanmakuMenuItems: View {
+    @Binding var enabled: Bool
+    @Binding var panel: PlayerDanmakuPanel?
+    @Binding var showsList: Bool
+    let session: PlaybackSession
+    let canSearch: Bool
+    var showsToggle = true
+    // Use the snapshot while a menu is open so incoming comments cannot move its rows.
+    var frozenEmpty: Bool?
 
     var body: some View {
-        DanmakuTextStylePickers(fontSize: $model.fontSize, opacity: $model.opacity)
-        DanmakuMotionPickers()
+        if showsToggle {
+            Toggle(isOn: $enabled) { Label(L10n.text("Show Danmaku"), menuIcon: "text.bubble") }
+        }
+        if canSearch {
+            Button { panel = .search } label: { Label(L10n.text("Find Danmaku"), menuIcon: "magnifyingglass") }
+                .accessibilityIdentifier("player.danmakuSearch")
+        }
+        if !(frozenEmpty ?? !session.hasDanmaku) {
+            Button { showsList = true } label: { Label(L10n.text("Danmaku List"), menuIcon: "list.bullet.rectangle") }
+                .accessibilityIdentifier("player.danmakuList")
+        }
+        Button { panel = .settings } label: { Label(L10n.text("Danmaku Settings"), menuIcon: "slider.horizontal.3") }
+            .accessibilityIdentifier("player.danmakuSettings")
     }
 }
-
-/// The same pickers, fed by values frozen when the player menu opened instead of the live model: a comment
-/// arriving while the menu is open churns the model and rebuilds the menu list (#2571).
-struct DanmakuStyleSnapshotPickers: View {
-    var fontSize: Binding<Double>
-    var opacity: Binding<Double>
-
-    var body: some View {
-        DanmakuTextStylePickers(fontSize: fontSize, opacity: opacity)
-        DanmakuMotionPickers()
-    }
-}
-#endif
 
 private struct DanmakuTextStylePickers: View {
     @Binding var fontSize: Double

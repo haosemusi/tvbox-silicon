@@ -12,7 +12,7 @@ public enum PlayerEngine: String, CaseIterable, Sendable {
     case mpv
     /// AetherEngine for every file the app repackages (`Docs/aether-engine.md`): FFmpeg reads the file, VideoToolbox
     /// decodes and AVFoundation shows it, so Dolby Vision, HDR and Atmos keep the system's own handling. Only where
-    /// the YXAether framework runs (iOS and tvOS 17.4, every Mac, builds with it): the app's `PlayerEngine.offered`.
+    /// the YXAether framework runs (iOS 17.0, tvOS 17.4, every Mac, builds with it): the app's `PlayerEngine.offered`.
     /// Elsewhere mpv plays those files, except on Apple TVs below tvOS 17.4 (`applying(aetherRuns:mpvStandsIn:)`).
     case aether
 
@@ -28,7 +28,7 @@ public enum PlayerEngine: String, CaseIterable, Sendable {
         allCases.filter { $0 != .aether || aetherRuns }
     }
 
-    /// This choice as it applies here: AetherEngine picked where it can't run (below iOS 17.4, a build without it, a
+    /// This choice as it applies here: AetherEngine picked where it can't run (a build without it, a
     /// framework that wouldn't load) plays in mpv, which takes the same files. Where mpv doesn't stand in
     /// (`mpvStandsIn` false: Apple TVs below tvOS 17.4, where mpv was never tried on a real one) it counts as Automatic.
     public func applying(aetherRuns: Bool, mpvStandsIn: Bool = true) -> PlayerEngine {
